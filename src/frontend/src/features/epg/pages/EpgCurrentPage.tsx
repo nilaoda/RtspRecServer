@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { List, Search } from 'lucide-react'
 import { useEpgContext } from '../context/useEpgContext'
 import { getEpgAllPrograms } from '../../../services/api'
 import RecordProgramButton from '../components/RecordProgramButton'
@@ -7,6 +8,9 @@ import Loading from '../../shared/Loading'
 import type { EpgProgram } from '../types/epg'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 
 const COLUMN_WIDTH = 'w-[240px] sm:w-[264px]'
 
@@ -37,6 +41,10 @@ export default function EpgCurrentPage() {
   const scrollRef = useRef<HTMLDivElement>(null)
   const [atStart, setAtStart] = useState(true)
   const [atEnd, setAtEnd] = useState(false)
+  const [indexOpen, setIndexOpen] = useState(false)
+  const [indexQuery, setIndexQuery] = useState('')
+  const [highlightId, setHighlightId] = useState<string | null>(null)
+  const indexSearchRef = useRef<HTMLInputElement>(null)
 
   const load = useCallback(async () => {
     try {
@@ -76,6 +84,13 @@ export default function EpgCurrentPage() {
     () => columns.reduce((sum, col) => sum + col.programs.length, 0),
     [columns],
   )
+
+  // 频道索引搜索：按名称子串过滤（忽略大小写）
+  const filteredColumns = useMemo(() => {
+    const query = indexQuery.trim().toLowerCase()
+    if (!query) return columns
+    return columns.filter((col) => col.channelName.toLowerCase().includes(query))
+  }, [columns, indexQuery])
 
   // 空数据自愈：数据源未就绪时每 5 秒重试，拿到数据后停止
   const waiting = columns.length === 0 || totalPrograms === 0
@@ -126,6 +141,18 @@ export default function EpgCurrentPage() {
     el?.scrollBy({ left: direction * (el.clientWidth - 120), behavior: 'smooth' })
   }
 
+  // 跳转到指定频道列并短暂高亮，方便从索引快速定位
+  const jumpToChannel = useCallback((channelId: string) => {
+    const el = scrollRef.current
+    if (!el) return
+    const header = el.querySelector(`[data-channel-header="${channelId}"]`) as HTMLElement | null
+    if (!header) return
+    // 索引跳转用瞬时定位：64 列的重渲染会阻塞平滑滚动动画，导致停在半路
+    el.scrollTo({ left: Math.max(0, header.offsetLeft - 8) })
+    setHighlightId(channelId)
+    window.setTimeout(() => setHighlightId((value) => (value === channelId ? null : value)), 2200)
+  }, [])
+
   const today = dayKey(new Date(now))
 
   if (loading && columns.length === 0) {
@@ -141,13 +168,77 @@ export default function EpgCurrentPage() {
             频道横向排列，每列是该频道的今日节目；左右箭头翻页，触控板可直接滑动
           </span>
         </h2>
+        <Popover
+          open={indexOpen}
+          onOpenChange={(open) => {
+            setIndexOpen(open)
+            if (open) setIndexQuery('')
+          }}
+        >
+          <PopoverTrigger asChild>
+            <Button variant="outline" size="sm" className="gap-2">
+              <List className="h-4 w-4" />
+              频道索引
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent
+            align="end"
+            className="w-72 p-2"
+            onOpenAutoFocus={(event) => {
+              // autoFocus 属性会与 Radix 焦点管理冲突导致浮层开启即关闭，改为手动聚焦搜索框
+              event.preventDefault()
+              requestAnimationFrame(() => indexSearchRef.current?.focus())
+            }}
+          >
+            <div className="relative mb-1">
+              <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                ref={indexSearchRef}
+                value={indexQuery}
+                onChange={(event) => setIndexQuery(event.target.value)}
+                placeholder="搜索频道..."
+                className="h-8 pl-7 text-xs"
+                onKeyDown={(event) => {
+                  if (event.key !== 'Enter') return
+                  const first = filteredColumns[0]
+                  if (first) {
+                    setIndexOpen(false)
+                    jumpToChannel(first.channelId)
+                  }
+                }}
+              />
+            </div>
+            <div className="max-h-80 overflow-y-auto">
+              {filteredColumns.length === 0 ? (
+                <div className="px-2 py-3 text-center text-xs text-muted-foreground">未找到匹配的频道</div>
+              ) : (
+                filteredColumns.map((col) => (
+                  <button
+                    key={col.channelId}
+                    type="button"
+                    onClick={() => {
+                      setIndexOpen(false)
+                      jumpToChannel(col.channelId)
+                    }}
+                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted/40"
+                  >
+                    <span className="truncate">{col.channelName}</span>
+                    <span className="ml-auto flex-none text-xs text-muted-foreground">
+                      {col.programs.length} 档
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
+          </PopoverContent>
+        </Popover>
       </div>
 
       <div className="relative flex min-h-0 flex-1">
         <div
           ref={scrollRef}
           onScroll={updateArrows}
-          className="h-full min-h-0 flex-1 overflow-x-auto overflow-y-hidden"
+          className="relative h-full min-h-0 flex-1 overflow-x-auto overflow-y-hidden"
         >
           <div className="flex h-full min-w-max flex-col">
             <div className="z-10 flex flex-none border-b-2 border-border bg-background">
@@ -155,11 +246,13 @@ export default function EpgCurrentPage() {
                 <button
                   key={col.channelId}
                   type="button"
+                  data-channel-header={col.channelId}
                   onClick={() => navigate(`/epg/channels/${col.channelId}`)}
                   title="打开频道节目表"
                   className={cn(
                     COLUMN_WIDTH,
                     'flex flex-none items-center gap-2 border-l border-border/60 px-3 py-2 text-left first:border-l-0 hover:bg-muted/30',
+                    highlightId === col.channelId && 'bg-primary/15 ring-1 ring-inset ring-primary/60',
                   )}
                 >
                   {col.iconUrl ? (
