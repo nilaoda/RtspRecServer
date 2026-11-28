@@ -68,6 +68,9 @@ const LayoutShell = () => {
           <div className="flex h-14 items-center border-b px-4 gap-2">
              <Activity className="h-5 w-5 text-primary" />
              <span className="font-bold text-lg">RTSP Hub</span>
+             {systemStatus?.version && (
+               <span className="mt-1 text-[10px] font-medium text-muted-foreground">v{systemStatus.version}</span>
+             )}
           </div>
           <nav className="flex flex-col gap-1 p-4">
              {navItems.map((item) => (
@@ -94,6 +97,9 @@ const LayoutShell = () => {
         <div className="flex h-14 items-center border-b px-6 gap-2">
           <Activity className="h-6 w-6 text-primary" />
           <span className="font-bold text-lg tracking-tight">RTSP Hub</span>
+          {systemStatus?.version && (
+            <span className="mt-1 text-[10px] font-medium text-muted-foreground">v{systemStatus.version}</span>
+          )}
         </div>
         <nav className="flex-1 flex flex-col gap-1 p-4 overflow-y-auto">
           {navItems.map((item) => (

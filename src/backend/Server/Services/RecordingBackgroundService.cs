@@ -93,6 +93,7 @@ public sealed class RecordingBackgroundService : BackgroundService
             var disk = RecordingDiskStatus.Read(config.RecordPath);
             var status = new SystemStatus
             {
+                Version = AppVersion.Current,
                 CurrentUser = Environment.UserName,
                 SystemTime = DateTimeOffset.UtcNow,
                 Disk = disk

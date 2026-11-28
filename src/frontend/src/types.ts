@@ -229,6 +229,7 @@ export type DiskStatus = {
 }
 
 export type SystemStatus = {
+  version: string
   currentUser: string
   systemTime: string
   disk: DiskStatus
