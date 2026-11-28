@@ -22,7 +22,8 @@ import type {
 import type {
   EpgChannel,
   BackendEpgProgram,
-  BackendCurrentProgramInfo
+  BackendCurrentProgramInfo,
+  EpgChannelWithPrograms,
 } from '../features/epg/types/epg'
 
 type FetchOptions = RequestInit & { silent?: boolean }
@@ -310,6 +311,9 @@ export const getEpgChannels = () => fetchJson<EpgChannel[]>('/api/epg/channels',
 
 export const getEpgChannelPrograms = (channelId: string) => 
   fetchJson<BackendEpgProgram[]>(`/api/epg/channels/${channelId}/programs`, { silent: true })
+
+export const getEpgAllPrograms = () =>
+  fetchJson<EpgChannelWithPrograms[]>('/api/epg/programs', { silent: true })
 
 export const getEpgCurrentPrograms = () => fetchJson<BackendCurrentProgramInfo[]>(`/api/epg/current?t=${Date.now()}`, { silent: true })
 

@@ -56,6 +56,8 @@ namespace RtspRecServer.Shared;
 [JsonSerializable(typeof(List<RecordingTask>))]
 [JsonSerializable(typeof(List<RecordingTaskDto>))]
 [JsonSerializable(typeof(List<RecordingFileInfo>))]
+[JsonSerializable(typeof(EpgChannelWithPrograms))]
+[JsonSerializable(typeof(List<EpgChannelWithPrograms>))]
 [JsonSerializable(typeof(List<EpgChannel>))]
 [JsonSerializable(typeof(List<EpgProgram>))]
 [JsonSerializable(typeof(List<CurrentProgramInfo>))]

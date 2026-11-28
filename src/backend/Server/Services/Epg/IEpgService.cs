@@ -19,7 +19,12 @@ namespace RtspRecServer.Server.Services.Epg
         /// 获取频道节目表
         /// </summary>
         Task<List<EpgProgram>> GetChannelProgramsAsync(string channelId);
-        
+
+        /// <summary>
+        /// 获取所有频道及其完整节目表（横向 EPG 网格的批量接口）
+        /// </summary>
+        Task<List<EpgChannelWithPrograms>> GetAllChannelProgramsAsync();
+
         /// <summary>
         /// 获取当前所有频道正在播放的节目
         /// </summary>

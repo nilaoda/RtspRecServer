@@ -48,6 +48,22 @@ namespace RtspRecServer.Server.Services.Epg
                 }
             });
 
+            app.MapGet("/api/epg/programs", async (IEpgService epgService) =>
+            {
+                try
+                {
+                    // 横向 EPG 网格的批量接口：一次返回所有频道及其完整节目表
+                    var allPrograms = await epgService.GetAllChannelProgramsAsync();
+                    return Results.Ok(allPrograms);
+                }
+                catch (Exception ex)
+                {
+                    var logger = app.ServiceProvider.GetRequiredService<ILogger<IEpgService>>();
+                    logger.LogError(ex, "获取全部频道节目表失败");
+                    return Results.Json(ApiResponse.Create("获取全部频道节目表失败"), RtspJsonContext.Default.ApiResponse, statusCode: 500);
+                }
+            });
+
             app.MapGet("/api/epg/current", async (IEpgService epgService) =>
             {
                 try

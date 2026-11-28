@@ -22,12 +22,14 @@ export const EpgLayout: React.FC = () => {
   const location = useLocation()
 
   const isDetailPage = location.pathname.includes('/epg/channels/')
+  // 横向网格页需要撑满纵向空间（列内独立滚动），与频道详情页同用全高布局
+  const isFullHeightPage = isDetailPage || location.pathname === '/epg/current'
   const loadingIndicator = <Loading tip="正在加载节目表..." />
 
   return (
     <div className={cn(
       'flex flex-col gap-4 sm:gap-5',
-      isDetailPage
+      isFullHeightPage
         ? 'h-[calc(100dvh-5.5rem)] min-h-[23rem] md:h-[calc(100dvh-6.5rem)]'
         : 'min-h-[calc(100dvh-5.5rem)] md:min-h-[calc(100dvh-6.5rem)]',
     )}>

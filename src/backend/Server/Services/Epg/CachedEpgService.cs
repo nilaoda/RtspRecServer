@@ -94,6 +94,12 @@ namespace RtspRecServer.Server.Services.Epg
             return programs;
         }
 
+        public async Task<List<EpgChannelWithPrograms>> GetAllChannelProgramsAsync()
+        {
+            // 批量节目表只是对内存字典的转发，不缓存
+            return await _innerService.GetAllChannelProgramsAsync();
+        }
+
         public async Task<List<CurrentProgramInfo>> GetCurrentProgramsAsync()
         {
             // 当前播放的节目列表不使用缓存，因为它依赖于实时时间计算

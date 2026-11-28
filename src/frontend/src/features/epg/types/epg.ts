@@ -30,6 +30,11 @@ export interface CurrentProgramInfo {
   endTime: Date
 }
 
+export interface EpgChannelWithPrograms {
+  channel: EpgChannel
+  programs: BackendEpgProgram[]
+}
+
 export interface BackendCurrentProgramInfo {
   channel: {
     id: string

@@ -108,6 +108,29 @@ namespace RtspRecServer.Server.Services.Epg
             return new List<EpgProgram>();
         }
 
+        public async Task<List<EpgChannelWithPrograms>> GetAllChannelProgramsAsync()
+        {
+            await EnsureDataLoadedAsync();
+
+            var result = new List<EpgChannelWithPrograms>();
+            if (_epgData?.Channels == null)
+            {
+                return result;
+            }
+
+            foreach (var channel in _epgData.Channels)
+            {
+                _epgData.ChannelPrograms.TryGetValue(channel.Id, out var programs);
+                result.Add(new EpgChannelWithPrograms
+                {
+                    Channel = channel,
+                    Programs = programs ?? new List<EpgProgram>()
+                });
+            }
+
+            return result;
+        }
+
         public async Task<List<CurrentProgramInfo>> GetCurrentProgramsAsync()
         {
             await EnsureDataLoadedAsync();

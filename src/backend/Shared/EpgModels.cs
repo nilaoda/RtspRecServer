@@ -55,6 +55,15 @@ namespace RtspRecServer.Shared
     }
 
     /// <summary>
+    /// 频道及其完整节目表（横向 EPG 网格的批量接口用）
+    /// </summary>
+    public class EpgChannelWithPrograms
+    {
+        public EpgChannel Channel { get; set; } = new();
+        public List<EpgProgram> Programs { get; set; } = new();
+    }
+
+    /// <summary>
     /// EPG数据缓存
     /// </summary>
     public class EpgDataCache
