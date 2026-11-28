@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { List, Search } from 'lucide-react'
+import { CalendarX, List, Search } from 'lucide-react'
 import { useEpgContext } from '../context/useEpgContext'
 import { getEpgAllPrograms } from '../../../services/api'
 import RecordProgramButton from '../components/RecordProgramButton'
@@ -27,11 +27,20 @@ type GridColumn = {
   programs: GridProgram[]
 }
 
+type CrossMatch = {
+  channelId: string
+  channelName: string
+  day: string
+  program: EpgProgram
+}
+
 const dayKey = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 
 const timeText = (d: Date) =>
   `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+
+const dayLabel = (day: string) => `${day.slice(5, 7)}月${day.slice(8, 10)}日`
 
 export default function EpgCurrentPage() {
   const { now } = useEpgContext()
@@ -39,12 +48,16 @@ export default function EpgCurrentPage() {
   const [columns, setColumns] = useState<GridColumn[]>([])
   const [loading, setLoading] = useState(true)
   const scrollRef = useRef<HTMLDivElement>(null)
+  const indexSearchRef = useRef<HTMLInputElement>(null)
   const [atStart, setAtStart] = useState(true)
   const [atEnd, setAtEnd] = useState(false)
   const [indexOpen, setIndexOpen] = useState(false)
   const [indexQuery, setIndexQuery] = useState('')
   const [highlightId, setHighlightId] = useState<string | null>(null)
-  const indexSearchRef = useRef<HTMLInputElement>(null)
+  const [programQuery, setProgramQuery] = useState('')
+  const [viewDate, setViewDate] = useState<string | null>(null)
+  const [crossOpen, setCrossOpen] = useState(false)
+  const [pendingFocus, setPendingFocus] = useState<{ channelId: string; programId: string } | null>(null)
 
   const load = useCallback(async () => {
     try {
@@ -85,13 +98,6 @@ export default function EpgCurrentPage() {
     [columns],
   )
 
-  // 频道索引搜索：按名称子串过滤（忽略大小写）
-  const filteredColumns = useMemo(() => {
-    const query = indexQuery.trim().toLowerCase()
-    if (!query) return columns
-    return columns.filter((col) => col.channelName.toLowerCase().includes(query))
-  }, [columns, indexQuery])
-
   // 空数据自愈：数据源未就绪时每 5 秒重试，拿到数据后停止
   const waiting = columns.length === 0 || totalPrograms === 0
   useEffect(() => {
@@ -100,22 +106,82 @@ export default function EpgCurrentPage() {
     return () => clearInterval(timer)
   }, [waiting, loading, load])
 
+  // 频道索引搜索：按名称子串过滤（忽略大小写）
+  const filteredChannels = useMemo(() => {
+    const query = indexQuery.trim().toLowerCase()
+    if (!query) return columns
+    return columns.filter((col) => col.channelName.toLowerCase().includes(query))
+  }, [columns, indexQuery])
+
+  // 节目搜索：今天命中的在网格内高亮，其他日期的进跨天结果列表
+  const query = programQuery.trim().toLowerCase()
+  const searching = query !== ''
+  const today = dayKey(new Date(now))
+  const displayDay = viewDate ?? today
+
+  const { todayMatchCount, crossMatches } = useMemo(() => {
+    let todayCount = 0
+    const cross: CrossMatch[] = []
+    if (searching) {
+      for (const col of columns) {
+        for (const p of col.programs) {
+          if (!p.program.title.toLowerCase().includes(query)) continue
+          const day = dayKey(p.start)
+          if (day === today) todayCount++
+          else
+            cross.push({
+              channelId: col.channelId,
+              channelName: col.channelName,
+              day,
+              program: p.program,
+            })
+        }
+      }
+      cross.sort((a, b) => a.day.localeCompare(b.day) || a.program.startTime.getTime() - b.program.startTime.getTime())
+    }
+    return { todayMatchCount: todayCount, crossMatches: cross }
+  }, [columns, searching, query, today])
+
+  // 清空搜索后自动回到今天
+  useEffect(() => {
+    if (!searching && viewDate) setViewDate(null)
+  }, [searching, viewDate])
+
+  // 跨天结果点击后：等网格切到对应日期渲染，再把该节目滚动到列中心
+  useEffect(() => {
+    if (!pendingFocus || !viewDate) return
+    // 直接在 effect 内滚动：DOM 已提交可同步测量；不能用 rAF，后台标签页不会触发导致跳转失效
+    const header = scrollRef.current?.querySelector(
+      `[data-channel-header="${pendingFocus.channelId}"]`,
+    ) as HTMLElement | null
+    if (header) scrollRef.current!.scrollLeft = Math.max(0, header.offsetLeft - 8)
+
+    const col = scrollRef.current?.querySelector(
+      `[data-channel-col="${CSS.escape(pendingFocus.channelId)}"]`,
+    )
+    const node = col?.querySelector(`[data-program-id="${pendingFocus.programId}"]`)
+    if (col && node) {
+      const nodeTop = node.getBoundingClientRect().top - col.getBoundingClientRect().top
+      col.scrollTop += nodeTop - col.clientHeight / 2
+      setHighlightId(pendingFocus.channelId)
+      window.setTimeout(() => setHighlightId((v) => (v === pendingFocus.channelId ? null : v)), 2200)
+    }
+    setPendingFocus(null)
+  }, [pendingFocus, viewDate, columns])
+
   // 数据就绪后，把每列滚动到当前正在播出的节目位置（仅列内纵向滚动）
   useEffect(() => {
-    if (columns.length === 0 || totalPrograms === 0) return
-    const frame = requestAnimationFrame(() => {
-      scrollRef.current
-        ?.querySelectorAll('[data-current="true"]')
-        .forEach((node) => {
-          // 只滚列容器自身，横向位置保持不变（scrollIntoView 会把横向容器也带跑）
-          const column = node.closest('[data-col-scroll="true"]')
-          if (!column) return
-          const nodeTop = node.getBoundingClientRect().top - column.getBoundingClientRect().top
-          column.scrollTop += nodeTop - column.clientHeight / 2
-        })
-    })
-    return () => cancelAnimationFrame(frame)
-  }, [columns, totalPrograms])
+    if (columns.length === 0 || totalPrograms === 0 || searching) return
+    // 直接触发（后台标签页 rAF 不触发会让定位失效）
+    scrollRef.current
+      ?.querySelectorAll('[data-current="true"]')
+      .forEach((node) => {
+        const column = node.closest('[data-channel-col]')
+        if (!column) return
+        const nodeTop = node.getBoundingClientRect().top - column.getBoundingClientRect().top
+        column.scrollTop += nodeTop - column.clientHeight / 2
+      })
+  }, [columns, totalPrograms, searching])
 
   // 左右翻页箭头：滚到头自动隐藏
   const updateArrows = useCallback(() => {
@@ -141,19 +207,16 @@ export default function EpgCurrentPage() {
     el?.scrollBy({ left: direction * (el.clientWidth - 120), behavior: 'smooth' })
   }
 
-  // 跳转到指定频道列并短暂高亮，方便从索引快速定位
+  // 频道索引跳转：瞬时定位（64 列的重渲染会阻塞平滑滚动动画，导致停在半路）
   const jumpToChannel = useCallback((channelId: string) => {
     const el = scrollRef.current
     if (!el) return
     const header = el.querySelector(`[data-channel-header="${channelId}"]`) as HTMLElement | null
     if (!header) return
-    // 索引跳转用瞬时定位：64 列的重渲染会阻塞平滑滚动动画，导致停在半路
     el.scrollTo({ left: Math.max(0, header.offsetLeft - 8) })
     setHighlightId(channelId)
     window.setTimeout(() => setHighlightId((value) => (value === channelId ? null : value)), 2200)
   }, [])
-
-  const today = dayKey(new Date(now))
 
   if (loading && columns.length === 0) {
     return <Loading tip="正在加载节目表..." />
@@ -161,77 +224,124 @@ export default function EpgCurrentPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex flex-none items-center justify-between pb-3">
+      <div className="flex flex-none items-center justify-between gap-2 pb-3">
         <h2 className="text-sm font-semibold text-muted-foreground">
           当前播放
-          <span className="ml-3 hidden font-normal sm:inline">
+          <span className="ml-3 hidden font-normal lg:inline">
             频道横向排列，每列是该频道的今日节目；左右箭头翻页，触控板可直接滑动
           </span>
         </h2>
-        <Popover
-          open={indexOpen}
-          onOpenChange={(open) => {
-            setIndexOpen(open)
-            if (open) setIndexQuery('')
-          }}
-        >
-          <PopoverTrigger asChild>
-            <Button variant="outline" size="sm" className="gap-2">
-              <List className="h-4 w-4" />
-              频道索引
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent
-            align="end"
-            className="w-72 p-2"
-            onOpenAutoFocus={(event) => {
-              // autoFocus 属性会与 Radix 焦点管理冲突导致浮层开启即关闭，改为手动聚焦搜索框
-              event.preventDefault()
-              requestAnimationFrame(() => indexSearchRef.current?.focus())
-            }}
-          >
-            <div className="relative mb-1">
-              <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                ref={indexSearchRef}
-                value={indexQuery}
-                onChange={(event) => setIndexQuery(event.target.value)}
-                placeholder="搜索频道..."
-                className="h-8 pl-7 text-xs"
-                onKeyDown={(event) => {
-                  if (event.key !== 'Enter') return
-                  const first = filteredColumns[0]
-                  if (first) {
-                    setIndexOpen(false)
-                    jumpToChannel(first.channelId)
-                  }
-                }}
-              />
-            </div>
-            <div className="max-h-80 overflow-y-auto">
-              {filteredColumns.length === 0 ? (
-                <div className="px-2 py-3 text-center text-xs text-muted-foreground">未找到匹配的频道</div>
-              ) : (
-                filteredColumns.map((col) => (
+        <div className="flex items-center gap-2">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={programQuery}
+              onChange={(event) => setProgramQuery(event.target.value)}
+              placeholder="搜索节目名..."
+              className="h-8 w-44 pl-7 text-xs"
+            />
+          </div>
+          {searching && (
+            <span className="text-xs text-muted-foreground">
+              今日命中 {todayMatchCount} 个
+              {crossMatches.length > 0 && ` · 其他日期 ${crossMatches.length} 个`}
+            </span>
+          )}
+          {viewDate && (
+            <button
+              type="button"
+              onClick={() => setViewDate(null)}
+              className="flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground hover:bg-muted/40"
+            >
+              <CalendarX className="h-3 w-3" />
+              正在显示 {dayLabel(viewDate)} · 回到今天
+            </button>
+          )}
+          {searching && crossMatches.length > 0 && (
+            <Popover open={crossOpen} onOpenChange={setCrossOpen}>
+              <PopoverTrigger asChild>
+                <Button variant="outline" size="sm" className="h-8 gap-1.5">
+                  跨天结果 {crossMatches.length}
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="max-h-96 w-80 overflow-y-auto p-1">
+                {crossMatches.map((m) => (
                   <button
-                    key={col.channelId}
+                    key={`${m.channelId}-${m.program.id}`}
                     type="button"
                     onClick={() => {
-                      setIndexOpen(false)
-                      jumpToChannel(col.channelId)
+                      setCrossOpen(false)
+                      setViewDate(m.day)
+                      setPendingFocus({ channelId: m.channelId, programId: m.program.id })
                     }}
-                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted/40"
+                    className="flex w-full flex-col gap-0.5 rounded-md px-2 py-1.5 text-left hover:bg-muted/40"
                   >
-                    <span className="truncate">{col.channelName}</span>
-                    <span className="ml-auto flex-none text-xs text-muted-foreground">
-                      {col.programs.length} 档
+                    <span className="truncate text-sm">{m.program.title}</span>
+                    <span className="text-xs text-muted-foreground">
+                      {m.channelName} · {dayLabel(m.day)} {timeText(m.program.startTime)}
                     </span>
                   </button>
-                ))
-              )}
-            </div>
-          </PopoverContent>
-        </Popover>
+                ))}
+              </PopoverContent>
+            </Popover>
+          )}
+          <Popover
+            open={indexOpen}
+            onOpenChange={(open) => {
+              setIndexOpen(open)
+              if (open) setIndexQuery('')
+            }}
+          >
+            <PopoverTrigger asChild>
+              <Button variant="outline" size="sm" className="gap-2">
+                <List className="h-4 w-4" />
+                频道索引
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent
+              align="end"
+              className="w-72 p-2"
+              onOpenAutoFocus={(event) => {
+                // autoFocus 属性会与 Radix 焦点管理冲突导致浮层开启即关闭，改为手动聚焦搜索框
+                event.preventDefault()
+                requestAnimationFrame(() => indexSearchRef.current?.focus())
+              }}
+            >
+              <div className="relative mb-1">
+                <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  ref={indexSearchRef}
+                  value={indexQuery}
+                  onChange={(event) => setIndexQuery(event.target.value)}
+                  placeholder="搜索频道..."
+                  className="h-8 pl-7 text-xs"
+                />
+              </div>
+              <div className="max-h-80 overflow-y-auto">
+                {filteredChannels.length === 0 ? (
+                  <div className="px-2 py-3 text-center text-xs text-muted-foreground">未找到匹配的频道</div>
+                ) : (
+                  filteredChannels.map((col) => (
+                    <button
+                      key={col.channelId}
+                      type="button"
+                      onClick={() => {
+                        setIndexOpen(false)
+                        jumpToChannel(col.channelId)
+                      }}
+                      className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted/40"
+                    >
+                      <span className="truncate">{col.channelName}</span>
+                      <span className="ml-auto flex-none text-xs text-muted-foreground">
+                        {col.programs.length} 档
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+            </PopoverContent>
+          </Popover>
+        </div>
       </div>
 
       <div className="relative flex min-h-0 flex-1">
@@ -273,25 +383,26 @@ export default function EpgCurrentPage() {
 
             <div className="flex min-h-0 flex-1">
               {columns.map((col) => {
-                const todayPrograms = col.programs.filter((p) => dayKey(p.start) === today)
-                const currentIdx = todayPrograms.findIndex(
+                const dayPrograms = col.programs.filter((p) => dayKey(p.start) === displayDay)
+                const currentIdx = dayPrograms.findIndex(
                   (p) => p.start.getTime() <= now && now < p.end.getTime(),
                 )
                 return (
                   <div
-                    key={col.channelId}
-                    data-col-scroll="true"
+                    key={`${col.channelId}-${displayDay}`}
+                    data-channel-col={col.channelId}
                     className={cn(
                       COLUMN_WIDTH,
                       'flex-none overflow-y-auto border-l border-border/60 px-1.5 py-2 first:border-l-0',
                     )}
                   >
-                    {todayPrograms.length === 0 ? (
+                    {dayPrograms.length === 0 ? (
                       <div className="px-2 py-1.5 text-xs text-muted-foreground">暂无节目信息</div>
                     ) : (
-                      todayPrograms.map((p, index) => {
-                        const isCurrent = index === currentIdx
+                      dayPrograms.map((p, index) => {
+                        const isCurrent = index === currentIdx && !viewDate
                         const isPast = p.end.getTime() <= now
+                        const isMatch = searching && p.program.title.toLowerCase().includes(query)
                         const remaining = Math.max(0, Math.round((p.end.getTime() - now) / 60000))
                         const pct =
                           p.end.getTime() > p.start.getTime()
@@ -310,17 +421,22 @@ export default function EpgCurrentPage() {
                         return (
                           <div
                             key={p.program.id}
+                            data-program-id={p.program.id}
                             data-current={isCurrent ? 'true' : undefined}
                             className="mb-1"
                           >
                             <div
                               className={cn(
                                 'flex items-baseline gap-2 rounded-md border px-2 py-1.5',
-                                isCurrent
-                                  ? 'border-primary/20 bg-primary/5'
-                                  : isPast
-                                    ? 'border-transparent opacity-40'
-                                    : 'border-transparent hover:border-border hover:bg-muted/30',
+                                searching
+                                  ? isMatch
+                                    ? 'border-amber-500/60 bg-amber-500/10'
+                                    : 'border-transparent opacity-15'
+                                  : isCurrent
+                                    ? 'border-primary/20 bg-primary/5'
+                                    : isPast
+                                      ? 'border-transparent opacity-40'
+                                      : 'border-transparent hover:border-border hover:bg-muted/30',
                               )}
                             >
                               <span className="flex-none font-mono text-xs text-muted-foreground">
