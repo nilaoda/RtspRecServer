@@ -3,7 +3,8 @@ import { Activity, ChevronRight, CircleAlert, HardDrive, Radio, TriangleAlert, V
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 
-import { useAppContext } from '../../app/context'
+import { resolveConnectionStatus, useAppContext } from '../../app/context'
+import { useNow } from '../shared/now-context'
 import { skipTimerTask } from '../../services/api'
 import type { DiskStatus, RecordingTaskDto, TaskErrorLogEntry } from '../../types'
 import { ChannelProtocolBadge } from '@/components/channel-protocol-badge'
@@ -96,13 +97,15 @@ const Empty = ({ children }: { children: ReactNode }) => (
 
 export default function OverviewPage() {
   const app = useAppContext()
+  const nowDate = useNow()
+  const connectionStatus = resolveConnectionStatus(app, nowDate.getTime())
   const [skipTarget, setSkipTarget] = useState<RecordingTaskDto | null>(null)
   const [skipping, setSkipping] = useState(false)
   const runtime = useRecordingRuntime(true)
   const { tasks, channels, taskErrorLog, totalBitrateKbps } = app
   const diskStatus = app.systemStatus?.disk
   const disk = diskStatus && diskStatus.totalBytes > 0 ? diskStatus : null
-  const now = app.now.getTime()
+  const now = nowDate.getTime()
   const active = useMemo(() => tasks.filter(task => normalizeStatus(task.status) === 'Recording'), [tasks])
   const planned = useMemo(() => tasks.filter(task =>
     normalizeStatus(task.status) === 'Pending' && Date.parse(task.startTime) <= now + nextDay)
@@ -129,7 +132,7 @@ export default function OverviewPage() {
 
   return (
     <div className="mx-auto max-w-[1240px] space-y-6 pb-6">
-      {app.connectionStatus === 'disconnected' && (
+      {connectionStatus === 'disconnected' && (
         <p role="status" className="rounded-lg border border-amber-500/25 bg-amber-500/10 px-4 py-3 text-sm">服务连接中断，任务和磁盘状态可能已过时。</p>
       )}
 

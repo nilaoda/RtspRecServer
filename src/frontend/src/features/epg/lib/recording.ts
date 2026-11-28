@@ -45,7 +45,7 @@ const containsWithDigitGuard = (longer: string, shorter: string): boolean => {
   return false
 }
 
-const namesRelated = (a: string, b: string) => {
+export const namesRelated = (a: string, b: string) => {
   const ka = compareKey(a)
   const kb = compareKey(b)
   if (!ka || !kb) return false
@@ -82,13 +82,12 @@ export const matchRecordingChannel = (
   return best
 }
 
-export const findReservedTask = (
+export const findReservedTaskWithChannel = (
   program: EpgProgram,
+  matched: ChannelConfig | null,
   epgChannelName: string,
-  channels: ChannelConfig[],
   tasks: RecordingTaskDto[],
 ): RecordingTaskDto | null => {
-  const matched = matchRecordingChannel(epgChannelName, channels)
   const start = program.startTime.getTime()
   const end = program.endTime.getTime()
 
@@ -110,4 +109,14 @@ export const findReservedTask = (
     }
   }
   return null
+}
+
+export const findReservedTask = (
+  program: EpgProgram,
+  epgChannelName: string,
+  channels: ChannelConfig[],
+  tasks: RecordingTaskDto[],
+): RecordingTaskDto | null => {
+  const matched = matchRecordingChannel(epgChannelName, channels)
+  return findReservedTaskWithChannel(program, matched, epgChannelName, tasks)
 }

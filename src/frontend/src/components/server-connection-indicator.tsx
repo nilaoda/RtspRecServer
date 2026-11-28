@@ -1,6 +1,7 @@
 import { Loader2, Wifi, WifiOff } from "lucide-react"
 
-import { useAppContext } from "@/app/context"
+import { resolveConnectionStatus, useAppContext } from "@/app/context"
+import { useNow } from "@/features/shared/now-context"
 import { Button } from "@/components/ui/button"
 import {
   Tooltip,
@@ -10,7 +11,11 @@ import {
 } from "@/components/ui/tooltip"
 
 export function ServerConnectionIndicator() {
-  const { connectionStatus } = useAppContext()
+  const { wsConnectionStatus, browserOnline, lastApiSuccessAt } = useAppContext()
+  const connectionStatus = resolveConnectionStatus(
+    { wsConnectionStatus, browserOnline, lastApiSuccessAt },
+    useNow().getTime(),
+  )
 
   const { label, Icon, className } = (() => {
     if (connectionStatus === "connected") {

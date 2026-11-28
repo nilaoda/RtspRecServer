@@ -22,8 +22,8 @@ export const EpgLayout: React.FC = () => {
   const location = useLocation()
 
   const isDetailPage = location.pathname.includes('/epg/channels/')
-  // 横向网格页需要撑满纵向空间（列内独立滚动），与频道详情页同用全高布局
-  const isFullHeightPage = isDetailPage || location.pathname === '/epg/current'
+  // 横向网格页（节目表首页）需要撑满纵向空间（列内独立滚动），与频道详情页同用全高布局
+  const isFullHeightPage = isDetailPage || location.pathname === '/epg' || location.pathname === '/epg/current'
   const loadingIndicator = <Loading tip="正在加载节目表..." />
 
   return (
@@ -38,7 +38,7 @@ export const EpgLayout: React.FC = () => {
           <Button variant="ghost" asChild className="-ml-2 gap-1.5 px-2 text-muted-foreground">
             <Link to="/epg">
               <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-              返回概览
+              返回节目表
             </Link>
           </Button>
         </div>

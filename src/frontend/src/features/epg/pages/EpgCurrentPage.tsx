@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { CalendarX, List, Search } from 'lucide-react'
-import { useEpgContext } from '../context/useEpgContext'
+import { useAppContext } from '../../../app/context'
+import { useNow } from '../../shared/now-context'
 import { getEpgAllPrograms } from '../../../services/api'
 import RecordProgramButton from '../components/RecordProgramButton'
+import { isActiveTask, matchRecordingChannel, namesRelated } from '../lib/recording'
+import { getRecordingSourceMode } from '../../shared/recording-source'
 import Loading from '../../shared/Loading'
 import type { EpgProgram } from '../types/epg'
 import { cn } from '@/lib/utils'
@@ -42,8 +45,77 @@ const timeText = (d: Date) =>
 
 const dayLabel = (day: string) => `${day.slice(5, 7)}月${day.slice(8, 10)}日`
 
+type ProgramCellProps = {
+  p: GridProgram
+  isCurrent: boolean
+  isPast: boolean
+  searching: boolean
+  isMatch: boolean
+  reserved: boolean
+  prefillChannelId: number | undefined
+  /** 仅正在播出的卡片提供，其余为 undefined 以保持 props 稳定 */
+  progress?: { pct: number; remaining: number }
+}
+
+// 单个节目卡片。只有“正在播出”卡片的 progress 随每秒 tick 变化，
+// 其余卡片的 props 在数据/搜索词不变时全部稳定，memo 可跳过绝大多数每秒重渲染。
+const ProgramCell = memo(function ProgramCell({
+  p,
+  isCurrent,
+  isPast,
+  searching,
+  isMatch,
+  reserved,
+  prefillChannelId,
+  progress,
+}: ProgramCellProps) {
+  const pct = progress?.pct ?? 0
+  const remaining = progress?.remaining ?? 0
+  return (
+    <div className="mb-1" data-program-id={p.program.id} data-current={isCurrent ? 'true' : undefined}>
+      <div
+        className={cn(
+          'rounded-md border px-2 py-1.5',
+          searching
+            ? isMatch
+              ? 'border-amber-500/60 bg-amber-500/10'
+              : 'border-transparent opacity-15'
+            : isCurrent
+              ? 'border-primary/20 bg-primary/5'
+              : isPast
+                ? 'border-transparent opacity-40'
+                : 'border-transparent hover:border-border hover:bg-muted/30',
+        )}
+      >
+        <div className="flex items-baseline gap-2">
+          <span className="flex-none font-mono text-xs text-muted-foreground">{timeText(p.start)}</span>
+          <span
+            className={cn('truncate text-[13px]', isCurrent && 'font-semibold text-primary')}
+            title={p.program.title}
+          >
+            {p.program.title}
+          </span>
+          <span className="ml-auto flex flex-none items-center">
+            <RecordProgramButton program={p.program} compact isPast={isPast} reserved={reserved} prefillChannelId={prefillChannelId} />
+          </span>
+          {isCurrent && <Badge className="h-5 flex-none px-1 py-0 text-[10px]">正在播出</Badge>}
+        </div>
+        {isCurrent && (
+          <div className="mt-1.5">
+            <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+              <div className="h-full bg-primary" style={{ width: `${pct}%` }} />
+            </div>
+            <div className="mt-1 text-right text-[11px] text-muted-foreground">剩余 {remaining} 分钟</div>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+})
+
 export default function EpgCurrentPage() {
-  const { now } = useEpgContext()
+  const { channels, tasks } = useAppContext()
+  const now = useNow().getTime()
   const navigate = useNavigate()
   const [columns, setColumns] = useState<GridColumn[]>([])
   const [loading, setLoading] = useState(true)
@@ -118,6 +190,50 @@ export default function EpgCurrentPage() {
   const searching = query !== ''
   const today = dayKey(new Date(now))
   const displayDay = viewDate ?? today
+
+  // 每列的录制频道匹配结果（列名固定 → 匹配结果按数据加载缓存，供卡片预填）
+  const matchedByChannel = useMemo(() => {
+    const map = new Map<string, { channel: (typeof channels)[number]; catchup: boolean }>()
+    for (const col of columns) {
+      const matched = matchRecordingChannel(col.channelName, channels)
+      if (matched != null) {
+        map.set(col.channelId, { channel: matched, catchup: getRecordingSourceMode(matched.url) === 'catchup' })
+      }
+    }
+    return map
+  }, [columns, channels])
+
+  // 已有预约中任务的节目集合：tasks 变化时重算，卡片按节目 id 命中。
+  // 频道匹配复用 matchedByChannel（避免每个节目重复做全频道名归一化）；
+  // 无活动任务时直接短路。
+  const reservedProgramIds = useMemo(() => {
+    const ids = new Set<string>()
+    const activeTasks = tasks.filter(isActiveTask)
+    if (columns.length === 0 || activeTasks.length === 0) return ids
+    for (const col of columns) {
+      const matched = matchedByChannel.get(col.channelId)?.channel ?? null
+      const related = activeTasks.filter(
+        t => (matched != null && t.channelId === matched.id) || namesRelated(t.channelName, col.channelName),
+      )
+      if (related.length === 0) continue
+      const spans = related.map(t => ({
+        s: new Date(t.startTime).getTime(),
+        e: new Date(t.endTime).getTime(),
+      }))
+      for (const p of col.programs) {
+        const start = p.start.getTime()
+        const end = p.end.getTime()
+        for (const span of spans) {
+          const overlap = Math.min(span.e, end) - Math.max(span.s, start)
+          if (overlap > 0 && overlap >= (end - start) * 0.5) {
+            ids.add(p.program.id)
+            break
+          }
+        }
+      }
+    }
+    return ids
+  }, [columns, matchedByChannel, tasks])
 
   const { todayMatchCount, crossMatches } = useMemo(() => {
     let todayCount = 0
@@ -276,7 +392,7 @@ export default function EpgCurrentPage() {
                     }}
                     className="flex w-full flex-col gap-0.5 rounded-md px-2 py-1.5 text-left hover:bg-muted/40"
                   >
-                    <span className="truncate text-sm">{m.program.title}</span>
+                    <span className="truncate text-sm" title={m.program.title}>{m.program.title}</span>
                     <span className="text-xs text-muted-foreground">
                       {m.channelName} · {dayLabel(m.day)} {timeText(m.program.startTime)}
                     </span>
@@ -331,7 +447,7 @@ export default function EpgCurrentPage() {
                       }}
                       className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted/40"
                     >
-                      <span className="truncate">{col.channelName}</span>
+                      <span className="truncate" title={col.channelName}>{col.channelName}</span>
                       <span className="ml-auto flex-none text-xs text-muted-foreground">
                         {col.programs.length} 档
                       </span>
@@ -376,7 +492,7 @@ export default function EpgCurrentPage() {
                       {col.channelName.charAt(0)}
                     </span>
                   )}
-                  <span className="truncate text-sm font-semibold">{col.channelName}</span>
+                  <span className="truncate text-sm font-semibold" title={col.channelName}>{col.channelName}</span>
                 </button>
               ))}
             </div>
@@ -403,75 +519,46 @@ export default function EpgCurrentPage() {
                         const isCurrent = index === currentIdx && !viewDate
                         const isPast = p.end.getTime() <= now
                         const isMatch = searching && p.program.title.toLowerCase().includes(query)
-                        const remaining = Math.max(0, Math.round((p.end.getTime() - now) / 60000))
-                        const pct =
-                          p.end.getTime() > p.start.getTime()
-                            ? Math.min(
-                                100,
-                                Math.max(
-                                  0,
-                                  Math.round(
-                                    ((now - p.start.getTime()) /
-                                      (p.end.getTime() - p.start.getTime())) *
-                                      100,
-                                  ),
-                                ),
-                              )
-                            : 0
+                        const matched = matchedByChannel.get(col.channelId)
+                        // 回看预填只在匹配频道支持回放时提供；未来节目直接预填匹配频道
+                        const prefillChannelId =
+                          matched == null
+                            ? undefined
+                            : isPast && !matched.catchup
+                              ? undefined
+                              : matched.channel.id
                         return (
-                          <div
+                          <ProgramCell
                             key={p.program.id}
-                            data-program-id={p.program.id}
-                            data-current={isCurrent ? 'true' : undefined}
-                            className="mb-1"
-                          >
-                            <div
-                              className={cn(
-                                'flex items-baseline gap-2 rounded-md border px-2 py-1.5',
-                                searching
-                                  ? isMatch
-                                    ? 'border-amber-500/60 bg-amber-500/10'
-                                    : 'border-transparent opacity-15'
-                                  : isCurrent
-                                    ? 'border-primary/20 bg-primary/5'
-                                    : isPast
-                                      ? 'border-transparent opacity-40'
-                                      : 'border-transparent hover:border-border hover:bg-muted/30',
-                              )}
-                            >
-                              <span className="flex-none font-mono text-xs text-muted-foreground">
-                                {timeText(p.start)}
-                              </span>
-                              <span
-                                className={cn(
-                                  'truncate text-[13px]',
-                                  isCurrent && 'font-semibold text-primary',
-                                )}
-                              >
-                                {p.program.title}
-                              </span>
-                              <span className="ml-auto flex flex-none items-center">
-                                <RecordProgramButton
-                                  program={p.program}
-                                  channelName={col.channelName}
-                                  compact
-                                />
-                              </span>
-                              {isCurrent && (
-                                <Badge className="h-5 flex-none px-1 py-0 text-[10px]">正在播出</Badge>
-                              )}
-                            </div>
-                            {isCurrent && (
-                              <div className="px-2 pb-1">
-                                <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-                                  <div className="h-full bg-primary" style={{ width: `${pct}%` }} />
-                                </div>
-                                <div className="mt-1 text-right text-[11px] text-muted-foreground">
-                                  剩余 {remaining} 分钟
-                                </div>
-                              </div>
-                            )}
-                          </div>
+                            p={p}
+                            isCurrent={isCurrent}
+                            isPast={isPast}
+                            searching={searching}
+                            isMatch={isMatch}
+                            reserved={reservedProgramIds.has(p.program.id)}
+                            prefillChannelId={prefillChannelId}
+                            progress={
+                              isCurrent
+                                ? {
+                                    pct:
+                                      p.end.getTime() > p.start.getTime()
+                                        ? Math.min(
+                                            100,
+                                            Math.max(
+                                              0,
+                                              Math.round(
+                                                ((now - p.start.getTime()) /
+                                                  (p.end.getTime() - p.start.getTime())) *
+                                                  100,
+                                              ),
+                                            ),
+                                          )
+                                        : 0,
+                                    remaining: Math.max(0, Math.round((p.end.getTime() - now) / 60000)),
+                                  }
+                                : undefined
+                            }
+                          />
                         )
                       })
                     )}

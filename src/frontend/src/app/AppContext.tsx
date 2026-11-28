@@ -33,6 +33,7 @@ import { connectWebSocket } from '../services/ws'
 import { AppContext, type AppContextValue } from './context'
 import { useTheme } from '@/components/theme-context'
 import { getRecordingBitrateKbps, normalizeStatus } from '../features/shared/recording-task'
+import NowContextProvider from '../features/shared/now-context'
 
 const CLIENT_ERROR_LOG_LIMIT = 50_000
 
@@ -61,7 +62,6 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
   const [appConfig, setAppConfig] = useState<AppConfig | null>(null)
   const [taskErrorLog, setTaskErrorLog] = useState<TaskErrorLogEntry[]>([])
   const taskErrorLogGenerationRef = useRef(0)
-  const [now, setNow] = useState(new Date())
   const [wsConnectionStatus, setWsConnectionStatus] = useState<'connecting' | 'connected' | 'reconnecting' | 'disconnected'>('connecting')
   const [browserOnline, setBrowserOnline] = useState(() => navigator.onLine)
   const [lastApiSuccessAt, setLastApiSuccessAt] = useState<number | null>(null)
@@ -205,7 +205,6 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
       const status = await getSystemStatus()
       serverOffsetMsRef.current = new Date(status.systemTime).getTime() - Date.now()
       setSystemStatus(status)
-      setNow(new Date(Date.now() + serverOffsetMsRef.current))
     } catch {
       notifyError('加载系统状态失败')
     }
@@ -225,12 +224,8 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
     return () => window.clearTimeout(timer)
   }, [refreshSystemStatus, reloadTasks, reloadChannels, reloadChannelProfiles, reloadRecordings, reloadTimers, reloadConfig, reloadTaskErrorLog])
 
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      setNow(new Date(Date.now() + serverOffsetMsRef.current))
-    }, 1000)
-    return () => window.clearInterval(timer)
-  }, [])
+  // 每秒 tick 已移至 NowContextProvider（见渲染部分），避免本 context
+  // 的 value 每秒变化把所有消费者（含 EPG 网格里数千个录制按钮）拖下水重渲染
 
   // 任务推送以 200ms 为窗口攒批统一应用：既消除各行错峰刷新，又让新建/删除等生命周期事件保持跟手
   useEffect(() => {
@@ -548,8 +543,8 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
   const totalBitrateKbps = useMemo(() => {
     return tasks
       .filter(task => normalizeStatus(task.status) === 'Recording')
-      .reduce((total, task) => total + getRecordingBitrateKbps(task, now.getTime()), 0)
-  }, [tasks, now])
+      .reduce((total, task) => total + getRecordingBitrateKbps(task, Date.now()), 0)
+  }, [tasks])
 
   // 防抖处理实时码率，避免频繁变化
   useEffect(() => {
@@ -578,16 +573,9 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
       systemStatus,
       appConfig,
       taskErrorLog,
-      now,
-      connectionStatus: (() => {
-        if (!browserOnline) return 'disconnected'
-        if (wsConnectionStatus === 'connected') return 'connected'
-        const apiRecentlyOk = lastApiSuccessAt !== null && now.getTime() - lastApiSuccessAt < 30000
-        if (apiRecentlyOk) {
-          return wsConnectionStatus === 'connecting' ? 'connecting' : 'reconnecting'
-        }
-        return wsConnectionStatus === 'connecting' ? 'connecting' : 'disconnected'
-      })(),
+      wsConnectionStatus,
+      browserOnline,
+      lastApiSuccessAt,
       themeMode,
       setThemeMode,
       reloadTasks,
@@ -624,7 +612,6 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
       systemStatus,
       appConfig,
       taskErrorLog,
-      now,
       wsConnectionStatus,
       browserOnline,
       lastApiSuccessAt,
@@ -655,5 +642,10 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
     ],
   )
 
-  return <AppContext.Provider value={value}>{children}</AppContext.Provider>
+  // NowProvider 独立提供每秒 tick：它自身重渲染不会波及本 context 的消费者
+  return (
+    <AppContext.Provider value={value}>
+      <NowContextProvider serverOffsetRef={serverOffsetMsRef}>{children}</NowContextProvider>
+    </AppContext.Provider>
+  )
 }

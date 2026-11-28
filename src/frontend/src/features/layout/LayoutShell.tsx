@@ -14,6 +14,7 @@ import {
   ScrollText
 } from 'lucide-react'
 import { useAppContext } from '../../app/context'
+import { useNow } from '../shared/now-context'
 import { formatBytes, formatDateTime } from '../shared/format'
 import AppRoutes from '../routes.tsx'
 import TaskErrorLogPanel from '../error-log/TaskErrorLogPanel'
@@ -39,7 +40,8 @@ const navItems = [
 ]
 
 const LayoutShell = () => {
-  const { systemStatus, now } = useAppContext()
+  const { systemStatus } = useAppContext()
+  const now = useNow()
   const location = useLocation()
   
   const diskFree = systemStatus ? formatBytes(systemStatus.disk.freeBytes) : '--'

@@ -4,7 +4,6 @@ import type { RouteObject } from 'react-router-dom'
 import { EpgProvider } from '../context/EpgContext'
 import { EpgLayout } from '../layout/EpgLayout'
 
-const EpgOverviewPage = lazy(() => import('../pages/EpgOverviewPage'))
 const EpgChannelsPage = lazy(() => import('../pages/EpgChannelsPage'))
 const EpgChannelPage = lazy(() => import('../pages/EpgChannelPage'))
 const EpgCurrentPage = lazy(() => import('../pages/EpgCurrentPage'))
@@ -20,7 +19,8 @@ export const epgRoutes: RouteObject[] = [
       </EpgProvider>
     ),
     children: [
-      { index: true, element: <EpgOverviewPage /> },
+      // 横向频道网格作为节目表首页；current 为兼容旧链接保留的别名
+      { index: true, element: <EpgCurrentPage /> },
       { path: 'channels', element: <EpgChannelsPage /> },
       { path: 'channels/:channelId', element: <EpgChannelPage /> },
       { path: 'current', element: <EpgCurrentPage /> },

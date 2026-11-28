@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { CalendarClock, Plus, Timer as TimerIcon, Trash2, Pencil } from 'lucide-react'
 import { useAppContext } from '../../app/context'
+import { useNow } from '../shared/now-context'
 import type { RecordingTimer, TimerUpsertPayload } from '../../types'
 import { formatDateTime } from '../shared/format'
 import { ChannelProtocolBadge } from '@/components/channel-protocol-badge'
@@ -28,7 +29,8 @@ const toUpsertPayload = (timer: RecordingTimer, enabled: boolean): TimerUpsertPa
 })
 
 const TimersPage = () => {
-  const { timers, channels, now, updateTimer, deleteTimer } = useAppContext()
+  const { timers, channels, updateTimer, deleteTimer } = useAppContext()
+  const now = useNow()
   const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<RecordingTimer | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<RecordingTimer | null>(null)

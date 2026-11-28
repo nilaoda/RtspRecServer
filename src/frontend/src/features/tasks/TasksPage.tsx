@@ -4,6 +4,7 @@ import { Loader2, Plus, Info, Download, Trash2, StopCircle, Ban, RefreshCw, Cale
 import { toast } from 'sonner'
 
 import { useAppContext } from '../../app/context'
+import { useNow } from '../shared/now-context'
 import { extendLiveTasks, getTaskLog, retryTask } from '../../services/api'
 import type { RecordingTaskDto, RecordingTaskRuntimeSnapshot } from '../../types'
 import { formatBytes, formatDateTime } from '../shared/format'
@@ -270,7 +271,8 @@ const TaskProgress = ({
 )
 
 const TasksPage = () => {
-  const { tasks, channels, reloadTasks, stopTask, stopTasks, updateTaskEndTime, deleteTask, deleteTasks, getTaskMediaInfo, now, totalBitrateKbps } = useAppContext()
+  const { tasks, channels, reloadTasks, stopTask, stopTasks, updateTaskEndTime, deleteTask, deleteTasks, getTaskMediaInfo, totalBitrateKbps } = useAppContext()
+  const now = useNow()
   const [searchParams, setSearchParams] = useSearchParams()
   const linkedTaskId = searchParams.get('task')
   const linkedTask = linkedTaskId === null ? undefined : tasks.find((task) => String(task.id) === linkedTaskId)

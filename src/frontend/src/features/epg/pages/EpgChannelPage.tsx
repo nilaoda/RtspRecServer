@@ -7,7 +7,11 @@ import { cn } from '@/lib/utils'
 import Loading from '../../shared/Loading'
 import ChannelMark from '../components/ChannelMark'
 import RecordProgramButton from '../components/RecordProgramButton'
+import { useAppContext } from '../../../app/context'
+import { useNow } from '../../shared/now-context'
 import { useEpgContext } from '../context/useEpgContext'
+import { findReservedTaskWithChannel, matchRecordingChannel } from '../lib/recording'
+import { getRecordingSourceMode } from '../../shared/recording-source'
 import { formatProgramTime, getProgramProgress } from '../lib/schedule'
 import type { EpgProgram } from '../types/epg'
 
@@ -45,9 +49,11 @@ const dayLabel = (date: Date, today: Date) => {
 export default function EpgChannelPage() {
   const { channelId: urlChannelId } = useParams<{ channelId: string }>()
   const navigate = useNavigate()
-  const { channels, getChannelPrograms, now } = useEpgContext()
-  const selectedChannelId = urlChannelId ?? channels[0]?.id ?? null
-  const selectedChannel = channels.find(channel => channel.id === selectedChannelId)
+  const { channels: epgChannels, getChannelPrograms } = useEpgContext()
+  const { channels, tasks } = useAppContext()
+  const now = useNow().getTime()
+  const selectedChannelId = urlChannelId ?? epgChannels[0]?.id ?? null
+  const selectedChannel = epgChannels.find(channel => channel.id === selectedChannelId)
   const [programList, setProgramList] = useState<{ channelId: string; programs: EpgProgram[] } | null>(null)
   const [chosenDate, setChosenDate] = useState<string | null>(null)
   const today = formatDate(new Date(now))
@@ -57,6 +63,13 @@ export default function EpgChannelPage() {
   const scheduleRef = useRef<HTMLDivElement>(null)
   const dateStripRef = useRef<HTMLDivElement>(null)
   const selectedDateRef = useRef<HTMLButtonElement>(null)
+
+  // 本页录制频道的匹配与预约状态：供每行录制按钮使用（按钮已不订阅全局 tick）
+  const matchedChannel = useMemo(
+    () => (selectedChannel ? matchRecordingChannel(selectedChannel.name, channels) : null),
+    [selectedChannel, channels],
+  )
+  const matchedIsCatchup = matchedChannel != null && getRecordingSourceMode(matchedChannel.url) === 'catchup'
 
   useEffect(() => {
     if (!selectedChannelId) return
@@ -117,10 +130,10 @@ export default function EpgChannelPage() {
       <aside className="hidden min-h-0 min-w-0 flex-col border-r bg-muted/25 lg:flex">
         <div className="flex items-center justify-between gap-2 border-b px-4 py-3.5">
           <p className="text-sm font-semibold">频道</p>
-          <span className="text-xs tabular-nums text-muted-foreground">{channels.length}</span>
+          <span className="text-xs tabular-nums text-muted-foreground">{epgChannels.length}</span>
         </div>
         <nav aria-label="频道列表" className="min-h-0 flex-1 overflow-y-auto p-2">
-          {channels.map(channel => (
+          {epgChannels.map(channel => (
             <Link
               key={channel.id}
               to={`/epg/channels/${encodeURIComponent(channel.id)}`}
@@ -156,7 +169,7 @@ export default function EpgChannelPage() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {channels.map(channel => <SelectItem key={channel.id} value={channel.id}>{channel.name}</SelectItem>)}
+                {epgChannels.map(channel => <SelectItem key={channel.id} value={channel.id}>{channel.name}</SelectItem>)}
               </SelectContent>
             </Select>
           </div>
@@ -240,7 +253,19 @@ export default function EpgChannelPage() {
                         </div>
                       )}
                     </div>
-                    <RecordProgramButton program={program} channelName={selectedChannel.name} compact />
+                    <RecordProgramButton
+                      program={program}
+                      compact
+                      isPast={isPast}
+                      reserved={findReservedTaskWithChannel(program, matchedChannel, selectedChannel.name, tasks) != null}
+                      prefillChannelId={
+                        matchedChannel == null
+                          ? undefined
+                          : isPast && !matchedIsCatchup
+                            ? undefined
+                            : matchedChannel.id
+                      }
+                    />
                   </li>
                 )
               })}

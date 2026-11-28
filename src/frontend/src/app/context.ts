@@ -13,6 +13,8 @@ import type {
 } from '../types'
 import type { UpdateConfigPayload } from '../services/api'
 
+export type ConnectionStatus = 'connecting' | 'connected' | 'reconnecting' | 'disconnected'
+
 export type AppContextValue = {
   tasks: RecordingTaskDto[]
   channels: ChannelConfig[]
@@ -22,8 +24,9 @@ export type AppContextValue = {
   systemStatus: SystemStatus | null
   appConfig: AppConfig | null
   taskErrorLog: TaskErrorLogEntry[]
-  now: Date
-  connectionStatus: 'connecting' | 'connected' | 'reconnecting' | 'disconnected'
+  wsConnectionStatus: ConnectionStatus
+  browserOnline: boolean
+  lastApiSuccessAt: number | null
   themeMode: 'dark' | 'light'
   setThemeMode: (mode: 'dark' | 'light') => void
   reloadTasks: () => Promise<void>
@@ -55,6 +58,26 @@ export type AppContextValue = {
   getTaskMediaInfo: (id: number) => Promise<string>
   getRecordingMediaInfo: (filePath: string) => Promise<string>
   totalBitrateKbps: number // 实时总码率
+}
+
+// 连接状态展示的统一判定：WS 已连接视为正常；WS 未就绪时若 30 秒内
+// 有成功的 REST 请求则认为仍在连接中。nowMs 由调用方传入（useNow），
+// 本函数保持纯函数以便复用。
+export const resolveConnectionStatus = (
+  { wsConnectionStatus, browserOnline, lastApiSuccessAt }: {
+    wsConnectionStatus: ConnectionStatus
+    browserOnline: boolean
+    lastApiSuccessAt: number | null
+  },
+  nowMs: number,
+): ConnectionStatus => {
+  if (!browserOnline) return 'disconnected'
+  if (wsConnectionStatus === 'connected') return 'connected'
+  const apiRecentlyOk = lastApiSuccessAt !== null && nowMs - lastApiSuccessAt < 30000
+  if (apiRecentlyOk) {
+    return wsConnectionStatus === 'connecting' ? 'connecting' : 'reconnecting'
+  }
+  return wsConnectionStatus === 'connecting' ? 'connecting' : 'disconnected'
 }
 
 export const AppContext = createContext<AppContextValue | null>(null)

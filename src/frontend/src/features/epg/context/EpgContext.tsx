@@ -1,13 +1,9 @@
 import React, { useState, useEffect, useCallback, type ReactNode } from 'react'
 import type { EpgChannel, EpgProgram, CurrentProgramInfo, BackendEpgProgram } from '../types/epg'
 import * as api from '../../../services/api'
-import { useAppContext } from '../../../app/context'
 import { EpgContext } from './useEpgContext'
 
 export const EpgProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  const { now: systemNow } = useAppContext()
-  const now = systemNow.getTime()
-  
   const [channels, setChannels] = useState<EpgChannel[]>([])
   const [currentPrograms, setCurrentPrograms] = useState<CurrentProgramInfo[]>([])
   const [categories, setCategories] = useState<string[]>([])
@@ -134,8 +130,8 @@ export const EpgProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   }
 
   // 必须保持引用稳定：EpgChannelPage 的数据加载 effect 依赖 getChannelPrograms，
-  // 而 Provider 因 AppContext 的 now 每秒重渲染，内联函数会导致每秒重新拉取节目表，
-  // 进而把节目列表（含打开中的预约弹窗）反复卸载重建。
+  // 内联函数会在 Provider 重渲染时重新拉取节目表，进而把节目列表
+  //（含打开中的预约弹窗）反复卸载重建。
   const getChannelPrograms = useCallback(async (channelId: string) => {
     try {
       const data = await api.getEpgChannelPrograms(channelId)
@@ -167,8 +163,7 @@ export const EpgProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         error,
         refresh,
         getChannelPrograms,
-        getCategoryChannels,
-        now
+        getCategoryChannels
       }}
     >
       {children}

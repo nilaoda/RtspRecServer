@@ -1,9 +1,6 @@
 import { useMemo, useState } from 'react'
 import { CalendarCheck, CalendarPlus, History } from 'lucide-react'
-import { useAppContext } from '../../../app/context'
-import { getRecordingSourceMode } from '../../shared/recording-source'
 import type { EpgProgram } from '../types/epg'
-import { findReservedTask, matchRecordingChannel } from '../lib/recording'
 import TaskFormDialog, { type TaskFormInitialValues } from '../../tasks/TaskFormDialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -11,35 +8,34 @@ import { cn } from '@/lib/utils'
 
 export default function RecordProgramButton({
   program,
-  channelName,
   compact = false,
   className,
+  isPast,
+  reserved,
+  prefillChannelId,
 }: {
   program: EpgProgram
-  channelName: string
   compact?: boolean
   className?: string
+  /** 节目是否已播完：由调用方按统一的 now 计算，避免本组件订阅每秒 tick */
+  isPast: boolean
+  /** 该节目是否已有预约中的任务：由调用方批量计算后传入 */
+  reserved: boolean
+  /** 自动匹配到的录制频道 ID（预填建议）：由调用方按频道计算后传入 */
+  prefillChannelId?: number
 }) {
-  const { channels, tasks, now } = useAppContext()
   const [open, setOpen] = useState(false)
-  const reservedTask = findReservedTask(program, channelName, channels, tasks)
-  const isPast = program.endTime.getTime() <= now.getTime()
-
-  const matchedChannel = useMemo(
-    () => matchRecordingChannel(channelName, channels),
-    [channelName, channels],
-  )
   const initialValues = useMemo<TaskFormInitialValues>(
     () => ({
-      channelId: matchedChannel?.id,
+      channelId: prefillChannelId,
       startTime: program.startTime,
       endTime: program.endTime,
       taskName: program.title,
     }),
-    [matchedChannel, program],
+    [prefillChannelId, program],
   )
 
-  if (reservedTask) {
+  if (reserved) {
     return (
       <Badge
         variant="secondary"
@@ -57,11 +53,6 @@ export default function RecordProgramButton({
   if (isPast) {
     // 已播出的节目都可以尝试回看录制：自动匹配只作预填建议，
     // 频道由用户在弹窗里自行选择（弹窗仅列出 RTSP 回放源频道）。
-    const prefillChannelId =
-      matchedChannel != null && getRecordingSourceMode(matchedChannel.url) === 'catchup'
-        ? matchedChannel.id
-        : undefined
-
     return (
       <>
         {compact ? (
@@ -81,17 +72,19 @@ export default function RecordProgramButton({
             回看录制
           </Button>
         )}
-        <TaskFormDialog
-          open={open}
-          onOpenChange={setOpen}
-          lookbackOnly
-          initialValues={{
-            channelId: prefillChannelId,
-            startTime: program.startTime,
-            endTime: program.endTime,
-            taskName: program.title,
-          }}
-        />
+        {open && (
+          <TaskFormDialog
+            open={open}
+            onOpenChange={setOpen}
+            lookbackOnly
+            initialValues={{
+              channelId: prefillChannelId,
+              startTime: program.startTime,
+              endTime: program.endTime,
+              taskName: program.title,
+            }}
+          />
+        )}
       </>
     )
   }
@@ -99,13 +92,13 @@ export default function RecordProgramButton({
   return (
     <>
       {compact ? (
-          <Button
-            variant="ghost"
-            size="icon"
-            title="预约录制"
-            className={cn('relative h-10 w-10 text-muted-foreground hover:text-primary sm:h-9 sm:w-9', className)}
-            onClick={() => setOpen(true)}
-          >
+        <Button
+          variant="ghost"
+          size="icon"
+          title="预约录制"
+          className={cn('relative h-10 w-10 text-muted-foreground hover:text-primary sm:h-9 sm:w-9', className)}
+          onClick={() => setOpen(true)}
+        >
           <CalendarPlus className="h-4 w-4" />
           <span className="sr-only">预约录制</span>
         </Button>
@@ -115,7 +108,7 @@ export default function RecordProgramButton({
           录制
         </Button>
       )}
-      <TaskFormDialog open={open} onOpenChange={setOpen} initialValues={initialValues} />
+      {open && <TaskFormDialog open={open} onOpenChange={setOpen} initialValues={initialValues} />}
     </>
   )
 }

@@ -4,6 +4,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import * as z from 'zod'
 import { Check, ChevronsUpDown } from 'lucide-react'
 import { useAppContext } from '../../app/context'
+import { useNowGetter } from '../shared/now-context'
 import { formatChannelCodecSummary } from '../shared/channel-probe'
 import { getRecordingSourceMode } from '../shared/recording-source'
 import { ChannelProtocolBadge } from '@/components/channel-protocol-badge'
@@ -73,7 +74,8 @@ export default function TaskFormDialog({
   /** 回看模式：频道列表只显示 RTSP 回放源（支持录制过去的时间段） */
   lookbackOnly?: boolean
 }) {
-  const { channels, channelProfiles, createTask, now } = useAppContext()
+  const { channels, channelProfiles, createTask } = useAppContext()
+  const getNow = useNowGetter()
   // 回看模式：只列 RTSP 回放源频道（录制过去的时间段需要源支持时移/回看）
   const selectableChannels = useMemo(
     () =>
@@ -126,7 +128,7 @@ export default function TaskFormDialog({
     wasOpenRef.current = true
 
     if (initialValues) {
-      const start = initialValues.startTime ?? (entry ? now : new Date())
+      const start = initialValues.startTime ?? new Date()
       form.reset({
         channelId:
           initialValues.channelId != null
@@ -163,11 +165,11 @@ export default function TaskFormDialog({
         ? String(draft.channelId)
         : String(channels[0]?.id ?? '')
     form.reset({ channelId: preferredChannelId, startTime, endTime, taskName: draft?.taskName ?? '' })
-  }, [open, initialValues, channels, entry, form, now])
+  }, [open, initialValues, channels, entry, form])
 
   const onSubmit = async (values: TaskFormValues) => {
     const channelId = parseInt(values.channelId)
-    if (!fromEpg && isLive && values.endTime <= now) {
+    if (!fromEpg && isLive && values.endTime.getTime() <= getNow().getTime()) {
       form.setError('endTime', { message: '直播录制的结束时间必须晚于当前时间' })
       return
     }
@@ -191,6 +193,7 @@ export default function TaskFormDialog({
   }
 
   const recordNow = (minutes: number) => {
+    const now = getNow()
     form.setValue('startTime', now, { shouldDirty: true })
     form.setValue('endTime', new Date(now.getTime() + minutes * 60 * 1000), { shouldDirty: true })
     void form.handleSubmit(onSubmit)()
