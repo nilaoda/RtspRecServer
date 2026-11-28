@@ -18,22 +18,50 @@ export const isActiveTask = (task: RecordingTaskDto) => {
 
 const normalizeName = (name: string) => name.replace(/\s+/g, '').toLowerCase()
 
+// 比较键：去空白 → 去分隔符（- _ · 等）→ 去画质后缀（高清/HD 等），
+// 使 "CCTV-1"、"CCTV1高清"、"CCTV16-HD" 与 "CCTV1"、"CCTV16" 视为同一频道。
+// 不剥离 "+"（CCTV5+ 与 CCTV5 是不同频道）与数字（CCTV1 ≠ CCTV12）。
+const stripSeparators = (name: string) => name.replace(/[-_·・.。,，()（）【】\[\]]+/g, '')
+const stripQualitySuffix = (name: string) =>
+  name
+    .replace(/(高清|标清|超清|蓝光|fhd|uhd|hd)+$/i, '')
+    .replace(/[-_·・]+$/, '')
+
+const compareKey = (name: string) => stripQualitySuffix(stripSeparators(normalizeName(name)))
+
+// 互相包含时的数字边界守卫：CCTV1 不能匹配 CCTV12（边界处是数字）
+const containsWithDigitGuard = (longer: string, shorter: string): boolean => {
+  if (!shorter) return false
+  let start = longer.indexOf(shorter)
+  while (start >= 0) {
+    const end = start + shorter.length
+    const before = start > 0 ? longer[start - 1] : ''
+    const after = end < longer.length ? longer[end] : ''
+    if ((!before || !/\d/.test(before)) && (!after || !/\d/.test(after))) {
+      return true
+    }
+    start = longer.indexOf(shorter, start + 1)
+  }
+  return false
+}
+
 const namesRelated = (a: string, b: string) => {
-  const x = normalizeName(a)
-  const y = normalizeName(b)
-  return x !== '' && y !== '' && (x === y || x.includes(y) || y.includes(x))
+  const ka = compareKey(a)
+  const kb = compareKey(b)
+  if (!ka || !kb) return false
+  return containsWithDigitGuard(ka, kb) || containsWithDigitGuard(kb, ka)
 }
 
 export const matchRecordingChannel = (
   epgChannelName: string,
   channels: ChannelConfig[],
 ): ChannelConfig | null => {
-  const target = normalizeName(epgChannelName)
+  const target = compareKey(epgChannelName)
   if (!target) {
     return null
   }
 
-  const exact = channels.find((channel) => normalizeName(channel.name) === target)
+  const exact = channels.find((channel) => compareKey(channel.name) === target)
   if (exact) {
     return exact
   }
@@ -41,8 +69,8 @@ export const matchRecordingChannel = (
   let best: ChannelConfig | null = null
   let bestLength = 0
   for (const channel of channels) {
-    const name = normalizeName(channel.name)
-    if (!name || !(name.includes(target) || target.includes(name))) {
+    const name = compareKey(channel.name)
+    if (!name || !(containsWithDigitGuard(name, target) || containsWithDigitGuard(target, name))) {
       continue
     }
     const length = Math.min(name.length, target.length)

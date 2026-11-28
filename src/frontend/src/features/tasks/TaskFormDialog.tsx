@@ -64,16 +64,27 @@ export default function TaskFormDialog({
   onOpenChange,
   initialValues,
   entry,
+  lookbackOnly = false,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   initialValues?: TaskFormInitialValues
   entry?: 'channel' | 'retry'
+  /** 回看模式：频道列表只显示 RTSP 回放源（支持录制过去的时间段） */
+  lookbackOnly?: boolean
 }) {
   const { channels, channelProfiles, createTask, now } = useAppContext()
+  // 回看模式：只列 RTSP 回放源频道（录制过去的时间段需要源支持时移/回看）
+  const selectableChannels = useMemo(
+    () =>
+      lookbackOnly
+        ? channels.filter((channel) => getRecordingSourceMode(channel.url) === 'catchup')
+        : channels,
+    [channels, lookbackOnly],
+  )
   const channelGroups = useMemo(() => {
     const groups = new Map<string, typeof channels>()
-    for (const channel of channels) {
+    for (const channel of selectableChannels) {
       const group = channel.group?.trim() || '未分组'
       const items = groups.get(group)
       if (items) {
@@ -118,7 +129,9 @@ export default function TaskFormDialog({
       const start = initialValues.startTime ?? (entry ? now : new Date())
       form.reset({
         channelId:
-          initialValues.channelId != null ? String(initialValues.channelId) : String(channels[0]?.id ?? ''),
+          initialValues.channelId != null
+            ? String(initialValues.channelId)
+            : String(selectableChannels[0]?.id ?? ''),
         startTime: start,
         endTime: initialValues.endTime ?? new Date(start.getTime() + 30 * 60 * 1000),
         taskName: initialValues.taskName ?? '',
@@ -189,13 +202,23 @@ export default function TaskFormDialog({
         className="max-h-[90dvh] max-w-[calc(100vw-2rem)] overflow-x-hidden overflow-y-auto sm:max-w-[500px]"
       >
         <DialogHeader>
-          <DialogTitle>{fromEpg ? '预约录制' : entry === 'retry' ? '重新安排直播录制' : '新建录制任务'}</DialogTitle>
+          <DialogTitle>
+            {lookbackOnly
+              ? '回看录制'
+              : fromEpg
+                ? '预约录制'
+                : entry === 'retry'
+                  ? '重新安排直播录制'
+                  : '新建录制任务'}
+          </DialogTitle>
           <DialogDescription>
-            {fromEpg
-              ? '已按节目表预填频道和时间，节目表仅供参考，可自行修改。时间为本地时区。'
-              : entry === 'retry'
-                ? '原直播时段已结束，请选择新的录制时间。原任务记录会保留。'
-                : '请设置录制频道和时间段。时间为本地时区。'}
+            {lookbackOnly
+              ? '请选择 RTSP 回放源频道与要录制的回看时间段，源不支持时移时可能录制失败。时间为本地时区。'
+              : fromEpg
+                ? '已按节目表预填频道和时间，节目表仅供参考，可自行修改。时间为本地时区。'
+                : entry === 'retry'
+                  ? '原直播时段已结束，请选择新的录制时间。原任务记录会保留。'
+                  : '请设置录制频道和时间段。时间为本地时区。'}
           </DialogDescription>
         </DialogHeader>
         <Form {...form}>

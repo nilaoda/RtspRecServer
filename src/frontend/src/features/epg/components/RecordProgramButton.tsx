@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
-import { CalendarCheck, CalendarPlus } from 'lucide-react'
+import { CalendarCheck, CalendarPlus, History } from 'lucide-react'
 import { useAppContext } from '../../../app/context'
+import { getRecordingSourceMode } from '../../shared/recording-source'
 import type { EpgProgram } from '../types/epg'
 import { findReservedTask, matchRecordingChannel } from '../lib/recording'
 import TaskFormDialog, { type TaskFormInitialValues } from '../../tasks/TaskFormDialog'
@@ -54,7 +55,45 @@ export default function RecordProgramButton({
   }
 
   if (isPast) {
-    return null
+    // 已播出的节目都可以尝试回看录制：自动匹配只作预填建议，
+    // 频道由用户在弹窗里自行选择（弹窗仅列出 RTSP 回放源频道）。
+    const prefillChannelId =
+      matchedChannel != null && getRecordingSourceMode(matchedChannel.url) === 'catchup'
+        ? matchedChannel.id
+        : undefined
+
+    return (
+      <>
+        {compact ? (
+          <Button
+            variant="ghost"
+            size="icon"
+            title="回看录制"
+            className={cn('h-10 w-10 text-muted-foreground hover:text-primary sm:h-9 sm:w-9', className)}
+            onClick={() => setOpen(true)}
+          >
+            <History className="h-4 w-4" />
+            <span className="sr-only">回看录制</span>
+          </Button>
+        ) : (
+          <Button variant="outline" size="sm" className={cn('gap-1.5', className)} onClick={() => setOpen(true)}>
+            <History className="h-3.5 w-3.5" />
+            回看录制
+          </Button>
+        )}
+        <TaskFormDialog
+          open={open}
+          onOpenChange={setOpen}
+          lookbackOnly
+          initialValues={{
+            channelId: prefillChannelId,
+            startTime: program.startTime,
+            endTime: program.endTime,
+            taskName: program.title,
+          }}
+        />
+      </>
+    )
   }
 
   return (
