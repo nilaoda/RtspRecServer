@@ -69,7 +69,7 @@ export default function RecordProgramButton({
             variant="ghost"
             size="icon"
             title="回看录制"
-            className={cn('h-10 w-10 text-muted-foreground hover:text-primary sm:h-9 sm:w-9', className)}
+            className={cn('relative h-10 w-10 text-muted-foreground hover:text-primary sm:h-9 sm:w-9', className)}
             onClick={() => setOpen(true)}
           >
             <History className="h-4 w-4" />
@@ -99,13 +99,13 @@ export default function RecordProgramButton({
   return (
     <>
       {compact ? (
-        <Button
-          variant="ghost"
-          size="icon"
-          title="预约录制"
-          className={cn('h-10 w-10 text-muted-foreground hover:text-primary sm:h-9 sm:w-9', className)}
-          onClick={() => setOpen(true)}
-        >
+          <Button
+            variant="ghost"
+            size="icon"
+            title="预约录制"
+            className={cn('relative h-10 w-10 text-muted-foreground hover:text-primary sm:h-9 sm:w-9', className)}
+            onClick={() => setOpen(true)}
+          >
           <CalendarPlus className="h-4 w-4" />
           <span className="sr-only">预约录制</span>
         </Button>
