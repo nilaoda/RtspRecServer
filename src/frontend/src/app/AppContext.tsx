@@ -50,6 +50,9 @@ const mergeTaskErrorEntries = (previous: TaskErrorLogEntry[], incoming: TaskErro
 export const AppProvider = ({ children }: { children: React.ReactNode }) => {
   const [tasks, setTasks] = useState<RecordingTaskDto[]>([])
   const taskUpdatesDuringReload = useRef<Map<number, RecordingTaskDto> | null>(null)
+  // 每个录制任务的 WebSocket 推送到达时刻随任务各自错开，
+  // 攒进缓冲后随每秒 tick 一次性应用，避免任务表各行逐个刷新。
+  const pendingTaskUpdatesRef = useRef(new Map<number, RecordingTaskDto>())
   const [channels, setChannels] = useState<ChannelConfig[]>([])
   const [channelProfiles, setChannelProfiles] = useState<Record<number, ChannelProbeResult>>({})
   const [recordings, setRecordings] = useState<RecordingFileInfo[]>([])
@@ -229,6 +232,22 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
     return () => window.clearInterval(timer)
   }, [])
 
+  // 任务推送以 200ms 为窗口攒批统一应用：既消除各行错峰刷新，又让新建/删除等生命周期事件保持跟手
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const pending = pendingTaskUpdatesRef.current
+      if (pending.size === 0) return
+      const updates = Array.from(pending.values())
+      pending.clear()
+      setTasks((prev) => {
+        const byId = new Map(prev.map((task) => [task.id, task]))
+        for (const task of updates) byId.set(task.id, task)
+        return Array.from(byId.values())
+      })
+    }, 200)
+    return () => window.clearInterval(timer)
+  }, [])
+
   useEffect(() => {
     const onOnline = () => setBrowserOnline(true)
     const onOffline = () => setBrowserOnline(false)
@@ -290,15 +309,7 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
     const disconnect = connectWebSocket({
       onTaskUpdate: (task) => {
         taskUpdatesDuringReload.current?.set(task.id, task)
-        setTasks((prev) => {
-          const index = prev.findIndex((item) => item.id === task.id)
-          if (index >= 0) {
-            const next = [...prev]
-            next[index] = task
-            return next
-          }
-          return [...prev, task]
-        })
+        pendingTaskUpdatesRef.current.set(task.id, task)
       },
       onSystemStatus: (status) => {
         serverOffsetMsRef.current = new Date(status.systemTime).getTime() - Date.now()
