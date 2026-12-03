@@ -85,7 +85,7 @@ const TimersPage = () => {
       ) : (
         <Card>
           <CardContent className="p-0">
-            <div className="overflow-x-auto">
+            <div className="hidden overflow-x-auto lg:block">
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -162,6 +162,79 @@ const TimersPage = () => {
                   })}
                 </TableBody>
               </Table>
+            </div>
+            <div className="divide-y lg:hidden">
+              {timers.map((timer) => {
+                const next = timer.enabled ? nextWindowAt(timer, now) : null
+                const hasOffset = timer.preOffsetMinutes !== 0 || timer.postOffsetMinutes !== 0
+                return (
+                  <div key={timer.id} className={timer.enabled ? 'space-y-3 p-4' : 'space-y-3 p-4 opacity-60'}>
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="truncate font-medium" title={timer.name}>{timer.name}</div>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                          <span className="truncate">{timer.channelName}</span>
+                          {channelExists(timer) ? (
+                            <ChannelProtocolBadge url={timer.url} />
+                          ) : (
+                            <Badge variant="destructive" className="px-1 py-0 text-[10px]">频道缺失</Badge>
+                          )}
+                        </div>
+                      </div>
+                      <Switch
+                        checked={timer.enabled}
+                        onCheckedChange={(checked) => handleToggleEnabled(timer, checked)}
+                        aria-label={`启用 ${timer.name}`}
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3 text-xs">
+                      <div className="space-y-1">
+                        <div className="text-muted-foreground">时间窗口</div>
+                        <div className="font-mono whitespace-nowrap">{timer.startTime} - {timer.endTime}</div>
+                        <div className="text-muted-foreground">
+                          {hasOffset ? `提前 ${timer.preOffsetMinutes} / 延后 ${timer.postOffsetMinutes}` : '无余量'}
+                        </div>
+                      </div>
+                      <div className="space-y-1">
+                        <div className="text-muted-foreground">重复</div>
+                        <div>
+                          <Badge variant="secondary">{describeWeekdays(timer.weekdays)}</Badge>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3 text-xs">
+                      <div className="space-y-1">
+                        <div className="text-muted-foreground">下次执行</div>
+                        <div className="whitespace-nowrap">{next ? formatDateTime(next) : '—'}</div>
+                      </div>
+                      <div className="space-y-1">
+                        <div className="text-muted-foreground">上次触发</div>
+                        <div className="whitespace-nowrap text-muted-foreground">
+                          {timer.lastTriggeredAt ? formatDateTime(new Date(timer.lastTriggeredAt)) : '—'}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex justify-end gap-1">
+                      <Button variant="ghost" size="sm" className="h-8" onClick={() => openEdit(timer)}>
+                        <Pencil className="mr-1.5 h-4 w-4" />
+                        编辑
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-8 text-destructive hover:text-destructive"
+                        onClick={() => setDeleteTarget(timer)}
+                      >
+                        <Trash2 className="mr-1.5 h-4 w-4" />
+                        删除
+                      </Button>
+                    </div>
+                  </div>
+                )
+              })}
             </div>
           </CardContent>
         </Card>

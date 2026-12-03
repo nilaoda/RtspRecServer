@@ -161,11 +161,11 @@ export default function TaskFormDialog({
       if (!isNaN(d.getTime()) && d > startTime) endTime = d
     }
     const preferredChannelId =
-      draft?.channelId && channels.some((channel) => channel.id === draft.channelId)
+      draft?.channelId && selectableChannels.some((channel) => channel.id === draft.channelId)
         ? String(draft.channelId)
-        : String(channels[0]?.id ?? '')
+        : String(selectableChannels[0]?.id ?? '')
     form.reset({ channelId: preferredChannelId, startTime, endTime, taskName: draft?.taskName ?? '' })
-  }, [open, initialValues, channels, entry, form])
+  }, [open, initialValues, selectableChannels, entry, form])
 
   const onSubmit = async (values: TaskFormValues) => {
     const channelId = parseInt(values.channelId)

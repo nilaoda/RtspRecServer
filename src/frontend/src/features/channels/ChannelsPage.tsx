@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import * as z from 'zod'
-import { Activity, AlertCircle, CheckCircle2, CircleDot, FileDown, FileUp, FlaskConical, Info, Loader2, Plus, Save, Settings2, Square, Tags, Trash2 } from 'lucide-react'
+import { Activity, AlertCircle, CheckCircle2, CircleDot, FileDown, FileUp, FlaskConical, Info, Loader2, MoreHorizontal, Plus, Save, Settings2, Square, Tags, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { useAppContext } from '../../app/context'
@@ -879,7 +879,47 @@ const ChannelsPage = () => {
                 </Button>
                 <DropdownMenu>
                     <DropdownMenuTrigger asChild>
-                        <Button size="sm" variant="outline" disabled={channels.length === 0}>
+                        <Button size="sm" variant="outline" className="sm:hidden">
+                            <MoreHorizontal className="mr-2 h-4 w-4" />
+                            更多
+                        </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                        <DropdownMenuItem disabled={channels.length === 0} onSelect={() => exportChannels(channels, '全部频道')}>
+                            <FileDown className="mr-2 h-4 w-4" />
+                            导出全部频道
+                        </DropdownMenuItem>
+                        {(groupFilter !== ALL_GROUPS || channelSearch.trim()) && (
+                            <DropdownMenuItem disabled={filteredChannels.length === 0} onSelect={() => exportChannels(filteredChannels, '筛选频道')}>
+                                <FileDown className="mr-2 h-4 w-4" />
+                                导出当前筛选
+                            </DropdownMenuItem>
+                        )}
+                        {selectedCount > 0 && (
+                            <DropdownMenuItem onSelect={() => exportChannels(selectedChannels, '选中频道')}>
+                                <FileDown className="mr-2 h-4 w-4" />
+                                导出选中频道
+                            </DropdownMenuItem>
+                        )}
+                        <DropdownMenuItem disabled={scanning} onSelect={openGroupManager}>
+                            <Tags className="mr-2 h-4 w-4" />
+                            管理分组
+                        </DropdownMenuItem>
+                        {invalidChannels.length > 0 && (
+                            <DropdownMenuItem
+                                disabled={scanning}
+                                className="text-destructive focus:text-destructive"
+                                onSelect={() => setRemoveInvalidOpen(true)}
+                            >
+                                <Trash2 className="mr-2 h-4 w-4" />
+                                移除失效 ({invalidChannels.length})
+                            </DropdownMenuItem>
+                        )}
+                    </DropdownMenuContent>
+                </DropdownMenu>
+                <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                        <Button size="sm" variant="outline" className="hidden sm:inline-flex" disabled={channels.length === 0}>
                             <FileDown className="mr-2 h-4 w-4" />
                             导出 M3U
                         </Button>
@@ -897,7 +937,7 @@ const ChannelsPage = () => {
                     </DropdownMenuContent>
                 </DropdownMenu>
                 <Select value={groupFilter} onValueChange={onGroupFilterChange}>
-                    <SelectTrigger className="h-8 w-[140px] text-xs" aria-label="按分组筛选">
+                    <SelectTrigger className="h-8 w-[120px] text-xs sm:w-[140px]" aria-label="按分组筛选">
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -909,9 +949,9 @@ const ChannelsPage = () => {
                     </SelectContent>
                 </Select>
                 {(groupFilter !== ALL_GROUPS || channelSearch.trim()) && (
-                    <span className="text-xs text-muted-foreground">显示 {filteredChannels.length}</span>
+                    <span className="hidden text-xs text-muted-foreground sm:inline">显示 {filteredChannels.length}</span>
                 )}
-                <Button size="sm" variant="outline" onClick={openGroupManager} disabled={scanning}>
+                <Button size="sm" variant="outline" className="hidden sm:inline-flex" onClick={openGroupManager} disabled={scanning}>
                     <Tags className="mr-2 h-4 w-4" />
                     管理分组
                 </Button>
@@ -919,7 +959,7 @@ const ChannelsPage = () => {
                     <Button
                         size="sm"
                         variant="outline"
-                        className="text-destructive hover:text-destructive"
+                        className="hidden text-destructive hover:text-destructive sm:inline-flex"
                         onClick={() => setRemoveInvalidOpen(true)}
                         disabled={scanning}
                     >
