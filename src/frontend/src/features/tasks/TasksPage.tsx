@@ -149,9 +149,13 @@ const getTaskDisplay = (task: RecordingTaskDto, nowMs: number): TaskDisplay => {
   const startedAt = parseTaskTime(task.startedAt)
   const finishedAt = parseTaskTime(task.finishedAt)
   // 显示开始时间与计划时长必须使用同一个时间基准：
-  // 已实际开始的任务用 startedAt，未开始的任务用预约开始时间，避免出现
-  // 时间列相同但计划时长相差 1 秒的情况。
-  const displayStart = task.isLive && Number.isFinite(startedAt) ? startedAt : start
+  // - 已实际开始：用 startedAt
+  // - 直播任务已过预约开始但还没开始：用当前时间（实际会立即开录剩余部分）
+  // - 其余：用预约开始时间
+  const effectiveStart = task.isLive
+    ? (Number.isFinite(startedAt) ? startedAt : Math.max(start, nowMs))
+    : start
+  const displayStart = effectiveStart
   // 统一按秒截断，和 formatDateTime/formatDuration 的显示精度保持一致
   const toWholeSecond = (value: number) => Math.floor(value / 1000) * 1000
   const plannedDuration = Number.isFinite(displayStart) && Number.isFinite(end)
@@ -899,8 +903,10 @@ const TasksPage = () => {
                                     <TableCell>
                                         <div
                                             className="flex flex-col text-xs text-muted-foreground"
-                                            title={task.isLive && Number.isFinite(startedAt) && displayStart !== start
-                                                ? `实际开始；预约开始：${formatDateTime(new Date(start))}`
+                                            title={task.isLive && displayStart !== start
+                                                ? Number.isFinite(startedAt)
+                                                    ? `实际开始；预约开始：${formatDateTime(new Date(start))}`
+                                                    : `预计开始；预约开始：${formatDateTime(new Date(start))}`
                                                 : undefined}
                                         >
                                             <span className="whitespace-nowrap">{formatDateTime(new Date(displayStart))}</span>
