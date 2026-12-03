@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { CalendarX, List, Search } from 'lucide-react'
 import { useAppContext } from '../../../app/context'
-import { useNow } from '../../shared/now-context'
+import { useCoarseNow, useNow } from '../../shared/now-context'
 import { getEpgAllPrograms } from '../../../services/api'
 import RecordProgramButton from '../components/RecordProgramButton'
 import { isActiveTask, matchRecordingChannel, namesRelated } from '../lib/recording'
@@ -53,12 +53,27 @@ type ProgramCellProps = {
   isMatch: boolean
   reserved: boolean
   prefillChannelId: number | undefined
-  /** 仅正在播出的卡片提供，其余为 undefined 以保持 props 稳定 */
-  progress?: { pct: number; remaining: number }
 }
 
-// 单个节目卡片。只有“正在播出”卡片的 progress 随每秒 tick 变化，
-// 其余卡片的 props 在数据/搜索词不变时全部稳定，memo 可跳过绝大多数每秒重渲染。
+// 只有“正在播出”的进度条订阅每秒 tick，避免整张节目网格随秒刷新
+const ProgramProgress = ({ start, end }: { start: number; end: number }) => {
+  const now = useNow().getTime()
+  const pct = end > start
+    ? Math.min(100, Math.max(0, Math.round(((now - start) / (end - start)) * 100)))
+    : 0
+  const remaining = Math.max(0, Math.round((end - now) / 60000))
+  return (
+    <div className="mt-1.5">
+      <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+        <div className="h-full bg-primary" style={{ width: `${pct}%` }} />
+      </div>
+      <div className="mt-1 text-right text-[11px] text-muted-foreground">剩余 {remaining} 分钟</div>
+    </div>
+  )
+}
+
+// 单个节目卡片。除“正在播出”的进度条外，props 在数据/搜索词不变时全部稳定，
+// memo 可跳过绝大多数重渲染。
 const ProgramCell = memo(function ProgramCell({
   p,
   isCurrent,
@@ -67,10 +82,7 @@ const ProgramCell = memo(function ProgramCell({
   isMatch,
   reserved,
   prefillChannelId,
-  progress,
 }: ProgramCellProps) {
-  const pct = progress?.pct ?? 0
-  const remaining = progress?.remaining ?? 0
   return (
     <div className="mb-1" data-program-id={p.program.id} data-current={isCurrent ? 'true' : undefined}>
       <div
@@ -100,14 +112,7 @@ const ProgramCell = memo(function ProgramCell({
           </span>
           {isCurrent && <Badge className="h-5 flex-none px-1 py-0 text-[10px]">正在播出</Badge>}
         </div>
-        {isCurrent && (
-          <div className="mt-1.5">
-            <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-              <div className="h-full bg-primary" style={{ width: `${pct}%` }} />
-            </div>
-            <div className="mt-1 text-right text-[11px] text-muted-foreground">剩余 {remaining} 分钟</div>
-          </div>
-        )}
+        {isCurrent && <ProgramProgress start={p.start.getTime()} end={p.end.getTime()} />}
       </div>
     </div>
   )
@@ -115,7 +120,7 @@ const ProgramCell = memo(function ProgramCell({
 
 export default function EpgCurrentPage() {
   const { channels, tasks } = useAppContext()
-  const now = useNow().getTime()
+  const now = useCoarseNow(15000).getTime()
   const navigate = useNavigate()
   const [columns, setColumns] = useState<GridColumn[]>([])
   const [loading, setLoading] = useState(true)
@@ -544,27 +549,6 @@ export default function EpgCurrentPage() {
                             isMatch={isMatch}
                             reserved={reservedProgramIds.has(p.program.id)}
                             prefillChannelId={prefillChannelId}
-                            progress={
-                              isCurrent
-                                ? {
-                                    pct:
-                                      p.end.getTime() > p.start.getTime()
-                                        ? Math.min(
-                                            100,
-                                            Math.max(
-                                              0,
-                                              Math.round(
-                                                ((now - p.start.getTime()) /
-                                                  (p.end.getTime() - p.start.getTime())) *
-                                                  100,
-                                              ),
-                                            ),
-                                          )
-                                        : 0,
-                                    remaining: Math.max(0, Math.round((p.end.getTime() - now) / 60000)),
-                                  }
-                                : undefined
-                            }
                           />
                         )
                       })
