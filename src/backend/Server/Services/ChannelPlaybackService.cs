@@ -16,6 +16,9 @@ internal sealed class ChannelPlaybackService(
     private static readonly TimeSpan StartTimeout = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan ReadTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan WriteTimeout = TimeSpan.FromSeconds(5);
+    // 播放器（尤其 IINA/libmpv）首次连接常用于探测，探测连接关闭后会立刻重连。
+    // 保留一小段空闲时间，避免把已经加组完成的收流会话拆掉，导致第二次连接重新加组。
+    private static readonly TimeSpan SessionIdleGracePeriod = TimeSpan.FromSeconds(3);
     private const int ViewerQueueCapacity = 64;
 
     private readonly object _sync = new();
@@ -57,6 +60,8 @@ internal sealed class ChannelPlaybackService(
             }
             else
             {
+                session.IdleStopCancellation?.Cancel();
+                session.IdleStopCancellation = null;
                 session.Viewers.Add(viewer);
             }
 
@@ -105,17 +110,19 @@ internal sealed class ChannelPlaybackService(
         {
             logger.LogWarning(ex, "频道 {ChannelId} 播放收流失败", channel.Id);
         }
-        finally
-        {
-            output.Flush();
-            lock (_sync)
+            finally
             {
-                if (_sessions.GetValueOrDefault(channel.Id) == session)
+                output.Flush();
+                lock (_sync)
                 {
-                    _sessions.Remove(channel.Id);
+                    session.IdleStopCancellation?.Cancel();
+                    session.IdleStopCancellation = null;
+                    if (_sessions.GetValueOrDefault(channel.Id) == session)
+                    {
+                        _sessions.Remove(channel.Id);
+                    }
+                    CompleteViewers(session);
                 }
-                CompleteViewers(session);
-            }
 
             try
             {
@@ -145,7 +152,7 @@ internal sealed class ChannelPlaybackService(
 
             if (session.Viewers.Count == 0 && _sessions.GetValueOrDefault(session.Channel.Id) == session)
             {
-                StopSession(session);
+                ScheduleStop(session);
             }
         }
     }
@@ -159,15 +166,65 @@ internal sealed class ChannelPlaybackService(
                 viewer.Queue.Writer.TryComplete();
                 if (session.Viewers.Count == 0)
                 {
-                    StopSession(session);
+                    ScheduleStop(session);
                 }
             }
         }
     }
 
     // 调用方持有 _sync，确保收流退出、换址和最后一个播放器退出只关闭各自的会话。
+    private void ScheduleStop(PlaybackSession session)
+    {
+        // RTSP 有自己的会话生命周期，最后一个播放器退出时立即 TEARDOWN；
+        // 只对 RTP/UDP/HTTP 播放保留重连宽限期。
+        if (session.Scheme == "rtsp")
+        {
+            StopSession(session);
+            return;
+        }
+
+        if (session.IdleStopCancellation is not null || _sessions.GetValueOrDefault(session.Channel.Id) != session)
+        {
+            return;
+        }
+
+        var cancellation = new CancellationTokenSource();
+        session.IdleStopCancellation = cancellation;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(SessionIdleGracePeriod, cancellation.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                cancellation.Dispose();
+                return;
+            }
+
+            lock (_sync)
+            {
+                if (session.IdleStopCancellation != cancellation)
+                {
+                    cancellation.Dispose();
+                    return;
+                }
+
+                session.IdleStopCancellation = null;
+                if (session.Viewers.Count == 0 && _sessions.GetValueOrDefault(session.Channel.Id) == session)
+                {
+                    StopSession(session);
+                }
+                cancellation.Dispose();
+            }
+        });
+    }
+
+    // 调用方持有 _sync，确保收流退出、换址和最后一个播放器退出只关闭各自的会话。
     private void StopSession(PlaybackSession session)
     {
+        session.IdleStopCancellation?.Cancel();
+        session.IdleStopCancellation = null;
         _sessions.Remove(session.Channel.Id);
         session.StopCompletion = session.Cancellation.CancelAsync();
         CompleteViewers(session, stop: true);
@@ -274,6 +331,7 @@ internal sealed class ChannelPlaybackService(
         public string Scheme { get; } = scheme;
         public string Transport { get; } = transport;
         public CancellationTokenSource Cancellation { get; } = CancellationTokenSource.CreateLinkedTokenSource(stopping);
+        public CancellationTokenSource? IdleStopCancellation { get; set; }
         public Task StopCompletion { get; set; } = Task.CompletedTask;
         public List<PlaybackViewer> Viewers { get; } = [];
     }

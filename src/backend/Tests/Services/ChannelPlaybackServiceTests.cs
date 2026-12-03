@@ -121,6 +121,47 @@ public class ChannelPlaybackServiceTests
         Assert.Equal(ts, received[^ts.Length..]);
     }
 
+    [Fact]
+    public async Task BriefViewerReconnectReusesTheRunningUpstream()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var upstreamRequests = 0;
+        var ts = CreateTsPayload();
+
+        await using var server = await PlaybackServer.StartAsync(app =>
+        {
+            app.MapGet("/origin.ts", async (HttpContext context) =>
+            {
+                Interlocked.Increment(ref upstreamRequests);
+                var token = context.RequestAborted;
+                context.Response.ContentType = "video/mp2t";
+                try
+                {
+                    while (!token.IsCancellationRequested)
+                    {
+                        await context.Response.Body.WriteAsync(ts, token);
+                        await Task.Delay(20, token);
+                    }
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                }
+            });
+        });
+
+        var id = server.AddChannel(new Uri(server.Address, "/origin.ts").AbsoluteUri);
+        var first = await server.PlayAsync(id, deadline.Token);
+        await AssertTsAsync(first, ts, deadline.Token);
+        first.Dispose();
+        await Task.Delay(200, deadline.Token);
+
+        var second = await server.PlayAsync(id, deadline.Token);
+        await AssertTsAsync(second, ts, deadline.Token);
+        second.Dispose();
+
+        Assert.Equal(1, Volatile.Read(ref upstreamRequests));
+    }
+
     [Theory]
     [InlineData("rtp")]
     [InlineData("udp")]
