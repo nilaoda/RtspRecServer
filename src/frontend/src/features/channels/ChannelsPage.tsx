@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import * as z from 'zod'
+import { useVirtualizer } from '@tanstack/react-virtual'
 import { Activity, AlertCircle, CheckCircle2, CircleDot, FileDown, FileUp, FlaskConical, Info, Loader2, MoreHorizontal, Plus, Save, Settings2, Square, Tags, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -301,6 +302,20 @@ const ChannelsPage = () => {
         (!query || channel.name.toLowerCase().includes(query) || channel.url.toLowerCase().includes(query))
     })
   }, [channels, groupFilter, channelSearch])
+
+  // 移动端卡片列表虚拟化：只渲染可视区附近的卡片，避免 100+ 张卡片全量挂载
+  const cardScrollRef = useRef<HTMLDivElement>(null)
+  const cardVirtualizer = useVirtualizer({
+    count: filteredChannels.length,
+    getScrollElement: () => cardScrollRef.current,
+    estimateSize: () => 300,
+    overscan: 4,
+    getItemKey: (index) => filteredChannels[index]?.id ?? index,
+  })
+
+  useEffect(() => {
+    cardScrollRef.current?.scrollTo({ top: 0 })
+  }, [groupFilter, channelSearch])
 
   useEffect(() => {
     if (groupFilter === ALL_GROUPS || groupFilter === UNGROUPED) {
@@ -1248,13 +1263,16 @@ const ChannelsPage = () => {
                     </TableBody>
                 </Table>
             </div>
-            <div className="divide-y lg:hidden">
+            <div ref={cardScrollRef} className="h-[60dvh] overflow-y-auto overscroll-contain lg:hidden">
                 {filteredChannels.length === 0 ? (
                     <div className="flex h-24 items-center justify-center px-4 text-center text-sm text-muted-foreground">
                         {channels.length === 0 ? '暂无频道' : '没有符合条件的频道'}
                     </div>
                 ) : (
-                    filteredChannels.map((channel) => {
+                    <div className="relative" style={{ height: cardVirtualizer.getTotalSize() }}>
+                        {cardVirtualizer.getVirtualItems().map((virtualItem) => {
+                        const channel = filteredChannels[virtualItem.index]
+                        if (!channel) return null
                         const draft = drafts[channel.id] ?? {
                             name: channel.name,
                             url: channel.url,
@@ -1271,7 +1289,13 @@ const ChannelsPage = () => {
                         const selected = selectedChannelIds.has(channel.id)
 
                         return (
-                            <div key={channel.id} className={cn('space-y-3 p-4', selected && 'bg-primary/5')}>
+                            <div
+                                key={channel.id}
+                                data-index={virtualItem.index}
+                                ref={cardVirtualizer.measureElement}
+                                className={cn('absolute left-0 top-0 w-full space-y-3 border-b p-4', selected && 'bg-primary/5')}
+                                style={{ transform: `translateY(${virtualItem.start}px)` }}
+                            >
                                 <div className="flex items-start gap-3">
                                     <input
                                         type="checkbox"
@@ -1344,7 +1368,8 @@ const ChannelsPage = () => {
                                 </div>
                             </div>
                         )
-                    })
+                        })}
+                    </div>
                 )}
             </div>
         </CardContent>
