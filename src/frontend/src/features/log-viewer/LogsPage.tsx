@@ -212,7 +212,7 @@ const LogsPage = () => {
                 <Loader2 className="h-6 w-6 animate-spin text-slate-400" />
               </div>
             ) : content ? (
-              <pre className="whitespace-pre p-4 font-mono text-xs leading-5">
+              <pre className="whitespace-pre-wrap [overflow-wrap:anywhere] p-4 font-mono text-xs leading-5 lg:whitespace-pre lg:[overflow-wrap:normal]">
                 {content.content || '暂无日志内容'}
               </pre>
             ) : (

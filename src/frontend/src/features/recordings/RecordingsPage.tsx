@@ -256,7 +256,7 @@ const RecordingsPage = () => {
               </Button>
             </div>
           </div>
-          <div className="hidden md:block rounded-md">
+          <div className="hidden lg:block rounded-md">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -345,7 +345,7 @@ const RecordingsPage = () => {
             </Table>
           </div>
 
-          <div className="md:hidden">
+          <div className="lg:hidden">
             {visibleRecordings.length > 0 && (
               <label className="flex items-center gap-2 px-3 pt-3 text-xs text-muted-foreground">
                 <input
@@ -472,7 +472,7 @@ const RecordingsPage = () => {
                 <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
               </div>
             ) : (
-              <pre className="whitespace-pre">{infoModal?.content}</pre>
+              <pre className="whitespace-pre-wrap [overflow-wrap:anywhere] lg:whitespace-pre lg:[overflow-wrap:normal]">{infoModal?.content}</pre>
             )}
           </div>
         </DialogContent>

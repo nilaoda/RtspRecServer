@@ -741,7 +741,7 @@ const TasksPage = () => {
                       setSearchParams({})
                     }}>返回全部任务</Button>
                   )}
-                  <label className="flex items-center gap-2 text-xs text-muted-foreground md:hidden">
+                  <label className="flex items-center gap-2 text-xs text-muted-foreground lg:hidden">
                     <input
                       type="checkbox"
                       className="h-4 w-4 accent-primary"
@@ -809,7 +809,7 @@ const TasksPage = () => {
                   </Button>
                 </div>
               </div>
-              <div className="hidden rounded-md md:block">
+              <div className="hidden rounded-md lg:block">
                 <Table className="w-full min-w-[1120px] table-fixed">
                 <TableHeader>
                     <TableRow>
@@ -1134,7 +1134,7 @@ const TasksPage = () => {
                 </TableBody>
             </Table>
           </div>
-          <div className="md:hidden">
+          <div className="lg:hidden">
             {pagedTasks.length === 0 ? (
               <div className="flex h-28 items-center justify-center px-4 text-center text-sm text-muted-foreground">
                 {emptyMessage}
@@ -1510,7 +1510,7 @@ const TasksPage = () => {
                         <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
                     </div>
                 ) : (
-                    <pre className={infoModal?.wrap ? 'whitespace-pre-wrap break-words' : 'whitespace-pre'}>{infoModal?.content}</pre>
+                    <pre className={infoModal?.wrap ? 'whitespace-pre-wrap break-words' : 'whitespace-pre-wrap [overflow-wrap:anywhere] lg:whitespace-pre lg:[overflow-wrap:normal]'}>{infoModal?.content}</pre>
                 )}
             </div>
             <DialogFooter className="gap-2 sm:gap-0">
@@ -1547,7 +1547,7 @@ const TasksPage = () => {
                         <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
                     </div>
                 ) : (
-                    <pre className="whitespace-pre">{logModal?.content || '暂无日志内容'}</pre>
+                    <pre className="whitespace-pre-wrap [overflow-wrap:anywhere] lg:whitespace-pre lg:[overflow-wrap:normal]">{logModal?.content || '暂无日志内容'}</pre>
                 )}
             </div>
             <DialogFooter>

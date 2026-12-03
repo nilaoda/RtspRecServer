@@ -510,7 +510,7 @@ const M3uImportPage = () => {
                 </div>
               </div>
 
-              <div className="hidden max-h-[480px] overflow-auto md:block">
+              <div className="hidden max-h-[480px] overflow-auto lg:block">
                 <Table>
                   <TableHeader className="sticky top-0 z-10 bg-card">
                     <TableRow>
@@ -617,7 +617,7 @@ const M3uImportPage = () => {
                 </Table>
               </div>
 
-              <div className="divide-y md:hidden">
+              <div className="divide-y lg:hidden">
                 {filtered.length === 0 ? (
                   <div className="flex h-24 items-center justify-center text-sm text-muted-foreground">
                     没有匹配的频道

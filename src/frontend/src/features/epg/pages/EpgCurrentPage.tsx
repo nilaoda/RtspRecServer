@@ -340,21 +340,21 @@ export default function EpgCurrentPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex flex-none items-center justify-between gap-2 pb-3">
+      <div className="flex flex-none flex-wrap items-center justify-between gap-2 pb-3">
         <h2 className="text-sm font-semibold text-muted-foreground">
           当前播放
           <span className="ml-3 hidden font-normal lg:inline">
             频道横向排列，每列是该频道的今日节目；左右箭头翻页，触控板可直接滑动
           </span>
         </h2>
-        <div className="flex items-center gap-2">
-          <div className="relative">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <div className="relative min-w-0 flex-1 sm:flex-none">
             <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={programQuery}
               onChange={(event) => setProgramQuery(event.target.value)}
               placeholder="搜索节目名..."
-              className="h-8 w-44 pl-7 text-xs"
+              className="h-8 w-full pl-7 text-xs sm:w-44"
             />
           </div>
           {searching && (
@@ -460,6 +460,13 @@ export default function EpgCurrentPage() {
         </div>
       </div>
 
+      {columns.length === 0 ? (
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 rounded-lg border border-dashed px-4 text-center text-sm text-muted-foreground">
+          <CalendarX className="h-8 w-8" aria-hidden="true" />
+          <span>暂无节目表数据</span>
+          <span className="text-xs">请确认已配置 EPG 源，然后点击右上角“刷新节目表”。</span>
+        </div>
+      ) : (
       <div className="relative flex min-h-0 flex-1">
         <div
           ref={scrollRef}
@@ -590,6 +597,7 @@ export default function EpgCurrentPage() {
           </button>
         )}
       </div>
+      )}
     </div>
   )
 }

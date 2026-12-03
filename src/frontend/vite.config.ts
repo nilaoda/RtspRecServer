@@ -10,6 +10,13 @@ export default defineConfig({
       "@": path.resolve(__dirname, "./src"),
     },
   },
+  server: {
+    host: true,
+    proxy: {
+      '/api': { target: 'http://localhost:8080', changeOrigin: true },
+      '/ws': { target: 'ws://localhost:8080', ws: true },
+    },
+  },
   build: {
     outDir: path.resolve(__dirname, '../backend/Server/wwwroot'),
     emptyOutDir: true,

@@ -24,6 +24,7 @@ import { ModeToggle } from '@/components/mode-toggle'
 import { ServerConnectionIndicator } from '@/components/server-connection-indicator'
 import {
   Sheet,
+  SheetClose,
   SheetContent,
   SheetTrigger,
 } from "@/components/ui/sheet"
@@ -58,11 +59,11 @@ const LayoutShell = () => {
   const currentTitle = navItems.find(item => isActive(item.path))?.label || 'RTSP Playback Hub'
 
   return (
-    <div className="flex h-dvh flex-col overflow-hidden bg-background md:flex-row">
+    <div className="flex h-dvh flex-col overflow-hidden bg-background lg:flex-row">
       {/* Mobile Sidebar */}
       <Sheet>
         <SheetTrigger asChild>
-          <Button variant="outline" size="icon" className="md:hidden absolute left-4 top-3 z-50">
+          <Button variant="outline" size="icon" className="lg:hidden absolute left-4 top-3 z-50">
             <MenuIcon className="h-4 w-4" />
           </Button>
         </SheetTrigger>
@@ -76,26 +77,27 @@ const LayoutShell = () => {
           </div>
           <nav className="flex flex-col gap-1 p-4">
              {navItems.map((item) => (
-                <Link
-                  key={item.key}
-                  to={item.path}
-                  className={cn(
-                    "flex items-center gap-3 rounded-lg px-3 py-2 transition-all hover:text-primary",
-                    isActive(item.path)
-                      ? "bg-secondary text-primary font-medium"
-                      : "text-muted-foreground"
-                  )}
-                >
-                  <item.icon className="h-4 w-4" />
-                  {item.label}
-                </Link>
+                <SheetClose key={item.key} asChild>
+                  <Link
+                    to={item.path}
+                    className={cn(
+                      "flex items-center gap-3 rounded-lg px-3 py-2 transition-all hover:text-primary",
+                      isActive(item.path)
+                        ? "bg-secondary text-primary font-medium"
+                        : "text-muted-foreground"
+                    )}
+                  >
+                    <item.icon className="h-4 w-4" />
+                    {item.label}
+                  </Link>
+                </SheetClose>
               ))}
           </nav>
         </SheetContent>
       </Sheet>
 
       {/* Desktop Sidebar */}
-      <aside className="hidden w-64 shrink-0 flex-col border-r bg-card/50 md:flex">
+      <aside className="hidden w-64 shrink-0 flex-col border-r bg-card/50 lg:flex">
         <div className="flex h-14 items-center border-b px-6 gap-2">
           <Activity className="h-6 w-6 text-primary" />
           <span className="font-bold text-lg tracking-tight">RTSP Hub</span>
@@ -138,8 +140,8 @@ const LayoutShell = () => {
 
       {/* Main Content */}
       <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
-        <header className="flex h-14 items-center justify-between border-b px-4 md:px-6 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60 sticky top-0 z-10">
-           <div className="flex items-center ml-10 md:ml-0">
+        <header className="flex h-14 items-center justify-between border-b px-4 lg:px-6 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60 sticky top-0 z-10">
+           <div className="flex items-center ml-10 lg:ml-0">
              <h1 className="text-lg font-semibold md:text-xl text-foreground/90">
                {currentTitle}
              </h1>
@@ -149,8 +151,8 @@ const LayoutShell = () => {
              <ModeToggle />
            </div>
         </header>
-        <div className="min-h-0 flex-1 overflow-auto p-4 md:p-6">
-            <div className={cn('mx-auto w-full max-w-[1600px]', location.pathname === '/channels' && 'md:h-full')}>
+        <div className="min-h-0 flex-1 overflow-auto p-4 lg:p-6">
+            <div className={cn('mx-auto w-full max-w-[1600px]', location.pathname === '/channels' && 'lg:h-full')}>
               <AppRoutes />
             </div>
         </div>

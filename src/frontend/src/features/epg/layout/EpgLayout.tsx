@@ -30,8 +30,8 @@ export const EpgLayout: React.FC = () => {
     <div className={cn(
       'flex flex-col gap-4 sm:gap-5',
       isFullHeightPage
-        ? 'h-[calc(100dvh-5.5rem)] min-h-[23rem] md:h-[calc(100dvh-6.5rem)]'
-        : 'min-h-[calc(100dvh-5.5rem)] md:min-h-[calc(100dvh-6.5rem)]',
+        ? 'h-[calc(100dvh-5.5rem)] min-h-[23rem] lg:h-[calc(100dvh-6.5rem)]'
+        : 'min-h-[calc(100dvh-5.5rem)] lg:min-h-[calc(100dvh-6.5rem)]',
     )}>
       {isDetailPage ? (
         <div className="shrink-0">

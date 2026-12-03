@@ -16,6 +16,7 @@ import { downloadM3u, toAbsolutePlaybackUrl } from '../shared/m3u-download'
 import { getRecordingSourceMode } from '../shared/recording-source'
 import TaskFormDialog from '../tasks/TaskFormDialog'
 import { ChannelProtocolBadge } from '@/components/channel-protocol-badge'
+import { cn } from '@/lib/utils'
 import ChannelRecordingSimulationDialog from './ChannelRecordingSimulationDialog'
 import { useChannelDiagnostics } from './useChannelDiagnostics'
 
@@ -632,9 +633,208 @@ const ChannelsPage = () => {
     [channels, drafts, groupFilter, refresh, updateChannel],
   )
 
+  const renderProbeStatus = (probe: ChannelProbeResult | undefined, checking: boolean) => {
+    if (checking) {
+      return (
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
+          <div>
+            <div className="font-medium text-foreground">检测中…</div>
+            <div>每次采样约 5 秒</div>
+          </div>
+        </div>
+      )
+    }
+    if (probe) {
+      return (
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Badge
+              variant="outline"
+              className={probe.accessible
+                ? 'border-green-500/30 bg-green-500/10 text-green-600 dark:text-green-400'
+                : 'border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400'}
+            >
+              {probe.accessible ? <CheckCircle2 className="mr-1 h-3 w-3" /> : <AlertCircle className="mr-1 h-3 w-3" />}
+              {probe.accessible ? '可访问' : '不可访问'}
+            </Badge>
+            {probe.accessible && probe.videoTracks.length > 0 && (
+              <span className="max-w-[110px] truncate font-mono text-[10px] text-muted-foreground" title={trackLabels(probe.videoTracks)}>
+                {trackLabels(probe.videoTracks)}
+              </span>
+            )}
+            {probe.accessible && probe.audioTracks.length > 0 && (
+              <span className="max-w-[110px] truncate font-mono text-[10px] text-muted-foreground" title={trackLabels(probe.audioTracks)}>
+                + {trackLabels(probe.audioTracks)}
+              </span>
+            )}
+          </div>
+          {probe.accessible ? (
+            <div className="text-[11px] text-muted-foreground">
+              {formatProbeBitrate(probe.bitrateKbps)}
+            </div>
+          ) : (
+            <div className="text-[11px] text-red-600 dark:text-red-400">
+              {probe.errorMessage ?? '未收到有效数据'}
+            </div>
+          )}
+          <div className="text-[10px] text-muted-foreground">
+            {formatDateTime(new Date(probe.checkedAt))} · {probe.elapsedSeconds.toFixed(1)}s
+            {probe.attempts && probe.attempts > 1 ? ` · 尝试 ${probe.attempts} 次` : ''}
+          </div>
+        </div>
+      )
+    }
+    return <span className="text-xs text-muted-foreground">{snapshot ? '未检测' : '—'}</span>
+  }
+
+  const renderChannelActions = (
+    channel: ChannelConfig,
+    options: { hasChanged: boolean; checking: boolean; simulationActive: boolean; simulationStopping: boolean; wrap?: boolean },
+  ) => {
+    const { hasChanged, checking, simulationActive, simulationStopping, wrap } = options
+    return (
+      <div className={cn('flex items-center gap-1', wrap && 'flex-wrap')}>
+        {simulationActive && (
+          <Button variant="ghost" size="sm" className="h-8 shrink-0 px-2 text-xs text-primary" onClick={() => setSimulationChannelId(channel.id)}>
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            {simulationStopping ? '正在停止模拟' : '模拟录制中'}
+          </Button>
+        )}
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-8 w-8"
+                disabled={checking || hasChanged || scanning || scanUnavailable}
+                onClick={() => void runProbe([channel.id])}
+              >
+                {checking ? <Loader2 className="h-4 w-4 animate-spin" /> : <Activity className="h-4 w-4" />}
+                <span className="sr-only">检测</span>
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>
+              <p>{scanning ? '检测进行中' : hasChanged ? '请先保存频道修改' : '检测频道'}</p>
+            </TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-8 w-8"
+                disabled={!probes[channel.id] || checking}
+                onClick={() => setDetailChannelId(channel.id)}
+              >
+                <Info className="h-4 w-4" />
+                <span className="sr-only">检测详情</span>
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>
+              <p>检测详情</p>
+            </TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-8 w-8"
+                disabled={hasChanged}
+                onClick={() => setSimulationChannelId(channel.id)}
+              >
+                <FlaskConical className="h-4 w-4" />
+                <span className="sr-only">模拟录制</span>
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>
+              <p>{hasChanged ? '请先保存频道修改' : '模拟录制'}</p>
+            </TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-8 w-8 text-primary hover:text-primary hover:bg-primary/10"
+                disabled={!hasChanged}
+                onClick={() => onSave(channel.id)}
+              >
+                <Save className="h-4 w-4" />
+                <span className="sr-only">Save</span>
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>
+              <p>保存修改</p>
+            </TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <AlertDialog>
+                <AlertDialogTrigger asChild>
+                  <Button size="icon" variant="ghost" className="h-8 w-8 text-destructive hover:text-destructive hover:bg-destructive/10">
+                    <Trash2 className="h-4 w-4" />
+                    <span className="sr-only">Delete</span>
+                  </Button>
+                </AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>确认删除该频道？</AlertDialogTitle>
+                    <AlertDialogDescription>
+                      此操作将删除频道配置，可能会影响正在进行的任务。
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>取消</AlertDialogCancel>
+                    <AlertDialogAction onClick={() => deleteChannel(channel.id)} className="bg-destructive hover:bg-destructive/90">
+                      删除
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+            </TooltipTrigger>
+            <TooltipContent>
+              <p>删除频道</p>
+            </TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+        {getRecordingSourceMode(channel.url) && (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-8 w-8"
+            aria-label={`录制 ${channel.name}`}
+            title={hasChanged ? '请先保存频道修改' : '新建录制任务'}
+            disabled={hasChanged}
+            onClick={() => setRecordingChannelId(channel.id)}
+          >
+            <CircleDot className="h-4 w-4" />
+          </Button>
+        )}
+        {canPlayChannel(channel) && (
+          <PlayLinkMenu
+            path={channelPlayPath(channel.id)}
+            name={channel.name}
+            disabled={hasChanged}
+          />
+        )}
+      </div>
+    )
+  }
+
   return (
-    <div className="flex min-h-0 flex-col gap-6 md:h-full">
-      <Card className="flex flex-col md:min-h-0 md:flex-1">
+    <div className="flex min-h-0 flex-col gap-6 lg:h-full">
+      <Card className="flex flex-col lg:min-h-0 lg:flex-1">
         <CardHeader className="flex shrink-0 flex-col gap-3 pb-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
                 <CardTitle className="text-lg font-medium">频道列表</CardTitle>
@@ -792,11 +992,29 @@ const ChannelsPage = () => {
                 )}
             </div>
         </CardHeader>
-        <CardContent className="flex flex-col p-0 md:min-h-0 md:flex-1">
-            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-muted/30 px-4 py-2">
-                <span className="text-xs text-muted-foreground">
-                    已选 <span className="font-medium text-foreground">{selectedCount}</span> 个频道
-                </span>
+        <CardContent className="flex flex-col p-0 lg:min-h-0 lg:flex-1">
+            <div className={cn(
+                'shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-muted/30 px-4 py-2',
+                selectedCount === 0 ? 'hidden lg:flex' : 'flex',
+            )}>
+                <div className="flex items-center gap-3">
+                    <label className="flex items-center gap-2 text-xs text-muted-foreground lg:hidden">
+                        <input
+                            type="checkbox"
+                            className="h-4 w-4 accent-primary"
+                            checked={allSelected}
+                            ref={(input) => {
+                                if (input) input.indeterminate = someSelected
+                            }}
+                            onChange={toggleAllChannels}
+                            aria-label="全选当前列表频道"
+                        />
+                        全选
+                    </label>
+                    <span className="text-xs text-muted-foreground">
+                        已选 <span className="font-medium text-foreground">{selectedCount}</span> 个频道
+                    </span>
+                </div>
                 <div className="flex flex-wrap items-center gap-2">
                     <Button
                         size="sm"
@@ -840,8 +1058,26 @@ const ChannelsPage = () => {
                     </Button>
                 </div>
             </div>
-            <div className="min-h-0 rounded-md md:flex-1">
-                <Table containerClassName="max-h-[60vh] overscroll-contain md:max-h-none md:h-full">
+            {selectedCount === 0 && filteredChannels.length > 0 && (
+                <div className="flex items-center justify-between border-b bg-muted/20 px-4 py-2 lg:hidden">
+                    <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                        <input
+                            type="checkbox"
+                            className="h-4 w-4 accent-primary"
+                            checked={allSelected}
+                            ref={(input) => {
+                                if (input) input.indeterminate = someSelected
+                            }}
+                            onChange={toggleAllChannels}
+                            aria-label="全选当前列表频道"
+                        />
+                        全选当前列表
+                    </label>
+                    <span className="text-xs text-muted-foreground">共 {filteredChannels.length} 个</span>
+                </div>
+            )}
+            <div className="hidden min-h-0 rounded-md lg:block lg:flex-1">
+                <Table className="min-w-[1120px]" containerClassName="max-h-[60vh] overscroll-contain lg:max-h-none lg:h-full">
                     <TableHeader className="[&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:border-b [&_th]:bg-background">
                         <TableRow>
                             <TableHead className="w-[40px]">
@@ -953,191 +1189,16 @@ const ChannelsPage = () => {
                                             />
                                         </TableCell>
                                         <TableCell className="py-2">
-                                            {checking ? (
-                                                <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                                                    <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
-                                                    <div>
-                                                        <div className="font-medium text-foreground">检测中…</div>
-                                                        <div>每次采样约 5 秒</div>
-                                                    </div>
-                                                </div>
-                                            ) : probe ? (
-                                                <div className="space-y-1">
-                                                    <div className="flex flex-wrap items-center gap-1.5">
-                                                        <Badge
-                                                            variant="outline"
-                                                            className={probe.accessible
-                                                                ? 'border-green-500/30 bg-green-500/10 text-green-600 dark:text-green-400'
-                                                                : 'border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400'}
-                                                        >
-                                                            {probe.accessible ? <CheckCircle2 className="mr-1 h-3 w-3" /> : <AlertCircle className="mr-1 h-3 w-3" />}
-                                                            {probe.accessible ? '可访问' : '不可访问'}
-                                                        </Badge>
-                                                        {probe.accessible && probe.videoTracks.length > 0 && (
-                                                            <span className="max-w-[110px] truncate font-mono text-[10px] text-muted-foreground" title={trackLabels(probe.videoTracks)}>
-                                                                {trackLabels(probe.videoTracks)}
-                                                            </span>
-                                                        )}
-                                                        {probe.accessible && probe.audioTracks.length > 0 && (
-                                                            <span className="max-w-[110px] truncate font-mono text-[10px] text-muted-foreground" title={trackLabels(probe.audioTracks)}>
-                                                                + {trackLabels(probe.audioTracks)}
-                                                            </span>
-                                                        )}
-                                                    </div>
-                                                    {probe.accessible ? (
-                                                        <div className="text-[11px] text-muted-foreground">
-                                                            {formatProbeBitrate(probe.bitrateKbps)}
-                                                        </div>
-                                                    ) : (
-                                                        <div className="text-[11px] text-red-600 dark:text-red-400">
-                                                            {probe.errorMessage ?? '未收到有效数据'}
-                                                        </div>
-                                                    )}
-                                                    <div className="text-[10px] text-muted-foreground">
-                                                        {formatDateTime(new Date(probe.checkedAt))} · {probe.elapsedSeconds.toFixed(1)}s
-                                                        {probe.attempts && probe.attempts > 1 ? ` · 尝试 ${probe.attempts} 次` : ''}
-                                                    </div>
-                                                </div>
-                                            ) : (
-                                                <span className="text-xs text-muted-foreground">{snapshot ? '未检测' : '—'}</span>
-                                            )}
+                                            {renderProbeStatus(probe, checking)}
                                         </TableCell>
                                         <TableCell className="text-right py-2">
-                                            <div className="flex items-center justify-end gap-1">
-                                                {simulationActive && (
-                                                    <Button variant="ghost" size="sm" className="h-8 shrink-0 px-2 text-xs text-primary" onClick={() => setSimulationChannelId(channel.id)}>
-                                                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                                        {simulation.status === 'stopping' ? '正在停止模拟' : '模拟录制中'}
-                                                    </Button>
-                                                )}
-                                                <TooltipProvider>
-                                                    <Tooltip>
-                                                        <TooltipTrigger asChild>
-                                                            <Button
-                                                                size="icon"
-                                                                variant="ghost"
-                                                                className="h-8 w-8"
-                                                                disabled={checking || hasChanged || scanning || scanUnavailable}
-                                                                onClick={() => void runProbe([channel.id])}
-                                                            >
-                                                                {checking ? <Loader2 className="h-4 w-4 animate-spin" /> : <Activity className="h-4 w-4" />}
-                                                                <span className="sr-only">检测</span>
-                                                            </Button>
-                                                        </TooltipTrigger>
-                                                        <TooltipContent>
-                                                            <p>{scanning ? '检测进行中' : hasChanged ? '请先保存频道修改' : '检测频道'}</p>
-                                                        </TooltipContent>
-                                                    </Tooltip>
-                                                </TooltipProvider>
-                                                <TooltipProvider>
-                                                    <Tooltip>
-                                                        <TooltipTrigger asChild>
-                                                            <Button
-                                                                size="icon"
-                                                                variant="ghost"
-                                                                className="h-8 w-8"
-                                                                disabled={!probe || checking}
-                                                                onClick={() => setDetailChannelId(channel.id)}
-                                                            >
-                                                                <Info className="h-4 w-4" />
-                                                                <span className="sr-only">检测详情</span>
-                                                            </Button>
-                                                        </TooltipTrigger>
-                                                        <TooltipContent>
-                                                            <p>检测详情</p>
-                                                        </TooltipContent>
-                                                    </Tooltip>
-                                                </TooltipProvider>
-                                                <TooltipProvider>
-                                                    <Tooltip>
-                                                        <TooltipTrigger asChild>
-                                                            <Button
-                                                                size="icon"
-                                                                variant="ghost"
-                                                                className="h-8 w-8"
-                                                                disabled={hasChanged}
-                                                                onClick={() => setSimulationChannelId(channel.id)}
-                                                            >
-                                                                <FlaskConical className="h-4 w-4" />
-                                                                <span className="sr-only">模拟录制</span>
-                                                            </Button>
-                                                        </TooltipTrigger>
-                                                        <TooltipContent>
-                                                            <p>{hasChanged ? '请先保存频道修改' : '模拟录制'}</p>
-                                                        </TooltipContent>
-                                                    </Tooltip>
-                                                </TooltipProvider>
-                                                <TooltipProvider>
-                                                    <Tooltip>
-                                                        <TooltipTrigger asChild>
-                                                            <Button 
-                                                                size="icon" 
-                                                                variant="ghost" 
-                                                                className="h-8 w-8 text-primary hover:text-primary hover:bg-primary/10" 
-                                                                disabled={!hasChanged}
-                                                                onClick={() => onSave(channel.id)}
-                                                            >
-                                                                <Save className="h-4 w-4" />
-                                                                <span className="sr-only">Save</span>
-                                                            </Button>
-                                                        </TooltipTrigger>
-                                                        <TooltipContent>
-                                                            <p>保存修改</p>
-                                                        </TooltipContent>
-                                                    </Tooltip>
-                                                </TooltipProvider>
-                                                
-                                                <TooltipProvider>
-                                                    <Tooltip>
-                                                        <TooltipTrigger asChild>
-                                                            <AlertDialog>
-                                                                <AlertDialogTrigger asChild>
-                                                                    <Button size="icon" variant="ghost" className="h-8 w-8 text-destructive hover:text-destructive hover:bg-destructive/10">
-                                                                        <Trash2 className="h-4 w-4" />
-                                                                        <span className="sr-only">Delete</span>
-                                                                    </Button>
-                                                                </AlertDialogTrigger>
-                                                                <AlertDialogContent>
-                                                                    <AlertDialogHeader>
-                                                                        <AlertDialogTitle>确认删除该频道？</AlertDialogTitle>
-                                                                        <AlertDialogDescription>
-                                                                            此操作将删除频道配置，可能会影响正在进行的任务。
-                                                                        </AlertDialogDescription>
-                                                                    </AlertDialogHeader>
-                                                                    <AlertDialogFooter>
-                                                                        <AlertDialogCancel>取消</AlertDialogCancel>
-                                                                        <AlertDialogAction onClick={() => deleteChannel(channel.id)} className="bg-destructive hover:bg-destructive/90">
-                                                                            删除
-                                                                        </AlertDialogAction>
-                                                                    </AlertDialogFooter>
-                                                                </AlertDialogContent>
-                                                            </AlertDialog>
-                                                        </TooltipTrigger>
-                                                        <TooltipContent>
-                                                            <p>删除频道</p>
-                                                        </TooltipContent>
-                                                    </Tooltip>
-                                                </TooltipProvider>
-                                                {getRecordingSourceMode(channel.url) && (
-                                                    <Button
-                                                        variant="ghost"
-                                                        size="icon"
-                                                        className="h-8 w-8"
-                                                        aria-label={`录制 ${channel.name}`}
-                                                        title={hasChanged ? '请先保存频道修改' : '新建录制任务'}
-                                                        disabled={hasChanged}
-                                                        onClick={() => setRecordingChannelId(channel.id)}
-                                                    >
-                                                        <CircleDot className="h-4 w-4" />
-                                                    </Button>
-                                                )}
-                                                {canPlayChannel(channel) && (
-                                                    <PlayLinkMenu
-                                                        path={channelPlayPath(channel.id)}
-                                                        name={channel.name}
-                                                        disabled={hasChanged}
-                                                    />
-                                                )}
+                                            <div className="flex justify-end">
+                                                {renderChannelActions(channel, {
+                                                    hasChanged,
+                                                    checking,
+                                                    simulationActive,
+                                                    simulationStopping: simulation?.status === 'stopping',
+                                                })}
                                             </div>
                                         </TableCell>
                                     </TableRow>
@@ -1146,6 +1207,105 @@ const ChannelsPage = () => {
                         )}
                     </TableBody>
                 </Table>
+            </div>
+            <div className="divide-y lg:hidden">
+                {filteredChannels.length === 0 ? (
+                    <div className="flex h-24 items-center justify-center px-4 text-center text-sm text-muted-foreground">
+                        {channels.length === 0 ? '暂无频道' : '没有符合条件的频道'}
+                    </div>
+                ) : (
+                    filteredChannels.map((channel) => {
+                        const draft = drafts[channel.id] ?? {
+                            name: channel.name,
+                            url: channel.url,
+                            group: channel.group ?? '',
+                        }
+                        const rowGroups = draft.group && !groupOptions.includes(draft.group)
+                            ? [...groupOptions, draft.group].sort((left, right) => left.localeCompare(right, 'zh-CN'))
+                            : groupOptions
+                        const hasChanged = hasChannelChanges(channel, draft)
+                        const probe = probes[channel.id]
+                        const checking = probingIds.has(channel.id)
+                        const simulation = simulations[channel.id]
+                        const simulationActive = simulation?.status === 'running' || simulation?.status === 'stopping'
+                        const selected = selectedChannelIds.has(channel.id)
+
+                        return (
+                            <div key={channel.id} className={cn('space-y-3 p-4', selected && 'bg-primary/5')}>
+                                <div className="flex items-start gap-3">
+                                    <input
+                                        type="checkbox"
+                                        className="mt-1.5 h-4 w-4 shrink-0 accent-primary"
+                                        checked={selected}
+                                        onChange={() => toggleChannelSelection(channel.id)}
+                                        aria-label={`选择频道 ${channel.name}`}
+                                    />
+                                    <div className="min-w-0 flex-1 space-y-2">
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <span className="font-mono text-[11px] text-muted-foreground">#{channel.id}</span>
+                                            <ChannelProtocolBadge url={draft.url} />
+                                            {selected && <span className="text-[11px] text-primary">已选择</span>}
+                                        </div>
+                                        <Input
+                                            value={draft.name}
+                                            onChange={(e) => setDrafts(prev => ({
+                                                ...prev,
+                                                [channel.id]: { ...draft, name: e.target.value }
+                                            }))}
+                                            className="h-9 font-medium"
+                                            aria-label={`频道名称 ${channel.name}`}
+                                        />
+                                        <Select
+                                            value={draft.group || UNGROUPED}
+                                            onValueChange={(value) => {
+                                                if (value === NEW_GROUP_VALUE) {
+                                                    setNewGroupName('')
+                                                    setNewGroupForAdd(false)
+                                                    setNewGroupChannelId(channel.id)
+                                                    return
+                                                }
+                                                setDrafts(prev => ({
+                                                    ...prev,
+                                                    [channel.id]: { ...draft, group: value === UNGROUPED ? '' : value }
+                                                }))
+                                            }}
+                                        >
+                                            <SelectTrigger className="h-8 w-full text-xs" aria-label={`设置分组 ${channel.name}`}>
+                                                <SelectValue placeholder="未分组" />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value={UNGROUPED}>未分组</SelectItem>
+                                                {rowGroups.map((group) => (
+                                                    <SelectItem key={group} value={group}>{group}</SelectItem>
+                                                ))}
+                                                <SelectItem value={NEW_GROUP_VALUE}>新建分组…</SelectItem>
+                                            </SelectContent>
+                                        </Select>
+                                        <Input
+                                            value={draft.url}
+                                            onChange={(e) => setDrafts(prev => ({
+                                                ...prev,
+                                                [channel.id]: { ...draft, url: e.target.value }
+                                            }))}
+                                            className="h-8 font-mono text-xs"
+                                            aria-label={`频道地址 ${channel.name}`}
+                                        />
+                                        {renderProbeStatus(probe, checking)}
+                                        <div className="border-t pt-2">
+                                            {renderChannelActions(channel, {
+                                                hasChanged,
+                                                checking,
+                                                simulationActive,
+                                                simulationStopping: simulation?.status === 'stopping',
+                                                wrap: true,
+                                            })}
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        )
+                    })
+                )}
             </div>
         </CardContent>
       </Card>
