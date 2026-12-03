@@ -77,7 +77,7 @@ const UpdateBadge = ({ available, latestVersion }: { available?: boolean; latest
       target="_blank"
       rel="noreferrer"
       title={`发现新版本${latest ? ` v${latest}` : ''}，点击查看`}
-      className="mt-1 inline-flex shrink-0 items-center gap-0.5 rounded-full border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary transition-colors hover:bg-primary/20"
+      className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary transition-colors hover:bg-primary/20"
     >
       <ArrowUpCircle className="h-3 w-3" />
       可更新
@@ -104,6 +104,8 @@ const LayoutShell = () => {
   const storageRingOffset = STORAGE_RING_CIRCUMFERENCE * (1 - usedPercent / 100)
   const user = systemStatus?.currentUser ?? '--'
   const siteName = appConfig?.siteName?.trim() || 'RTSP Hub'
+  const updateAvailable = systemStatus?.updateAvailable
+  const latestVersion = systemStatus?.latestVersion
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed)
 
   useEffect(() => {
@@ -140,11 +142,15 @@ const LayoutShell = () => {
         <SheetContent side="left" className="w-64 p-0">
           <div className="flex h-14 items-center border-b px-4 gap-2">
              <Activity className="h-5 w-5 shrink-0 text-primary" />
-             <span className="min-w-0 truncate font-bold text-lg" title={siteName}>{siteName}</span>
-             {systemStatus?.version && (
-               <span className="mt-1 shrink-0 text-[10px] font-medium text-muted-foreground">v{systemStatus.version}</span>
-             )}
-             <UpdateBadge available={systemStatus?.updateAvailable} latestVersion={systemStatus?.latestVersion} />
+             <div className="flex min-w-0 flex-col justify-center leading-tight">
+               <span className="truncate font-bold text-lg" title={siteName}>{siteName}</span>
+               <div className="flex items-center gap-1.5">
+                 {systemStatus?.version && (
+                   <span className="shrink-0 text-[10px] font-medium text-muted-foreground">v{systemStatus.version}</span>
+                 )}
+                 <UpdateBadge available={updateAvailable} latestVersion={latestVersion} />
+               </div>
+             </div>
           </div>
           <nav className="flex flex-col gap-1 p-4">
              {navItems.map((item) => (
@@ -180,13 +186,15 @@ const LayoutShell = () => {
         >
           <Activity className="h-6 w-6 shrink-0 text-primary" />
           {!sidebarCollapsed && (
-            <>
-              <span className="min-w-0 truncate font-bold text-lg tracking-tight" title={siteName}>{siteName}</span>
-              {systemStatus?.version && (
-                <span className="mt-1 shrink-0 text-[10px] font-medium text-muted-foreground">v{systemStatus.version}</span>
-              )}
-              <UpdateBadge available={systemStatus?.updateAvailable} latestVersion={systemStatus?.latestVersion} />
-            </>
+            <div className="flex min-w-0 flex-col justify-center leading-tight">
+              <span className="truncate font-bold text-lg tracking-tight" title={siteName}>{siteName}</span>
+              <div className="flex items-center gap-1.5">
+                {systemStatus?.version && (
+                  <span className="shrink-0 text-[10px] font-medium text-muted-foreground">v{systemStatus.version}</span>
+                )}
+                <UpdateBadge available={updateAvailable} latestVersion={latestVersion} />
+              </div>
+            </div>
           )}
         </div>
         <nav className={cn('flex flex-1 flex-col gap-1 overflow-y-auto', sidebarCollapsed ? 'p-2' : 'p-4')}>
