@@ -1,7 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Check, ChevronsUpDown, Search, X } from 'lucide-react'
 import { Progress } from '@/components/ui/progress'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from '@/components/ui/command'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { cn } from '@/lib/utils'
 import Loading from '../../shared/Loading'
@@ -56,6 +67,8 @@ export default function EpgChannelPage() {
   const selectedChannel = epgChannels.find(channel => channel.id === selectedChannelId)
   const [programList, setProgramList] = useState<{ channelId: string; programs: EpgProgram[] } | null>(null)
   const [chosenDate, setChosenDate] = useState<string | null>(null)
+  const [channelQuery, setChannelQuery] = useState('')
+  const [channelPickerOpen, setChannelPickerOpen] = useState(false)
   const today = formatDate(new Date(now))
   const programs = programList?.channelId === selectedChannelId ? programList.programs : emptyPrograms
   const loadingPrograms = selectedChannelId !== null && programList?.channelId !== selectedChannelId
@@ -63,6 +76,14 @@ export default function EpgChannelPage() {
   const scheduleRef = useRef<HTMLDivElement>(null)
   const dateStripRef = useRef<HTMLDivElement>(null)
   const selectedDateRef = useRef<HTMLButtonElement>(null)
+  const channelNavRef = useRef<HTMLElement>(null)
+  const channelPickerListRef = useRef<HTMLDivElement>(null)
+
+  const filteredChannels = useMemo(() => {
+    const query = channelQuery.trim().toLowerCase()
+    if (!query) return epgChannels
+    return epgChannels.filter(channel => channel.name.toLowerCase().includes(query))
+  }, [epgChannels, channelQuery])
 
   // 本页录制频道的匹配与预约状态：供每行录制按钮使用（按钮已不订阅全局 tick）
   const matchedChannel = useMemo(
@@ -107,6 +128,28 @@ export default function EpgChannelPage() {
     if (button.right > bounds.right) strip.scrollLeft += button.right - bounds.right
   }, [date, dates, selectedChannelId])
 
+  // 频道列表自动定位：选中频道不在可视区域内时滚动到列表中部
+  useEffect(() => {
+    const nav = channelNavRef.current
+    const active = nav?.querySelector<HTMLElement>('[aria-current="page"]')
+    if (!nav || !active) return
+    const navRect = nav.getBoundingClientRect()
+    const itemRect = active.getBoundingClientRect()
+    if (itemRect.top < navRect.top || itemRect.bottom > navRect.bottom) {
+      nav.scrollTop += itemRect.top - navRect.top - (nav.clientHeight - itemRect.height) / 2
+    }
+  }, [selectedChannelId, channelQuery])
+
+  // 手机端频道选择器打开时，把当前频道滚动到列表中部
+  useEffect(() => {
+    if (!channelPickerOpen) return
+    const list = channelPickerListRef.current
+    const item = list?.querySelector<HTMLElement>(
+      `[data-channel-id="${CSS.escape(selectedChannel?.id ?? '')}"]`,
+    )
+    item?.scrollIntoView({ block: 'center' })
+  }, [channelPickerOpen, selectedChannel?.id])
+
   useEffect(() => {
     const schedule = scheduleRef.current
     const row = currentProgramRef.current
@@ -130,10 +173,37 @@ export default function EpgChannelPage() {
       <aside className="hidden min-h-0 min-w-0 flex-col border-r bg-muted/25 lg:flex">
         <div className="flex items-center justify-between gap-2 border-b px-4 py-3.5">
           <p className="text-sm font-semibold">频道</p>
-          <span className="text-xs tabular-nums text-muted-foreground">{epgChannels.length}</span>
+          <span className="text-xs tabular-nums text-muted-foreground">
+            {channelQuery.trim() ? `${filteredChannels.length}/${epgChannels.length}` : epgChannels.length}
+          </span>
         </div>
-        <nav aria-label="频道列表" className="min-h-0 flex-1 overflow-y-auto p-2">
-          {epgChannels.map(channel => (
+        <div className="border-b px-3 py-2">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              type="search"
+              value={channelQuery}
+              onChange={(event) => setChannelQuery(event.target.value)}
+              placeholder="搜索频道..."
+              aria-label="搜索频道"
+              className="h-8 pl-7 pr-7 text-xs [&::-webkit-search-cancel-button]:hidden"
+            />
+            {channelQuery && (
+              <button
+                type="button"
+                aria-label="清空频道搜索"
+                onClick={() => setChannelQuery('')}
+                className="absolute right-1.5 top-1/2 grid h-5 w-5 -translate-y-1/2 place-items-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+        <nav ref={channelNavRef} aria-label="频道列表" className="min-h-0 flex-1 overflow-y-auto p-2">
+          {filteredChannels.length === 0 ? (
+            <p className="px-2 py-4 text-center text-xs text-muted-foreground">未找到匹配频道</p>
+          ) : filteredChannels.map(channel => (
             <Link
               key={channel.id}
               to={`/epg/channels/${encodeURIComponent(channel.id)}`}
@@ -164,14 +234,63 @@ export default function EpgChannelPage() {
                 )}
               </div>
             </div>
-            <Select value={selectedChannel.id} onValueChange={id => navigate(`/epg/channels/${encodeURIComponent(id)}`)}>
-              <SelectTrigger aria-label="切换频道" className="h-10 w-full sm:w-52 lg:hidden">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {epgChannels.map(channel => <SelectItem key={channel.id} value={channel.id}>{channel.name}</SelectItem>)}
-              </SelectContent>
-            </Select>
+            <Popover open={channelPickerOpen} onOpenChange={setChannelPickerOpen}>
+              <PopoverTrigger asChild>
+                <Button
+                  variant="outline"
+                  role="combobox"
+                  aria-expanded={channelPickerOpen}
+                  aria-label="切换频道"
+                  className="h-10 w-full min-w-0 justify-between sm:w-52 lg:hidden"
+                >
+                  <span className="truncate">{selectedChannel.name}</span>
+                  <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent
+                className="flex max-h-[var(--radix-popover-content-available-height)] w-[var(--radix-popover-trigger-width)] flex-col overflow-hidden p-0"
+                align="start"
+                sideOffset={4}
+                collisionPadding={16}
+                onOpenAutoFocus={(event) => {
+                  // 触屏设备不自动聚焦搜索框，避免每次打开都弹出软键盘
+                  if (window.matchMedia('(pointer: coarse)').matches) {
+                    event.preventDefault()
+                  }
+                }}
+              >
+                <Command
+                  defaultValue={`${selectedChannel.id} ${selectedChannel.name}`}
+                  className="min-h-0 [&_[cmdk-input-wrapper]]:shrink-0"
+                >
+                  <CommandInput placeholder="搜索频道..." />
+                  <CommandList ref={channelPickerListRef} className="min-h-0 overscroll-contain">
+                    <CommandEmpty>未找到频道</CommandEmpty>
+                    <CommandGroup>
+                      {epgChannels.map(channel => (
+                        <CommandItem
+                          key={channel.id}
+                          value={`${channel.id} ${channel.name}`}
+                          data-channel-id={channel.id}
+                          onSelect={() => {
+                            setChannelPickerOpen(false)
+                            navigate(`/epg/channels/${encodeURIComponent(channel.id)}`)
+                          }}
+                        >
+                          <Check
+                            className={cn(
+                              'mr-2 h-4 w-4 shrink-0',
+                              selectedChannel.id === channel.id ? 'opacity-100' : 'opacity-0',
+                            )}
+                          />
+                          <span className="truncate">{channel.name}</span>
+                        </CommandItem>
+                      ))}
+                    </CommandGroup>
+                  </CommandList>
+                </Command>
+              </PopoverContent>
+            </Popover>
           </div>
         </header>
 
