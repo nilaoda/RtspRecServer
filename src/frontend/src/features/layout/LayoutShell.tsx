@@ -12,6 +12,7 @@ import {
   User,
   Menu as MenuIcon,
   Activity,
+  ArrowUpCircle,
   PanelLeftClose,
   PanelLeftOpen,
   ScrollText
@@ -65,6 +66,23 @@ const readSidebarCollapsed = () => {
 const SystemClock = () => {
   const now = useNow()
   return <span className="tabular-nums font-mono">{formatDateTime(now)}</span>
+}
+
+const UpdateBadge = ({ available, latestVersion }: { available?: boolean; latestVersion?: string | null }) => {
+  if (!available) return null
+  const latest = latestVersion?.trim()
+  return (
+    <a
+      href="https://github.com/nilaoda/RtspRecServer/releases/latest"
+      target="_blank"
+      rel="noreferrer"
+      title={`发现新版本${latest ? ` v${latest}` : ''}，点击查看`}
+      className="mt-1 inline-flex shrink-0 items-center gap-0.5 rounded-full border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary transition-colors hover:bg-primary/20"
+    >
+      <ArrowUpCircle className="h-3 w-3" />
+      可更新
+    </a>
+  )
 }
 
 const LayoutShell = () => {
@@ -126,6 +144,7 @@ const LayoutShell = () => {
              {systemStatus?.version && (
                <span className="mt-1 shrink-0 text-[10px] font-medium text-muted-foreground">v{systemStatus.version}</span>
              )}
+             <UpdateBadge available={systemStatus?.updateAvailable} latestVersion={systemStatus?.latestVersion} />
           </div>
           <nav className="flex flex-col gap-1 p-4">
              {navItems.map((item) => (
@@ -166,6 +185,7 @@ const LayoutShell = () => {
               {systemStatus?.version && (
                 <span className="mt-1 shrink-0 text-[10px] font-medium text-muted-foreground">v{systemStatus.version}</span>
               )}
+              <UpdateBadge available={systemStatus?.updateAvailable} latestVersion={systemStatus?.latestVersion} />
             </>
           )}
         </div>

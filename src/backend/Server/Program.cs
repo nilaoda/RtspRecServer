@@ -67,7 +67,9 @@ try
     builder.Services.AddSingleton<ChannelPlaybackService>();
     builder.Services.AddSingleton<RecordingTimerStore>();
     builder.Services.AddSingleton<RecordingTimerService>();
+    builder.Services.AddSingleton<UpdateCheckState>();
     builder.Services.AddHostedService<RecordingBackgroundService>();
+    builder.Services.AddHostedService<UpdateCheckService>();
 
     // 添加EPG服务
     builder.Services.AddEpgServices(builder.Configuration);
@@ -699,13 +701,16 @@ try
         return Results.File(logPath, "text/plain; charset=utf-8", fileName);
     });
 
-    app.MapGet("/api/system/status", (ConfigurationService configurationService) =>
+    app.MapGet("/api/system/status", (ConfigurationService configurationService, UpdateCheckState updateCheckState) =>
     {
         var config = configurationService.GetAppConfig();
         var disk = RecordingDiskStatus.Read(config.RecordPath);
+        var update = updateCheckState.Snapshot();
         var status = new SystemStatus
         {
             Version = AppVersion.Current,
+            LatestVersion = update.LatestVersion,
+            UpdateAvailable = update.UpdateAvailable,
             CurrentUser = Environment.UserName,
             SystemTime = DateTimeOffset.UtcNow,
             Disk = disk

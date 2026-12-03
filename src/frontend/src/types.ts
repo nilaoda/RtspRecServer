@@ -231,6 +231,8 @@ export type DiskStatus = {
 
 export type SystemStatus = {
   version: string
+  latestVersion?: string | null
+  updateAvailable?: boolean
   currentUser: string
   systemTime: string
   disk: DiskStatus

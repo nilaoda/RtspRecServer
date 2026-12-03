@@ -8,6 +8,7 @@ public sealed class RecordingBackgroundService : BackgroundService
     private readonly ConfigurationService _configurationService;
     private readonly RecordingTimerService _timerService;
     private readonly WebSocketConnectionManager _connections;
+    private readonly UpdateCheckState _updateCheckState;
     private readonly ILogger<RecordingBackgroundService> _logger;
 
     // 磁盘检查间隔：每 5 秒检查一次
@@ -19,12 +20,14 @@ public sealed class RecordingBackgroundService : BackgroundService
         ConfigurationService configurationService,
         RecordingTimerService timerService,
         WebSocketConnectionManager connections,
+        UpdateCheckState updateCheckState,
         ILogger<RecordingBackgroundService> logger)
     {
         _manager = manager;
         _configurationService = configurationService;
         _timerService = timerService;
         _connections = connections;
+        _updateCheckState = updateCheckState;
         _logger = logger;
     }
 
@@ -91,9 +94,12 @@ public sealed class RecordingBackgroundService : BackgroundService
         try
         {
             var disk = RecordingDiskStatus.Read(config.RecordPath);
+            var update = _updateCheckState.Snapshot();
             var status = new SystemStatus
             {
                 Version = AppVersion.Current,
+                LatestVersion = update.LatestVersion,
+                UpdateAvailable = update.UpdateAvailable,
                 CurrentUser = Environment.UserName,
                 SystemTime = DateTimeOffset.UtcNow,
                 Disk = disk
