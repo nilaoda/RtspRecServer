@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import {
   LayoutDashboard,
@@ -12,6 +12,8 @@ import {
   User,
   Menu as MenuIcon,
   Activity,
+  PanelLeftClose,
+  PanelLeftOpen,
   ScrollText
 } from 'lucide-react'
 import { useAppContext } from '../../app/context'
@@ -41,6 +43,16 @@ const navItems = [
   { key: 'settings', label: '应用配置', path: '/settings', icon: Settings },
 ]
 
+const SIDEBAR_COLLAPSED_KEY = 'rtsp_sidebar_collapsed'
+
+const readSidebarCollapsed = () => {
+  try {
+    return window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
 // 仅时钟订阅每秒 tick，避免整个 LayoutShell 及路由页面每秒重渲染
 const SystemClock = () => {
   const now = useNow()
@@ -55,6 +67,15 @@ const LayoutShell = () => {
   const diskTotal = systemStatus ? formatBytes(systemStatus.disk.totalBytes) : '--'
   const user = systemStatus?.currentUser ?? '--'
   const siteName = appConfig?.siteName?.trim() || 'RTSP Hub'
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed)
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SIDEBAR_COLLAPSED_KEY, sidebarCollapsed ? '1' : '0')
+    } catch {
+      // 本地存储不可用时仅本次会话生效
+    }
+  }, [sidebarCollapsed])
 
   // Helper to determine if a route is active
   const isActive = (path: string) => {
@@ -109,32 +130,48 @@ const LayoutShell = () => {
       </Sheet>
 
       {/* Desktop Sidebar */}
-      <aside className="hidden w-64 shrink-0 flex-col border-r bg-card/50 lg:flex">
-        <div className="flex h-14 items-center border-b px-6 gap-2">
+      <aside
+        className={cn(
+          'hidden shrink-0 flex-col border-r bg-card/50 transition-[width] duration-200 lg:flex',
+          sidebarCollapsed ? 'w-16' : 'w-64',
+        )}
+      >
+        <div
+          className={cn('flex h-14 items-center border-b', sidebarCollapsed ? 'justify-center px-2' : 'gap-2 px-6')}
+          title={sidebarCollapsed ? siteName : undefined}
+        >
           <Activity className="h-6 w-6 shrink-0 text-primary" />
-          <span className="min-w-0 truncate font-bold text-lg tracking-tight" title={siteName}>{siteName}</span>
-          {systemStatus?.version && (
-            <span className="mt-1 shrink-0 text-[10px] font-medium text-muted-foreground">v{systemStatus.version}</span>
+          {!sidebarCollapsed && (
+            <>
+              <span className="min-w-0 truncate font-bold text-lg tracking-tight" title={siteName}>{siteName}</span>
+              {systemStatus?.version && (
+                <span className="mt-1 shrink-0 text-[10px] font-medium text-muted-foreground">v{systemStatus.version}</span>
+              )}
+            </>
           )}
         </div>
-        <nav className="flex-1 flex flex-col gap-1 p-4 overflow-y-auto">
+        <nav className={cn('flex flex-1 flex-col gap-1 overflow-y-auto', sidebarCollapsed ? 'p-2' : 'p-4')}>
           {navItems.map((item) => (
             <Link
               key={item.key}
               to={item.path}
+              title={sidebarCollapsed ? item.label : undefined}
+              aria-label={sidebarCollapsed ? item.label : undefined}
               className={cn(
-                "flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors hover:bg-accent hover:text-accent-foreground",
+                "flex items-center rounded-md text-sm transition-colors hover:bg-accent hover:text-accent-foreground",
+                sidebarCollapsed ? "justify-center px-0 py-2.5" : "gap-3 px-3 py-2",
                 isActive(item.path)
                   ? "bg-secondary text-secondary-foreground shadow-sm font-medium"
                   : "text-muted-foreground"
               )}
             >
-              <item.icon className="h-4 w-4" />
-              {item.label}
+              <item.icon className="h-4 w-4 shrink-0" />
+              {!sidebarCollapsed && item.label}
             </Link>
           ))}
         </nav>
-        <div className="border-t p-4 space-y-3 bg-muted/20">
+        {!sidebarCollapsed && (
+          <div className="border-t p-4 space-y-3 bg-muted/20">
              <div className="flex items-center gap-2 text-xs text-muted-foreground" title="Current User">
                 <User className="h-3.5 w-3.5" />
                 <span className="truncate font-medium">{user}</span>
@@ -147,19 +184,32 @@ const LayoutShell = () => {
                 <Clock className="h-3.5 w-3.5" />
                 <SystemClock />
              </div>
-        </div>
+          </div>
+        )}
       </aside>
 
       {/* Main Content */}
       <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
         <header className="flex h-14 items-center justify-between border-b px-4 lg:px-6 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60 sticky top-0 z-10">
-           <div className="ml-10 flex min-w-0 flex-col justify-center leading-tight lg:ml-0">
-             <span className="truncate text-[10px] font-medium text-muted-foreground lg:hidden" title={siteName}>
-               {siteName}
-             </span>
-             <h1 className="truncate text-lg font-semibold md:text-xl text-foreground/90">
-               {currentTitle}
-             </h1>
+           <div className="ml-10 flex min-w-0 items-center gap-2 lg:ml-0">
+             <Button
+               variant="ghost"
+               size="icon"
+               className="hidden h-8 w-8 shrink-0 lg:inline-flex"
+               onClick={() => setSidebarCollapsed((value) => !value)}
+               aria-label={sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'}
+               title={sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'}
+             >
+               {sidebarCollapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
+             </Button>
+             <div className="flex min-w-0 flex-col justify-center leading-tight">
+               <span className="truncate text-[10px] font-medium text-muted-foreground lg:hidden" title={siteName}>
+                 {siteName}
+               </span>
+               <h1 className="truncate text-lg font-semibold md:text-xl text-foreground/90">
+                 {currentTitle}
+               </h1>
+             </div>
            </div>
            <div className="flex items-center gap-4">
              <ServerConnectionIndicator />
