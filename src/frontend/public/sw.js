@@ -1,4 +1,6 @@
-const CACHE_NAME = 'rtsp-hub-v1'
+const BUILD_VERSION = (new URL(self.location.href).searchParams.get('v') || 'dev')
+  .replace(/[^a-zA-Z0-9._-]/g, '-')
+const CACHE_NAME = `rtsp-hub-${BUILD_VERSION}`
 const APP_SHELL = ['/', '/index.html', '/manifest.webmanifest', '/favicon.svg']
 
 self.addEventListener('install', (event) => {
