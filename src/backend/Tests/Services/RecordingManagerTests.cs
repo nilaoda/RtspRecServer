@@ -251,7 +251,12 @@ public class RecordingManagerTests : IDisposable
     {
         var directory = Directory.CreateTempSubdirectory("rtsp-source-capacity-");
         var configuration = new ConfigurationService(directory.FullName);
-        configuration.UpdateAppConfig(new AppConfigUpdateRequest { RecordPath = directory.FullName, WriteRecordingLog = false });
+        configuration.UpdateAppConfig(new AppConfigUpdateRequest
+        {
+            RecordPath = directory.FullName,
+            WriteRecordingLog = false,
+            MaxRecordingTasks = 1
+        });
         var manager = new RecordingManager(_store, configuration, new BlockingRecordingService(), _notifier,
             new TaskErrorLogService(_notifier), NullLogger<RecordingManager>.Instance);
         var now = DateTimeOffset.UtcNow;
