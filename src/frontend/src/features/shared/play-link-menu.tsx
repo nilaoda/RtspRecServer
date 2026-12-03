@@ -67,7 +67,8 @@ const PLAYERS: PlayerDefinition[] = [
   {
     id: 'potplayer',
     label: 'PotPlayer（Windows）',
-    buildScheme: (url) => `potplayer://${encodeURIComponent(url)}`,
+    // PotPlayer 的自定义协议直接拼接原始地址，不能整体 encode，否则 :// 会变成 %3A%2F%2F
+    buildScheme: (url) => `potplayer://${url}`,
   },
   {
     id: 'mpv',
@@ -81,7 +82,7 @@ const DEFAULT_RECENT_PLAYER: PlayerId = 'iina'
 const PLAYER_BY_ID = new Map(PLAYERS.map((player) => [player.id, player]))
 
 const PLAYER_PRESETS: { label: string; template: string }[] = [
-  { label: 'PotPlayer', template: 'potplayer://{url}' },
+  { label: 'PotPlayer', template: 'potplayer://{rawUrl}' },
   { label: 'mpv', template: 'mpv://{url}' },
   { label: 'VLC（iOS）', template: 'vlc-x-callback://x-callback-url/stream?url={url}' },
   { label: 'Infuse', template: 'infuse://x-callback-url/play?url={url}' },
@@ -355,13 +356,14 @@ export default function PlayLinkMenu({
             <DialogTitle>自定义播放器</DialogTitle>
             <DialogDescription>
               填写播放器的 URL Scheme 模板，<code className="font-mono">{'{url}'}</code> 会替换为编码后的播放地址，
-              <code className="font-mono">{'{rawUrl}'}</code> 为未编码地址。示例：<code className="font-mono">potplayer://{'{url}'}</code>。
+              <code className="font-mono">{'{rawUrl}'}</code> 为未编码地址。PotPlayer 这类直接拼接地址的播放器请用
+              <code className="font-mono">{'{rawUrl}'}</code>，示例：<code className="font-mono">potplayer://{'{rawUrl}'}</code>。
             </DialogDescription>
           </DialogHeader>
           <Input
             value={templateDraft}
             onChange={(event) => setTemplateDraft(event.target.value)}
-            placeholder="potplayer://{url}"
+            placeholder="potplayer://{rawUrl}"
             autoComplete="off"
           />
           <div className="flex flex-wrap gap-1.5">
