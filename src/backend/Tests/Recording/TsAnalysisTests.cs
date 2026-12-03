@@ -281,9 +281,52 @@ public class TsAnalysisTests
 
         Assert.NotNull(summary);
         Assert.Equal(1, summary!.StartupContinuityGaps);
+        Assert.Equal(1, summary.StartupAnomalies);
         Assert.Equal(1, summary.ContinuityErrors);
         var gapLine = Assert.Single(summary.AnomalyEvents, line => line.Contains("连续计数缺口"));
         Assert.Contains("00:00:06", gapLine);
+    }
+
+    [Fact]
+    public void LiveSession_IgnoresAllAnomaliesDuringStartupWarmup()
+    {
+        // 预热阶段不仅忽略连续计数缺口，也忽略 TEI 等其他错误；
+        // 预热之后的同类错误照常计入。
+        const int videoPid = 0x0101;
+        const int damagedPid = 0x0200;
+        var packets = new List<byte[]>
+        {
+            CreatePsiPacket(0x0000, 0, BuildPatSection(0x0100)),
+            CreatePsiPacket(0x0100, 0, BuildPmtSection(videoPid, (TsStreamTypes.H264, videoPid))),
+        };
+
+        var cc = 0;
+        for (var step = 0; step < 28; step++)
+        {
+            packets.Add(CreatePacket(videoPid, cc, pcrBase: step * 22_500));
+            cc = (cc + 1) & 0x0F;
+
+            // 约 1 秒处：预热阶段 TEI；约 6 秒处：预热之后的 TEI
+            if (step == 4 || step == 24)
+            {
+                packets.Add(CreatePacket(damagedPid, 0, transportError: true));
+            }
+        }
+
+        using var session = new TsLiveAnalysisSession("test", TsLiveAnalysisSession.StartupWarmupSeconds);
+        foreach (var packet in packets)
+        {
+            session.Append(packet);
+        }
+
+        var summary = session.Complete();
+
+        Assert.NotNull(summary);
+        Assert.Equal(1, summary!.StartupAnomalies);
+        Assert.Equal(0, summary.StartupContinuityGaps);
+        Assert.Equal(0, summary.ContinuityErrors);
+        Assert.Equal(1, summary.ErrorCount);
+        Assert.Equal("error", summary.Verdict);
     }
 
     [Fact]

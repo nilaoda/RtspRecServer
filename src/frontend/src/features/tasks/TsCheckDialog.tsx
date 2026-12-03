@@ -49,6 +49,8 @@ function TrackList({ title, tracks, fallback }: { title: string; tracks?: TsStre
 }
 
 export function TsCheckDetails({ tsCheck }: { tsCheck: TsCheckSummary }) {
+  const startupTotal = tsCheck.startupAnomalies ?? tsCheck.startupContinuityGaps ?? 0
+  const startupGaps = tsCheck.startupContinuityGaps ?? 0
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-2">
@@ -58,7 +60,9 @@ export function TsCheckDetails({ tsCheck }: { tsCheck: TsCheckSummary }) {
         <span className="text-xs text-muted-foreground">
           错误 {tsCheck.errorCount} · 警告 {tsCheck.warningCount}
           {tsCheck.continuityErrors != null && <> · 连续计数缺口 {tsCheck.continuityErrors}</>}
-          {tsCheck.startupContinuityGaps ? <> · 启动丢包 {tsCheck.startupContinuityGaps}（已忽略）</> : null}
+          {startupTotal > 0 && (
+            <> · 启动异常 {startupTotal}（已忽略{startupGaps > 0 && startupGaps !== startupTotal ? `，其中丢包 ${startupGaps}` : ''}）</>
+          )}
         </span>
       </div>
 

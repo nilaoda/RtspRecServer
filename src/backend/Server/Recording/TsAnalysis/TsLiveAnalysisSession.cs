@@ -172,6 +172,7 @@ internal static class TsCheckSummaryMapper
             WarningCount = progress.WarningCount,
             ContinuityErrors = progress.ContinuityErrors,
             StartupContinuityGaps = progress.StartupContinuityGaps,
+            StartupAnomalies = progress.StartupAnomalies,
             PacketCount = progress.PacketCount,
             BytesScanned = progress.BytesScanned,
             BitrateKbps = progress.BytesPerSecond * 8 / 1000,
@@ -221,6 +222,7 @@ internal static class TsCheckSummaryMapper
             WarningCount = result.TotalWarningCount,
             ContinuityErrors = result.Pids.Values.Sum(static pid => pid.ContinuityErrors),
             StartupContinuityGaps = result.StartupContinuityGaps,
+            StartupAnomalies = result.StartupAnomalies,
             PacketCount = result.PacketCount,
             BytesScanned = result.BytesScanned,
             BitrateKbps = result.Elapsed.TotalSeconds > 0

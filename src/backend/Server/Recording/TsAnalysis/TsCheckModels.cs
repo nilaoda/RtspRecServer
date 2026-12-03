@@ -196,6 +196,8 @@ public sealed class TsCheckResult
     public int GlobalWarningCount { get; set; }
     /// <summary>启动预热阶段（前若干秒）的连续计数缺口数，单独计数且不计入错误统计。</summary>
     public long StartupContinuityGaps { get; set; }
+    /// <summary>启动预热阶段被忽略的错误/警告总数（包含连续计数缺口）。</summary>
+    public long StartupAnomalies { get; set; }
     public List<TsCheckEvent> Events { get; } = [];
     public List<TsCheckTimelineBucket> Timeline { get; } = [];
     public Dictionary<int, TsCheckPidSummary> Pids { get; } = [];
@@ -324,6 +326,7 @@ public readonly record struct TsCheckProgress(
 {
     public long ContinuityErrors { get; init; }
     public long StartupContinuityGaps { get; init; }
+    public long StartupAnomalies { get; init; }
     public double Percent => FileSize > 0 ? BytesScanned * 100.0 / FileSize : 0;
 }
 

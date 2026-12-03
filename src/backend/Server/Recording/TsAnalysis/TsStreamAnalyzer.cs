@@ -41,6 +41,7 @@ public sealed class TsStreamAnalyzer : IDisposable
     private TsCheckResult _result = null!;
     private IProgress<TsCheckProgress>? _progress;
     private Stopwatch _stopwatch = null!;
+    private bool _dataStarted;
     private long _lastProgressTicks;
     private long _packetIndex;
     private long _syncOffset = -1;
@@ -55,6 +56,7 @@ public sealed class TsStreamAnalyzer : IDisposable
     private int _errorCount;
     private int _warningCount;
     private long _startupContinuityGaps;
+    private long _startupAnomalies;
     private int _globalErrorCount;
     private int _globalWarningCount;
     private TsCheckEvent? _pendingProgressEvent;
@@ -265,6 +267,7 @@ public sealed class TsStreamAnalyzer : IDisposable
         };
         _progress = progress;
         _stopwatch = Stopwatch.StartNew();
+        _dataStarted = false;
         _lastProgressTicks = 0;
         _packetIndex = 0;
         _syncOffset = -1;
@@ -276,6 +279,8 @@ public sealed class TsStreamAnalyzer : IDisposable
         _timelineOrigin90k = long.MinValue;
         _errorCount = 0;
         _warningCount = 0;
+        _startupContinuityGaps = 0;
+        _startupAnomalies = 0;
         _globalErrorCount = 0;
         _globalWarningCount = 0;
         _pendingProgressEvent = null;
@@ -310,6 +315,14 @@ public sealed class TsStreamAnalyzer : IDisposable
 
     private int ProcessBuffer(ReadOnlySpan<byte> data, long absoluteOffset, CancellationToken cancellationToken, bool isFinal = false)
     {
+        if (!_dataStarted && data.Length > 0)
+        {
+            // 从首包开始计时：连接/加组等待时间不应算进预热窗口或码率统计。
+            _dataStarted = true;
+            _stopwatch.Restart();
+            _lastProgressTicks = 0;
+        }
+
         var position = 0;
         if (_syncOffset < 0)
         {
@@ -411,7 +424,8 @@ public sealed class TsStreamAnalyzer : IDisposable
             {
                 damagedClock.ResetSync();
             }
-            state.Summary.TransportErrors++;
+            if (!IsStartupWarmup(eventTime))
+                state.Summary.TransportErrors++;
             if (!_options.InventoryOnly)
                 AddEvent(TsCheckSeverity.Error, TsCheckEventType.TransportError, pid, _packetIndex, fileOffset,
                     TsCheckMessageCode.TransportError, [], eventTime, true);
@@ -529,9 +543,10 @@ public sealed class TsStreamAnalyzer : IDisposable
                 if (_psiAssemblers.TryGetValue(pid, out var assembler))
                     assembler.DiscardUntilPayloadStart();
 
-                if (IsContinuityWarmup(state))
+                if (IsStartupWarmup(GetPacketEventTime(state)))
                 {
                     _startupContinuityGaps++;
+                    _startupAnomalies++;
                 }
                 else
                 {
@@ -550,15 +565,15 @@ public sealed class TsStreamAnalyzer : IDisposable
         return true;
     }
 
-    private bool IsContinuityWarmup(PidState state)
+    private bool IsStartupWarmup(double? timeSeconds)
     {
         var warmupSeconds = _options.ContinuityWarmupSeconds;
         if (warmupSeconds <= 0)
             return false;
 
         // 优先用媒体时钟（PCR 相对首包 PCR 的秒数）判定，与码率无关；
-        // 还没有 PCR 时退回分析耗时（直播会话数据按实时到达，耗时即真实经过时间）。
-        if (GetPacketEventTime(state) is { } seconds)
+        // 还没有 PCR 时退回首包之后的真实经过时间。
+        if (timeSeconds is { } seconds)
             return seconds < warmupSeconds;
 
         return _stopwatch.Elapsed.TotalSeconds < warmupSeconds;
@@ -1478,6 +1493,13 @@ public sealed class TsStreamAnalyzer : IDisposable
             }
         }
 
+        // 直播启动预热阶段的所有错误/警告都只单独计数，不进入错误统计、详情事件或最终判定。
+        if (severity != TsCheckSeverity.Info && IsStartupWarmup(timeSeconds))
+        {
+            _startupAnomalies++;
+            return;
+        }
+
         if (severity == TsCheckSeverity.Error)
             _errorCount++;
         else if (severity == TsCheckSeverity.Warning)
@@ -1597,7 +1619,8 @@ public sealed class TsStreamAnalyzer : IDisposable
             pidSnapshot, progressEvent, _result.Timeline.ToArray())
         {
             ContinuityErrors = continuityErrors,
-            StartupContinuityGaps = _startupContinuityGaps
+            StartupContinuityGaps = _startupContinuityGaps,
+            StartupAnomalies = _startupAnomalies
         });
     }
 
@@ -1610,6 +1633,7 @@ public sealed class TsStreamAnalyzer : IDisposable
         _result.Elapsed = _stopwatch.Elapsed;
         _result.WasCancelled = cancelled;
         _result.StartupContinuityGaps = _startupContinuityGaps;
+        _result.StartupAnomalies = _startupAnomalies;
         _result.TotalErrorCount = _errorCount;
         _result.TotalWarningCount = _warningCount;
         _result.GlobalErrorCount = _globalErrorCount;
