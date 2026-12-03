@@ -40,14 +40,18 @@ const navItems = [
   { key: 'settings', label: '应用配置', path: '/settings', icon: Settings },
 ]
 
+// 仅时钟订阅每秒 tick，避免整个 LayoutShell 及路由页面每秒重渲染
+const SystemClock = () => {
+  const now = useNow()
+  return <span className="tabular-nums font-mono">{formatDateTime(now)}</span>
+}
+
 const LayoutShell = () => {
   const { systemStatus } = useAppContext()
-  const now = useNow()
   const location = useLocation()
   
   const diskFree = systemStatus ? formatBytes(systemStatus.disk.freeBytes) : '--'
   const diskTotal = systemStatus ? formatBytes(systemStatus.disk.totalBytes) : '--'
-  const systemTime = formatDateTime(now)
   const user = systemStatus?.currentUser ?? '--'
 
   // Helper to determine if a route is active
@@ -133,7 +137,7 @@ const LayoutShell = () => {
              </div>
              <div className="flex items-center gap-2 text-xs text-muted-foreground" title="System Time">
                 <Clock className="h-3.5 w-3.5" />
-                <span className="tabular-nums font-mono">{systemTime}</span>
+                <SystemClock />
              </div>
         </div>
       </aside>

@@ -100,7 +100,7 @@ export default function TaskFormDialog({
       if (right === '未分组') return -1
       return left.localeCompare(right, 'zh-CN')
     })
-  }, [channels])
+  }, [selectableChannels])
   const [openCombobox, setOpenCombobox] = useState(false)
   const fromEpg = initialValues != null && entry == null
 
