@@ -613,7 +613,7 @@ public sealed class ConfigurationService
         }
         if (config.MaxRecordingTasks < 1)
         {
-            config = config with { MaxRecordingTasks = 1 };
+            config = config with { MaxRecordingTasks = 5 };
         }
         if (config.MaxRecordingWriters < 0)
         {

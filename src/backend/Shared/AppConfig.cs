@@ -10,7 +10,7 @@ public sealed record AppConfig
     public bool UseAuth { get; init; }
     public string Username { get; init; } = "admin";
     public string Password { get; init; } = "admin";
-    public int MaxRecordingTasks { get; init; } = 1;
+    public int MaxRecordingTasks { get; init; } = 5;
     public int MaxRecordingWriters { get; init; }
     public string RecordingTransport { get; init; } = "MP2T/TCP";
     public bool WriteRecordingLog { get; init; } = true;

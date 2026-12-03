@@ -460,6 +460,21 @@ public class ConfigurationServiceTests
     }
 
     [Fact]
+    public void GetAppConfig_DefaultMaxRecordingTasksIsFive()
+    {
+        var directory = CreateTempDirectory();
+        try
+        {
+            var config = new ConfigurationService(directory).GetAppConfig();
+            Assert.Equal(5, config.MaxRecordingTasks);
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
     public void GetAppConfig_NormalizesLegacyMissingFields()
     {
         var directory = CreateTempDirectory();

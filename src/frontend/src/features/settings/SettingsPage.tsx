@@ -94,7 +94,7 @@ const SettingsPage = () => {
     useAuth: appConfig?.useAuth ?? false,
     username: appConfig?.username ?? 'admin',
     password: '',
-    maxRecordingTasks: appConfig?.maxRecordingTasks ?? 1,
+    maxRecordingTasks: appConfig?.maxRecordingTasks ?? 5,
     maxRecordingWriters: appConfig?.maxRecordingWriters ?? 0,
     recordingTransport: appConfig?.recordingTransport ?? 'MP2T/TCP',
     writeRecordingLog: appConfig?.writeRecordingLog ?? true,
