@@ -194,6 +194,127 @@ public class HttpLiveRecordingServiceTests
         }
     }
 
+    [Fact]
+    public async Task RecordAsync_RetriesTransientHttpFailures()
+    {
+        var payload = CreateTsPayload(packetCount: 16);
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var outputPath = Path.Combine(Path.GetTempPath(), $"rtsp-live-{Guid.NewGuid():N}.ts");
+        var requestCount = 0;
+
+        var serverTask = Task.Run(async () =>
+        {
+            for (var attempt = 0; attempt < 4; attempt++)
+            {
+                using var client = await listener.AcceptTcpClientAsync();
+                using var stream = client.GetStream();
+                await ReadRequestHeadersAsync(stream);
+                Interlocked.Increment(ref requestCount);
+
+                if (attempt < 3)
+                {
+                    await WriteResponseAsync(stream, 500, "Internal Server Error");
+                }
+                else
+                {
+                    await WriteResponseAsync(stream, 200, "OK", payload);
+                }
+            }
+        });
+
+        try
+        {
+            var service = new HttpLiveRecordingService(TimeSpan.Zero);
+            var task = new RecordingTask
+            {
+                Url = $"http://127.0.0.1:{port}/rtp/239.1.1.1:8000",
+                IsLive = true
+            };
+
+            var result = await service.RecordAsync(
+                task,
+                outputPath,
+                targetDuration: null,
+                recordingTransport: "MP2T/TCP",
+                onProgress: _ => { },
+                cancellationToken: CancellationToken.None);
+
+            await serverTask;
+
+            Assert.Equal(4, requestCount);
+            Assert.False(result.Success);
+            Assert.Equal("直播流已结束", result.ErrorMessage);
+            Assert.Equal(payload.Length, result.BytesWritten);
+            Assert.Equal(payload, await File.ReadAllBytesAsync(outputPath));
+        }
+        finally
+        {
+            listener.Stop();
+            if (File.Exists(outputPath))
+            {
+                File.Delete(outputPath);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task RecordAsync_StopsAfterThreeRetries()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var outputPath = Path.Combine(Path.GetTempPath(), $"rtsp-live-{Guid.NewGuid():N}.ts");
+        var requestCount = 0;
+
+        var serverTask = Task.Run(async () =>
+        {
+            for (var attempt = 0; attempt < 4; attempt++)
+            {
+                using var client = await listener.AcceptTcpClientAsync();
+                using var stream = client.GetStream();
+                await ReadRequestHeadersAsync(stream);
+                Interlocked.Increment(ref requestCount);
+                await WriteResponseAsync(stream, 503, "Service Unavailable");
+            }
+        });
+
+        try
+        {
+            var service = new HttpLiveRecordingService(TimeSpan.Zero);
+            var task = new RecordingTask
+            {
+                Url = $"http://127.0.0.1:{port}/rtp/239.1.1.1:8000",
+                IsLive = true
+            };
+
+            var result = await service.RecordAsync(
+                task,
+                outputPath,
+                targetDuration: null,
+                recordingTransport: "MP2T/TCP",
+                onProgress: _ => { },
+                cancellationToken: CancellationToken.None);
+
+            await serverTask;
+
+            Assert.Equal(4, requestCount);
+            Assert.False(result.Success);
+            Assert.Contains("重试 3 次后仍失败", result.ErrorMessage ?? string.Empty);
+            Assert.Contains("HTTP 503", result.ErrorMessage ?? string.Empty);
+            Assert.False(File.Exists(outputPath));
+        }
+        finally
+        {
+            listener.Stop();
+            if (File.Exists(outputPath))
+            {
+                File.Delete(outputPath);
+            }
+        }
+    }
+
     private static byte[] CreateTsPayload(int packetCount = 2)
     {
         var payload = new byte[188 * packetCount];
@@ -212,6 +333,21 @@ public class HttpLiveRecordingServiceTests
     {
         public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
             => ValueTask.FromException(new IOException("模拟写入失败"));
+    }
+
+    private static async Task WriteResponseAsync(Stream stream, int status, string reason, byte[]? body = null)
+    {
+        var bodyBytes = body ?? [];
+        var headers =
+            $"HTTP/1.1 {status} {reason}\r\n" +
+            $"Content-Type: {(body is null ? "text/plain" : "video/mp2t")}\r\n" +
+            $"Content-Length: {bodyBytes.Length}\r\n" +
+            "Connection: close\r\n\r\n";
+        await stream.WriteAsync(Encoding.ASCII.GetBytes(headers));
+        if (bodyBytes.Length > 0)
+        {
+            await stream.WriteAsync(bodyBytes);
+        }
     }
 
     private static async Task ReadRequestHeadersAsync(Stream stream)

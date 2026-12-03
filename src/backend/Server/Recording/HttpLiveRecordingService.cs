@@ -9,8 +9,21 @@ public sealed class HttpLiveRecordingService : IRecordingService
 {
     private const int ReadBufferBytes = 64 * 1024;
     private const int PauseBufferBytes = 8 * 1024 * 1024;
+    private const int MaxRetries = 3;
     private static readonly TimeSpan IdleTimeout = TimeSpan.FromSeconds(30);
     private static readonly HttpClient HttpClient = CreateHttpClient();
+
+    private readonly TimeSpan _retryDelay;
+
+    public HttpLiveRecordingService()
+        : this(TimeSpan.FromSeconds(2))
+    {
+    }
+
+    internal HttpLiveRecordingService(TimeSpan retryDelay)
+    {
+        _retryDelay = retryDelay;
+    }
 
     public Task<RecordingResult> RecordAsync(
         RecordingTask task,
@@ -32,6 +45,8 @@ public sealed class HttpLiveRecordingService : IRecordingService
         using var analysis = onProgress is null
             ? null
             : new TsLiveAnalysisSession(task.TaskName, TsLiveAnalysisSession.StartupWarmupSeconds);
+        Stream? sink = output;
+        FileStream? ownedFile = null;
 
         RecordingResult Finish(bool success, string? error, long bytes)
         {
@@ -45,6 +60,9 @@ public sealed class HttpLiveRecordingService : IRecordingService
             };
         }
 
+        void ReportProgress() =>
+            onProgress?.Invoke(new RecordingProgress { BytesWritten = bytesWritten, TsCheck = analysis?.GetSummary() });
+
         try
         {
             if (output is null)
@@ -52,94 +70,52 @@ public sealed class HttpLiveRecordingService : IRecordingService
                 EnsureOutputPath(outputPath);
             }
 
-            using var response = await HttpClient.GetAsync(task.Url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-            if (!response.IsSuccessStatusCode)
+            string? lastError = null;
+            for (var attempt = 0; attempt <= MaxRetries; attempt++)
             {
-                return Finish(false, $"直播源返回 HTTP {(int)response.StatusCode} {response.ReasonPhrase}", bytesWritten);
-            }
-
-            var mediaType = response.Content.Headers.ContentType?.MediaType;
-            if (mediaType is not null && mediaType.Equals("text/html", StringComparison.OrdinalIgnoreCase))
-            {
-                return Finish(false, $"直播源返回非视频内容 ({mediaType})", bytesWritten);
-            }
-
-            await using var source = await response.Content.ReadAsStreamAsync(cancellationToken);
-            await using var ownedFile = output is null
-                ? new FileStream(outputPath, FileMode.CreateNew, FileAccess.Write, FileShare.Read, 32 * 1024, FileOptions.Asynchronous)
-                : null;
-            var sink = output ?? ownedFile!;
-            var pipe = new Pipe(new PipeOptions(
-                pauseWriterThreshold: PauseBufferBytes,
-                resumeWriterThreshold: PauseBufferBytes / 2,
-                minimumSegmentSize: ReadBufferBytes,
-                useSynchronizationContext: false));
-            using var stopReading = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            var lastProgress = DateTime.UtcNow;
-
-            async Task WriteOutputAsync()
-            {
-                try
+                if (attempt > 0)
                 {
-                    while (true)
+                    Log.Warning("HTTP 直播源失败，{Delay} 秒后重试（{Attempt}/{MaxRetries}）: {Url} - {Error}",
+                        _retryDelay.TotalSeconds, attempt, MaxRetries, task.Url, lastError);
+
+                    try
                     {
-                        var read = await pipe.Reader.ReadAsync();
-                        foreach (var segment in read.Buffer)
-                        {
-                            // 停录时让已收到的数据完成写入和检测。
-                            await sink.WriteAsync(segment);
-                            bytesWritten += segment.Length;
-                            analysis?.Append(segment.Span);
-                        }
-
-                        pipe.Reader.AdvanceTo(read.Buffer.End);
-                        if (onProgress is not null && DateTime.UtcNow - lastProgress >= TimeSpan.FromSeconds(1))
-                        {
-                            onProgress(new RecordingProgress { BytesWritten = bytesWritten, TsCheck = analysis?.GetSummary() });
-                            lastProgress = DateTime.UtcNow;
-                        }
-
-                        if (read.IsCompleted)
-                        {
-                            break;
-                        }
+                        await Task.Delay(_retryDelay, cancellationToken);
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        ReportProgress();
+                        return Finish(false, null, bytesWritten);
                     }
                 }
-                catch
+
+                var attemptResult = await AttemptAsync();
+                if (attemptResult.Cancelled)
                 {
-                    stopReading.Cancel();
-                    throw;
+                    ReportProgress();
+                    return Finish(false, null, bytesWritten);
                 }
-                finally
+
+                if (attemptResult.Fatal)
                 {
-                    await pipe.Reader.CompleteAsync();
+                    ReportProgress();
+                    return Finish(false, attemptResult.Error, bytesWritten);
                 }
+
+                if (attemptResult.Success)
+                {
+                    return Finish(true, null, bytesWritten);
+                }
+
+                lastError = attemptResult.Error ?? "未知错误";
             }
 
-            var writing = WriteOutputAsync();
-            string? streamError = null;
-            try
-            {
-                streamError = await ReadSourceAsync(source, pipe.Writer, task.Url, stopReading.Token);
-            }
-            catch (OperationCanceledException) when (stopReading.IsCancellationRequested)
-            {
-                // 停录或写入端失败，先等待写入端退出，再汇报结果。
-            }
-            finally
-            {
-                await pipe.Writer.CompleteAsync();
-                await writing;
-            }
-
-            await sink.FlushAsync(CancellationToken.None);
-            onProgress?.Invoke(new RecordingProgress { BytesWritten = bytesWritten, TsCheck = analysis?.GetSummary() });
-
-            return Finish(!cancellationToken.IsCancellationRequested && streamError is null, streamError, bytesWritten);
+            ReportProgress();
+            return Finish(false, $"直播源重试 {MaxRetries} 次后仍失败: {lastError}", bytesWritten);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            onProgress?.Invoke(new RecordingProgress { BytesWritten = bytesWritten, TsCheck = analysis?.GetSummary() });
+            ReportProgress();
             return Finish(false, null, bytesWritten);
         }
         catch (Exception ex)
@@ -147,9 +123,167 @@ public sealed class HttpLiveRecordingService : IRecordingService
             Log.Error(ex, "HTTP 直播录制失败: {Url}", task.Url);
             return Finish(false, ex.Message, bytesWritten);
         }
+        finally
+        {
+            if (ownedFile is not null)
+            {
+                await ownedFile.DisposeAsync();
+            }
+        }
+
+        async Task<AttemptResult> AttemptAsync()
+        {
+            try
+            {
+                using var response = await HttpClient.GetAsync(task.Url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+                if (!response.IsSuccessStatusCode)
+                {
+                    return AttemptResult.Retry($"直播源返回 HTTP {(int)response.StatusCode} {response.ReasonPhrase}");
+                }
+
+                var mediaType = response.Content.Headers.ContentType?.MediaType;
+                if (mediaType is not null && mediaType.Equals("text/html", StringComparison.OrdinalIgnoreCase))
+                {
+                    return AttemptResult.Fail($"直播源返回非视频内容 ({mediaType})");
+                }
+
+                if (sink is null)
+                {
+                    try
+                    {
+                        ownedFile = new FileStream(
+                            outputPath, FileMode.CreateNew, FileAccess.Write, FileShare.Read, 32 * 1024, FileOptions.Asynchronous);
+                        sink = ownedFile;
+                    }
+                    catch (Exception ex)
+                    {
+                        return AttemptResult.Fail(ex.Message);
+                    }
+                }
+
+                await using var source = await response.Content.ReadAsStreamAsync(cancellationToken);
+                var pipe = new Pipe(new PipeOptions(
+                    pauseWriterThreshold: PauseBufferBytes,
+                    resumeWriterThreshold: PauseBufferBytes / 2,
+                    minimumSegmentSize: ReadBufferBytes,
+                    useSynchronizationContext: false));
+                using var stopReading = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                var lastProgress = DateTime.UtcNow;
+                var attemptStartBytes = bytesWritten;
+
+                async Task WriteOutputAsync()
+                {
+                    try
+                    {
+                        while (true)
+                        {
+                            var read = await pipe.Reader.ReadAsync();
+                            foreach (var segment in read.Buffer)
+                            {
+                                // 停录时让已收到的数据完成写入和检测。
+                                await sink!.WriteAsync(segment);
+                                bytesWritten += segment.Length;
+                                analysis?.Append(segment.Span);
+                            }
+
+                            pipe.Reader.AdvanceTo(read.Buffer.End);
+                            if (onProgress is not null && DateTime.UtcNow - lastProgress >= TimeSpan.FromSeconds(1))
+                            {
+                                onProgress(new RecordingProgress { BytesWritten = bytesWritten, TsCheck = analysis?.GetSummary() });
+                                lastProgress = DateTime.UtcNow;
+                            }
+
+                            if (read.IsCompleted)
+                            {
+                                break;
+                            }
+                        }
+                    }
+                    catch
+                    {
+                        stopReading.Cancel();
+                        throw;
+                    }
+                    finally
+                    {
+                        await pipe.Reader.CompleteAsync();
+                    }
+                }
+
+                var writing = WriteOutputAsync();
+                SourceReadResult readResult;
+                Exception? writeError = null;
+                try
+                {
+                    readResult = await ReadSourceAsync(source, pipe.Writer, task.Url, stopReading.Token);
+                }
+                catch (OperationCanceledException) when (stopReading.IsCancellationRequested)
+                {
+                    // 停录或写入端失败，先等待写入端退出，再汇报结果。
+                    readResult = SourceReadResult.Ok();
+                }
+                finally
+                {
+                    await pipe.Writer.CompleteAsync();
+                    try
+                    {
+                        await writing;
+                    }
+                    catch (Exception ex)
+                    {
+                        writeError = ex;
+                    }
+                }
+
+                if (writeError is not null)
+                {
+                    return AttemptResult.Fail(writeError.Message);
+                }
+
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    return AttemptResult.Stopped();
+                }
+
+                try
+                {
+                    await sink!.FlushAsync(CancellationToken.None);
+                }
+                catch (Exception ex)
+                {
+                    return AttemptResult.Fail(ex.Message);
+                }
+
+                ReportProgress();
+
+                if (readResult.Error is null)
+                {
+                    return AttemptResult.Ok();
+                }
+
+                // 空响应（一包数据都没有）视为可恢复；已经写过数据的正常结束不重试。
+                if (readResult.Error == "直播流已结束" && bytesWritten == attemptStartBytes)
+                {
+                    return AttemptResult.Retry(readResult.Error);
+                }
+
+                return readResult.Retryable
+                    ? AttemptResult.Retry(readResult.Error)
+                    : AttemptResult.Fail(readResult.Error);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return AttemptResult.Stopped();
+            }
+            catch (Exception ex)
+            {
+                // 连接/读取阶段的异常可重试；写入异常已在上方标记为 Fatal。
+                return AttemptResult.Retry(ex.Message);
+            }
+        }
     }
 
-    private static async Task<string?> ReadSourceAsync(
+    private static async Task<SourceReadResult> ReadSourceAsync(
         Stream source, PipeWriter writer, string url, CancellationToken cancellationToken)
     {
         using var idleCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -167,7 +301,7 @@ public sealed class HttpLiveRecordingService : IRecordingService
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
                 Log.Warning("HTTP 直播流超过 {Seconds} 秒无数据: {Url}", IdleTimeout.TotalSeconds, url);
-                return "直播流无数据超时";
+                return SourceReadResult.Retry("直播流无数据超时");
             }
             finally
             {
@@ -177,12 +311,12 @@ public sealed class HttpLiveRecordingService : IRecordingService
 
             if (read == 0)
             {
-                return "直播流已结束";
+                return SourceReadResult.Fail("直播流已结束");
             }
 
             if (firstChunk && !MpegTsValidator.LooksLikeMpegTs(buffer.Span[..read]))
             {
-                return "直播源返回内容不是 MPEG-TS";
+                return SourceReadResult.Fail("直播源返回内容不是 MPEG-TS");
             }
 
             firstChunk = false;
@@ -201,7 +335,7 @@ public sealed class HttpLiveRecordingService : IRecordingService
             }
         }
 
-        return null;
+        return SourceReadResult.Ok();
     }
 
     private static HttpClient CreateHttpClient()
@@ -227,5 +361,20 @@ public sealed class HttpLiveRecordingService : IRecordingService
         {
             Directory.CreateDirectory(directory);
         }
+    }
+
+    private readonly record struct AttemptResult(bool Success, bool Fatal, bool Cancelled, string? Error)
+    {
+        public static AttemptResult Ok() => new(true, false, false, null);
+        public static AttemptResult Retry(string error) => new(false, false, false, error);
+        public static AttemptResult Fail(string error) => new(false, true, false, error);
+        public static AttemptResult Stopped() => new(false, false, true, null);
+    }
+
+    private readonly record struct SourceReadResult(string? Error, bool Retryable)
+    {
+        public static SourceReadResult Ok() => new(null, false);
+        public static SourceReadResult Retry(string error) => new(error, true);
+        public static SourceReadResult Fail(string error) => new(error, false);
     }
 }
