@@ -472,7 +472,7 @@ const RecordingsPage = () => {
                 <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
               </div>
             ) : (
-              <pre className="whitespace-pre-wrap [overflow-wrap:anywhere] lg:whitespace-pre lg:[overflow-wrap:normal]">{infoModal?.content}</pre>
+              <pre className="whitespace-pre">{infoModal?.content}</pre>
             )}
           </div>
         </DialogContent>
