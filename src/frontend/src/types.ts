@@ -7,6 +7,7 @@ export type EpgConfig = {
 }
 
 export type AppConfig = {
+  siteName: string
   port: number
   recordPath: string
   host: string[]

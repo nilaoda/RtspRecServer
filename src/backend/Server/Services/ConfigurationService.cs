@@ -64,6 +64,16 @@ public sealed class ConfigurationService
                 ? DeserializeAppConfig(File.ReadAllText(_appConfigPath))
                 : new AppConfig();
 
+            var siteName = request.SiteName is null ? current.SiteName : request.SiteName.Trim();
+            if (siteName.Length > 40)
+            {
+                throw new InvalidOperationException("网站名称不能超过 40 个字符");
+            }
+            if (string.IsNullOrWhiteSpace(siteName))
+            {
+                siteName = "RTSP Hub";
+            }
+
             var port = request.Port ?? current.Port;
             if (port is < 1 or > 65535)
             {
@@ -148,6 +158,7 @@ public sealed class ConfigurationService
 
             var updated = current with
             {
+                SiteName = siteName,
                 Port = port,
                 RecordPath = recordPath,
                 Host = host,
@@ -179,6 +190,7 @@ public sealed class ConfigurationService
     {
         return new AppConfigView
         {
+            SiteName = config.SiteName,
             Port = config.Port,
             RecordPath = config.RecordPath,
             Host = config.Host,
@@ -577,6 +589,10 @@ public sealed class ConfigurationService
         if (string.IsNullOrWhiteSpace(config.RecordPath))
         {
             config = config with { RecordPath = "./records" };
+        }
+        if (string.IsNullOrWhiteSpace(config.SiteName))
+        {
+            config = config with { SiteName = "RTSP Hub" };
         }
         var hosts = NormalizeHosts(config.Host ?? []);
         if (hosts.Length == 0)

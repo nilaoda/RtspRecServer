@@ -40,6 +40,7 @@ const restartLabels: Record<string, string> = {
 
 const settingsSchema = z
   .object({
+    siteName: z.string().max(40, '网站名称不能超过 40 个字符'),
     port: z.coerce.number().int('必须是整数').min(1, '端口范围 1-65535').max(65535, '端口范围 1-65535'),
     host: z.string().min(1, '监听地址不能为空'),
     recordPath: z.string().min(1, '录制目录不能为空'),
@@ -86,6 +87,7 @@ const SettingsPage = () => {
   const restartFields = appConfig?.restartRequiredFields ?? []
 
   const initialValues: SettingsFormValues = {
+    siteName: appConfig?.siteName ?? 'RTSP Hub',
     port: appConfig?.port ?? 8080,
     host: (appConfig?.host ?? ['0.0.0.0']).join(', '),
     recordPath: appConfig?.recordPath ?? './records',
@@ -121,6 +123,7 @@ const SettingsPage = () => {
 
     try {
       await updateConfig({
+        siteName: values.siteName.trim(),
         port: values.port,
         host: hosts,
         recordPath: values.recordPath.trim(),
@@ -163,6 +166,31 @@ const SettingsPage = () => {
 
       <Form {...form}>
         <form onSubmit={form.handleSubmit(onSave)} className="space-y-6">
+          <Card>
+            <CardHeader>
+              <CardTitle>站点信息</CardTitle>
+              <CardDescription>用于区分同一局域网内的多个部署，例如「家庭直播」「录制中心」。保存后立即生效。</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <FormField
+                control={form.control}
+                name="siteName"
+                render={({ field }) => (
+                  <FormItem className="max-w-md">
+                    <FormLabel>网站名称</FormLabel>
+                    <FormControl>
+                      <Input placeholder="RTSP Hub" maxLength={40} {...field} />
+                    </FormControl>
+                    <FormDescription>
+                      显示在侧边栏、手机顶部栏和浏览器标签页；留空使用默认名称 RTSP Hub。
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </CardContent>
+          </Card>
+
           <Card>
             <CardHeader>
               <CardTitle>服务与访问</CardTitle>

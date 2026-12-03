@@ -2,6 +2,8 @@ namespace RtspRecServer.Shared;
 
 public sealed record AppConfig
 {
+    /// <summary>站点名称，用于区分同一局域网内的多个部署</summary>
+    public string SiteName { get; init; } = "RTSP Hub";
     public int Port { get; init; } = 8080;
     public string RecordPath { get; init; } = "./records";
     public string[] Host { get; init; } = ["0.0.0.0"];
@@ -34,6 +36,7 @@ public sealed record EpgConfigUpdate
 /// <summary>全量配置更新请求；字段为 null 表示保持原值（密码为空表示不修改）。</summary>
 public sealed record AppConfigUpdateRequest
 {
+    public string? SiteName { get; init; }
     public int? Port { get; init; }
     public string? RecordPath { get; init; }
     public string[]? Host { get; init; }
@@ -51,6 +54,7 @@ public sealed record AppConfigUpdateRequest
 /// <summary>暴露给前端的配置视图；不返回明文密码，并附带需要重启才能生效的字段。</summary>
 public sealed record AppConfigView
 {
+    public string SiteName { get; init; } = string.Empty;
     public int Port { get; init; }
     public string RecordPath { get; init; } = string.Empty;
     public string[] Host { get; init; } = [];

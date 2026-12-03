@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import {
   LayoutDashboard,
@@ -47,12 +48,13 @@ const SystemClock = () => {
 }
 
 const LayoutShell = () => {
-  const { systemStatus } = useAppContext()
+  const { systemStatus, appConfig } = useAppContext()
   const location = useLocation()
   
   const diskFree = systemStatus ? formatBytes(systemStatus.disk.freeBytes) : '--'
   const diskTotal = systemStatus ? formatBytes(systemStatus.disk.totalBytes) : '--'
   const user = systemStatus?.currentUser ?? '--'
+  const siteName = appConfig?.siteName?.trim() || 'RTSP Hub'
 
   // Helper to determine if a route is active
   const isActive = (path: string) => {
@@ -61,6 +63,12 @@ const LayoutShell = () => {
   }
 
   const currentTitle = navItems.find(item => isActive(item.path))?.label || 'RTSP Playback Hub'
+
+  // 浏览器标签页与 iOS 主屏标题跟随站点名称
+  useEffect(() => {
+    document.title = `${siteName} · ${currentTitle}`
+    document.querySelector('meta[name="apple-mobile-web-app-title"]')?.setAttribute('content', siteName)
+  }, [siteName, currentTitle])
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-background lg:flex-row">
@@ -73,10 +81,10 @@ const LayoutShell = () => {
         </SheetTrigger>
         <SheetContent side="left" className="w-64 p-0">
           <div className="flex h-14 items-center border-b px-4 gap-2">
-             <Activity className="h-5 w-5 text-primary" />
-             <span className="font-bold text-lg">RTSP Hub</span>
+             <Activity className="h-5 w-5 shrink-0 text-primary" />
+             <span className="min-w-0 truncate font-bold text-lg" title={siteName}>{siteName}</span>
              {systemStatus?.version && (
-               <span className="mt-1 text-[10px] font-medium text-muted-foreground">v{systemStatus.version}</span>
+               <span className="mt-1 shrink-0 text-[10px] font-medium text-muted-foreground">v{systemStatus.version}</span>
              )}
           </div>
           <nav className="flex flex-col gap-1 p-4">
@@ -103,10 +111,10 @@ const LayoutShell = () => {
       {/* Desktop Sidebar */}
       <aside className="hidden w-64 shrink-0 flex-col border-r bg-card/50 lg:flex">
         <div className="flex h-14 items-center border-b px-6 gap-2">
-          <Activity className="h-6 w-6 text-primary" />
-          <span className="font-bold text-lg tracking-tight">RTSP Hub</span>
+          <Activity className="h-6 w-6 shrink-0 text-primary" />
+          <span className="min-w-0 truncate font-bold text-lg tracking-tight" title={siteName}>{siteName}</span>
           {systemStatus?.version && (
-            <span className="mt-1 text-[10px] font-medium text-muted-foreground">v{systemStatus.version}</span>
+            <span className="mt-1 shrink-0 text-[10px] font-medium text-muted-foreground">v{systemStatus.version}</span>
           )}
         </div>
         <nav className="flex-1 flex flex-col gap-1 p-4 overflow-y-auto">
@@ -145,8 +153,11 @@ const LayoutShell = () => {
       {/* Main Content */}
       <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
         <header className="flex h-14 items-center justify-between border-b px-4 lg:px-6 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60 sticky top-0 z-10">
-           <div className="flex items-center ml-10 lg:ml-0">
-             <h1 className="text-lg font-semibold md:text-xl text-foreground/90">
+           <div className="ml-10 flex min-w-0 flex-col justify-center leading-tight lg:ml-0">
+             <span className="truncate text-[10px] font-medium text-muted-foreground lg:hidden" title={siteName}>
+               {siteName}
+             </span>
+             <h1 className="truncate text-lg font-semibold md:text-xl text-foreground/90">
                {currentTitle}
              </h1>
            </div>

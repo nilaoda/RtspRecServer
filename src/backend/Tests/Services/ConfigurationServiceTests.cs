@@ -357,6 +357,31 @@ public class ConfigurationServiceTests
     }
 
     [Fact]
+    public void UpdateAppConfig_NormalizesSiteName()
+    {
+        var directory = CreateTempDirectory();
+        try
+        {
+            var service = new ConfigurationService(directory);
+            Assert.Equal("RTSP Hub", service.GetAppConfig().SiteName);
+
+            var updated = service.UpdateAppConfig(new AppConfigUpdateRequest { SiteName = "  家庭直播  " });
+            Assert.Equal("家庭直播", updated.SiteName);
+            Assert.Equal("家庭直播", new ConfigurationService(directory).GetAppConfig().SiteName);
+
+            var reset = service.UpdateAppConfig(new AppConfigUpdateRequest { SiteName = "   " });
+            Assert.Equal("RTSP Hub", reset.SiteName);
+
+            Assert.Throws<InvalidOperationException>(
+                () => service.UpdateAppConfig(new AppConfigUpdateRequest { SiteName = new string('a', 41) }));
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
     public void UpdateAppConfig_ReportsOnlyStartupBoundFieldsAsRestartRequired()
     {
         var directory = CreateTempDirectory();

@@ -281,6 +281,7 @@ export const getLogContent = (fileName: string, signal?: AbortSignal) =>
 export const getConfig = () => fetchJson<AppConfig>('/api/config', { silent: true })
 
 export type UpdateConfigPayload = {
+  siteName?: string
   port?: number
   recordPath?: string
   host?: string[]
