@@ -26,6 +26,12 @@ import { Button } from '@/components/ui/button'
 import { ModeToggle } from '@/components/mode-toggle'
 import { ServerConnectionIndicator } from '@/components/server-connection-indicator'
 import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
+import {
   Sheet,
   SheetClose,
   SheetContent,
@@ -44,6 +50,8 @@ const navItems = [
 ]
 
 const SIDEBAR_COLLAPSED_KEY = 'rtsp_sidebar_collapsed'
+const STORAGE_RING_RADIUS = 15.5
+const STORAGE_RING_CIRCUMFERENCE = 2 * Math.PI * STORAGE_RING_RADIUS
 
 const readSidebarCollapsed = () => {
   try {
@@ -65,6 +73,17 @@ const LayoutShell = () => {
   
   const diskFree = systemStatus ? formatBytes(systemStatus.disk.freeBytes) : '--'
   const diskTotal = systemStatus ? formatBytes(systemStatus.disk.totalBytes) : '--'
+  const totalBytes = systemStatus?.disk.totalBytes ?? 0
+  const freeBytes = systemStatus?.disk.freeBytes ?? 0
+  const usedBytes = Math.max(0, totalBytes - freeBytes)
+  const usedPercent = totalBytes > 0 ? Math.min(100, Math.max(0, (usedBytes / totalBytes) * 100)) : 0
+  const diskUsed = systemStatus ? formatBytes(usedBytes) : '--'
+  const storageRingColor = usedPercent >= 90
+    ? 'text-red-500'
+    : usedPercent >= 70
+      ? 'text-amber-500'
+      : 'text-emerald-500'
+  const storageRingOffset = STORAGE_RING_CIRCUMFERENCE * (1 - usedPercent / 100)
   const user = systemStatus?.currentUser ?? '--'
   const siteName = appConfig?.siteName?.trim() || 'RTSP Hub'
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed)
@@ -170,6 +189,62 @@ const LayoutShell = () => {
             </Link>
           ))}
         </nav>
+        {sidebarCollapsed && (
+          <div className="flex justify-center border-t bg-muted/20 p-3">
+            <TooltipProvider delayDuration={150}>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    className="relative grid h-10 w-10 place-items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    aria-label={`磁盘占用 ${Math.round(usedPercent)}%，剩余 ${diskFree} / 共 ${diskTotal}；点击展开侧边栏`}
+                    onClick={() => setSidebarCollapsed(false)}
+                  >
+                    <svg viewBox="0 0 36 36" className="h-10 w-10 -rotate-90" aria-hidden="true">
+                      <circle
+                        cx="18"
+                        cy="18"
+                        r={STORAGE_RING_RADIUS}
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="3"
+                        className="text-muted"
+                      />
+                      <circle
+                        cx="18"
+                        cy="18"
+                        r={STORAGE_RING_RADIUS}
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="3"
+                        strokeLinecap="round"
+                        strokeDasharray={STORAGE_RING_CIRCUMFERENCE}
+                        strokeDashoffset={storageRingOffset}
+                        className={systemStatus ? storageRingColor : 'text-muted-foreground'}
+                      />
+                    </svg>
+                    <span className="absolute text-[9px] font-medium tabular-nums text-foreground/80">
+                      {systemStatus ? `${Math.round(usedPercent)}%` : '—'}
+                    </span>
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent side="right" align="center" sideOffset={8} className="space-y-1 text-xs">
+                  {systemStatus ? (
+                    <>
+                      <div className="font-medium">磁盘占用</div>
+                      <div>已用 {diskUsed} / 共 {diskTotal}</div>
+                      <div>剩余 {diskFree}</div>
+                      <div className="text-muted-foreground">占用 {usedPercent.toFixed(1)}%</div>
+                      <div className="text-muted-foreground">点击展开侧边栏</div>
+                    </>
+                  ) : (
+                    <div>正在加载磁盘信息…</div>
+                  )}
+                </TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+          </div>
+        )}
         {!sidebarCollapsed && (
           <div className="border-t p-4 space-y-3 bg-muted/20">
              <div className="flex items-center gap-2 text-xs text-muted-foreground" title="Current User">
