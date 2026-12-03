@@ -148,16 +148,14 @@ const getTaskDisplay = (task: RecordingTaskDto, nowMs: number): TaskDisplay => {
   const end = parseTaskTime(task.endTime)
   const startedAt = parseTaskTime(task.startedAt)
   const finishedAt = parseTaskTime(task.finishedAt)
+  // 显示开始时间与计划时长必须使用同一个时间基准：
+  // 已实际开始的任务用 startedAt，未开始的任务用预约开始时间，避免出现
+  // 时间列相同但计划时长相差 1 秒的情况。
   const displayStart = task.isLive && Number.isFinite(startedAt) ? startedAt : start
-  const durationStart = task.isLive
-    ? (Number.isFinite(startedAt)
-      ? startedAt
-      : normalizedStatus === 'Pending' && nowMs > start
-        ? nowMs
-        : start)
-    : start
-  const plannedDuration = Number.isFinite(durationStart) && Number.isFinite(end)
-    ? Math.max(0, end - durationStart)
+  // 统一按秒截断，和 formatDateTime/formatDuration 的显示精度保持一致
+  const toWholeSecond = (value: number) => Math.floor(value / 1000) * 1000
+  const plannedDuration = Number.isFinite(displayStart) && Number.isFinite(end)
+    ? Math.max(0, toWholeSecond(end) - toWholeSecond(displayStart))
     : 0
   const hasRecordedData = task.bytesWritten > 0 || (task.pcrElapsedSeconds ?? 0) > 0
   const recordedDuration = task.pcrElapsedSeconds !== undefined && task.pcrElapsedSeconds > 0
