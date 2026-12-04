@@ -144,6 +144,61 @@ public class RecordingLogWriterTests
         }
     }
 
+    [Fact]
+    public void WritesTimesInConfiguredTimeZone()
+    {
+        var directory = CreateTempDirectory();
+        try
+        {
+            var outputPath = Path.Combine(directory, "Live_Test_20260101_20260102.ts");
+            var timeZone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Shanghai");
+            var startedAt = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+            var task = new RecordingTask
+            {
+                Id = 9,
+                ChannelId = 1,
+                ChannelName = "CCTV-1",
+                TaskName = "Live_Test_20260101_20260102",
+                DisplayName = "Live",
+                IsLive = true,
+                StartTime = startedAt,
+                EndTime = startedAt.AddMinutes(10),
+                Url = "http://udpxy.example.com:5140/rtp/239.1.1.1:8000"
+            };
+            var tsCheck = new TsCheckSummary
+            {
+                Verdict = "warning",
+                ErrorCount = 1,
+                WarningCount = 0,
+                PacketCount = 1,
+                DataStartedAt = startedAt,
+                LastEvent = "00:00:05.000 连续计数缺口",
+                LastEventDetails = new TsCheckAnomalyEvent
+                {
+                    TimeSeconds = 5,
+                    IsRelativeTime = true,
+                    Text = "00:00:05.000 连续计数缺口"
+                }
+            };
+
+            using (var writer = RecordingLogWriter.Create(outputPath, enabled: true, timeZone))
+            {
+                Assert.NotNull(writer);
+                writer!.WriteStart(task, outputPath, "MP2T/TCP", startedAt);
+                writer.WriteProgress(new RecordingProgress { BytesWritten = 1, TsCheck = tsCheck });
+            }
+
+            var content = File.ReadAllText(Path.ChangeExtension(outputPath, ".log"));
+            Assert.Contains("计划: 2026-01-01 08:00:00 -> 2026-01-01 08:10:00", content);
+            Assert.Contains("实际开始: 2026-01-01 08:00:00", content);
+            Assert.Contains("最近事件=2026-01-01 08:00:05.000 00:00:05.000 连续计数缺口", content);
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
     private static string CreateTempDirectory()
     {
         var directory = Path.Combine(Path.GetTempPath(), $"rtsp-record-log-{Guid.NewGuid():N}");

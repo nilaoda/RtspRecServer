@@ -261,9 +261,12 @@ public sealed class ConfigurationService
         return TimeOnly.TryParseExact(value, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
     }
 
-    public TimeZoneInfo GetTimeZone()
+    public TimeZoneInfo GetTimeZone() => ResolveTimeZone(GetAppConfig().TimeZone);
+
+    /// <summary>解析配置的业务时区；无效或缺少 tzdata 时回退到 Asia/Shanghai/UTC+8。</summary>
+    public static TimeZoneInfo ResolveTimeZone(string? id)
     {
-        if (TryFindTimeZone(GetAppConfig().TimeZone, out var timeZone))
+        if (TryFindTimeZone(id, out var timeZone))
         {
             return timeZone;
         }

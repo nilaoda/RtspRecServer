@@ -545,6 +545,7 @@ public sealed class RecordingManager
         RecordingTask started;
         RecordingSession session;
         string outputPath;
+        var timeZone = _configurationService.GetTimeZone();
         var sessionCompletion = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         lock (_taskTransitionLock)
@@ -585,7 +586,6 @@ public sealed class RecordingManager
                     autoNameSuffix.Length == 14 &&
                     autoNameSuffix.All(char.IsAsciiDigit))
                 {
-                    var timeZone = _configurationService.GetTimeZone();
                     var actualStartLocal = TimeZoneInfo.ConvertTime(startedAt, timeZone);
                     taskName = $"{autoNamePrefix}{actualStartLocal:yyyyMMddHHmmss}";
                 }
@@ -655,7 +655,7 @@ public sealed class RecordingManager
         {
             var lastUpdate = DateTimeOffset.UtcNow;
             var lastBytes = 0L;
-            var recordingLog = RecordingLogWriter.Create(outputPath, config.WriteRecordingLog);
+            var recordingLog = RecordingLogWriter.Create(outputPath, config.WriteRecordingLog, timeZone);
             try
             {
                 recordingLog?.WriteStart(

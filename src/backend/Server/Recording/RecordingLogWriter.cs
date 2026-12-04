@@ -8,6 +8,7 @@ internal sealed class RecordingLogWriter : IDisposable
 {
     private readonly object _lock = new();
     private readonly StreamWriter _writer;
+    private readonly TimeZoneInfo _timeZone;
     private string? _lastVerdict;
     private int _lastErrorCount = -1;
     private int _lastWarningCount = -1;
@@ -15,8 +16,9 @@ internal sealed class RecordingLogWriter : IDisposable
     private DateTimeOffset? _startedAt;
     private bool _disposed;
 
-    private RecordingLogWriter(string logPath)
+    private RecordingLogWriter(string logPath, TimeZoneInfo timeZone)
     {
+        _timeZone = timeZone;
         var stream = new FileStream(logPath, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
         _writer = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false))
         {
@@ -24,7 +26,7 @@ internal sealed class RecordingLogWriter : IDisposable
         };
     }
 
-    public static RecordingLogWriter? Create(string outputPath, bool enabled)
+    public static RecordingLogWriter? Create(string outputPath, bool enabled, TimeZoneInfo? timeZone = null)
     {
         if (!enabled)
         {
@@ -40,7 +42,7 @@ internal sealed class RecordingLogWriter : IDisposable
                 Directory.CreateDirectory(directory);
             }
 
-            return new RecordingLogWriter(logPath);
+            return new RecordingLogWriter(logPath, timeZone ?? TimeZoneInfo.Local);
         }
         catch (Exception ex)
         {
@@ -52,9 +54,9 @@ internal sealed class RecordingLogWriter : IDisposable
     public void WriteStart(RecordingTask task, string outputPath, string transport, DateTimeOffset startedAt)
     {
         _startedAt = startedAt;
-        var localStart = task.StartTime.ToLocalTime();
-        var localEnd = task.EndTime.ToLocalTime();
-        var localStartedAt = startedAt.ToLocalTime();
+        var localStart = TimeZoneInfo.ConvertTime(task.StartTime, _timeZone);
+        var localEnd = TimeZoneInfo.ConvertTime(task.EndTime, _timeZone);
+        var localStartedAt = TimeZoneInfo.ConvertTime(startedAt, _timeZone);
         WriteLine("===== 录制开始 =====");
         WriteLine($"任务: {task.Id} {task.TaskName}");
         WriteLine($"频道: {task.ChannelName} ({task.ChannelId})");
@@ -101,7 +103,7 @@ internal sealed class RecordingLogWriter : IDisposable
         };
         if (!string.IsNullOrWhiteSpace(tsCheck.LastEvent))
         {
-            parts.Add($"最近事件={tsCheck.LastEvent}");
+            parts.Add($"最近事件={FormatEventTime(tsCheck, tsCheck.LastEventDetails)}{tsCheck.LastEvent}");
         }
 
         WriteLine($"[TS] {string.Join(" · ", parts)}");
@@ -119,7 +121,7 @@ internal sealed class RecordingLogWriter : IDisposable
         string? errorMessage,
         TsCheckSummary? tsCheck)
     {
-        var elapsed = _startedAt.HasValue ? DateTimeOffset.Now - _startedAt.Value : (TimeSpan?)null;
+        var elapsed = _startedAt.HasValue ? DateTimeOffset.UtcNow - _startedAt.Value : (TimeSpan?)null;
         WriteLine("===== 录制结束 =====");
         WriteLine($"状态: {StatusText(status)}");
         WriteLine($"写入: {FormatBytes(bytesWritten)} ({bytesWritten} 字节)");
@@ -136,7 +138,7 @@ internal sealed class RecordingLogWriter : IDisposable
             WriteLine($"TS 检测: {VerdictText(tsCheck.Verdict)} · 错误={tsCheck.ErrorCount} · 警告={tsCheck.WarningCount} · 视频={FormatTracks(tsCheck.VideoTracks, tsCheck.Video)} · 音频={FormatTracks(tsCheck.AudioTracks, tsCheck.Audio)} · PID={tsCheck.PidCount} · 包数={tsCheck.PacketCount}");
             if (!string.IsNullOrWhiteSpace(tsCheck.LastEvent))
             {
-                WriteLine($"最近事件: {tsCheck.LastEvent}");
+                WriteLine($"最近事件: {FormatEventTime(tsCheck, tsCheck.LastEventDetails)}{tsCheck.LastEvent}");
             }
         }
         if (!string.IsNullOrWhiteSpace(errorMessage))
@@ -160,6 +162,18 @@ internal sealed class RecordingLogWriter : IDisposable
         }
     }
 
+    private string FormatEventTime(TsCheckSummary tsCheck, TsCheckAnomalyEvent? details)
+    {
+        if (details is not { TimeSeconds: { } seconds, IsRelativeTime: true } ||
+            tsCheck.DataStartedAt is not { } dataStartedAt)
+        {
+            return string.Empty;
+        }
+
+        var occurredAt = TimeZoneInfo.ConvertTime(dataStartedAt, _timeZone).AddSeconds(Math.Max(0, seconds));
+        return $"{occurredAt:yyyy-MM-dd HH:mm:ss.fff} ";
+    }
+
     private void WriteLine(string message)
     {
         lock (_lock)
@@ -171,7 +185,8 @@ internal sealed class RecordingLogWriter : IDisposable
 
             try
             {
-                _writer.WriteLine($"{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss.fff} {message}");
+                var timestamp = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, _timeZone);
+                _writer.WriteLine($"{timestamp:yyyy-MM-dd HH:mm:ss.fff} {message}");
             }
             catch (Exception ex)
             {

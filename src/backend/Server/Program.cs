@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Encodings.Web;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
+using RtspRecServer.Server.Logging;
 using RtspRecServer.Server.Recording;
 using RtspRecServer.Server.Services;
 using RtspRecServer.Server.Services.Epg;
@@ -11,20 +12,24 @@ using RtspRecServer.Shared;
 using Serilog;
 using Serilog.Events;
 
-// 配置Serilog日志
+// 配置Serilog日志：日志内容时间使用配置的业务时区。
+var bootConfig = LoadAppConfig();
+var businessTimeZone = ConfigurationService.ResolveTimeZone(bootConfig.TimeZone);
 var logsPath = Path.Combine(AppContext.BaseDirectory, "logs");
 Directory.CreateDirectory(logsPath);
+const string logOutputTemplate = "{LocalTimestamp:yyyy-MM-dd HH:mm:ss.fff} [{Level:u3}] {Message:lj}{NewLine}{Exception}";
 
 Log.Logger = new LoggerConfiguration()
     .MinimumLevel.Information()
     .MinimumLevel.Override("Microsoft", LogEventLevel.Warning)
     .MinimumLevel.Override("Microsoft.AspNetCore", LogEventLevel.Warning)
-    .WriteTo.Console()
+    .Enrich.With(new BusinessTimeZoneEnricher(businessTimeZone))
+    .WriteTo.Console(outputTemplate: logOutputTemplate)
     .WriteTo.File(
-        path: Path.Combine(logsPath, $"log-{DateTime.Now:yyyyMMdd}.txt"),
+        path: Path.Combine(logsPath, "log-.txt"),
         rollingInterval: RollingInterval.Day,
         retainedFileCountLimit: 30,
-        outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff} [{Level:u3}] {Message:lj}{NewLine}{Exception}")
+        outputTemplate: logOutputTemplate)
     .CreateLogger();
 
 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
@@ -34,7 +39,6 @@ try
     Log.Information("应用程序启动中...");
     
     var builder = WebApplication.CreateBuilder(args);
-    var bootConfig = LoadAppConfig();
     var serverUrls = ApplyServerUrls(builder, bootConfig);
 
     builder.Services.ConfigureHttpJsonOptions(options =>
