@@ -8,6 +8,7 @@ namespace RtspRecServer.Tests.Services;
 
 public class RecordingManagerTests : IDisposable
 {
+    private static readonly TimeZoneInfo BusinessTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Shanghai");
     private readonly string _tasksPath;
     private readonly RecordingTaskStore _store;
     private readonly RecordingManager _manager;
@@ -24,6 +25,96 @@ public class RecordingManagerTests : IDisposable
             _notifier,
             new TaskErrorLogService(_notifier),
             NullLogger<RecordingManager>.Instance);
+    }
+
+    [Fact]
+    public async Task CreateTaskAsync_UsesConfiguredBusinessTimeZoneInTaskName()
+    {
+        var directory = Directory.CreateTempSubdirectory("rtsp-task-timezone-");
+        try
+        {
+            var configuration = new ConfigurationService(directory.FullName);
+            var channel = configuration.AddChannel(new ChannelConfig
+            {
+                Name = "广东卫视",
+                Url = "rtsp://example.test/PLTV/1.smil"
+            });
+            var manager = new RecordingManager(
+                _store,
+                configuration,
+                new NoopRecordingService(),
+                _notifier,
+                new TaskErrorLogService(_notifier),
+                NullLogger<RecordingManager>.Instance);
+
+            // 请求是 UTC，业务时区默认 Asia/Shanghai，文件名应按 UTC+8 生成。
+            var start = new DateTimeOffset(2026, 12, 3, 11, 12, 19, TimeSpan.Zero);
+            var end = new DateTimeOffset(2026, 12, 3, 11, 13, 35, TimeSpan.Zero);
+
+            var task = await manager.CreateTaskAsync(new RecordingTaskCreateRequest
+            {
+                ChannelId = channel.Id,
+                StartTime = start,
+                EndTime = end,
+                TaskName = "Playback"
+            }, CancellationToken.None);
+
+            Assert.Contains("广东卫视_20261203191219_20261203191335", task.TaskName);
+            Assert.Contains("playseek=20261203191219-20261203191435", task.Url);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task StartLiveTask_UsesActualStartTimeInTaskName()
+    {
+        var directory = Directory.CreateTempSubdirectory("rtsp-live-start-");
+        try
+        {
+            var configuration = new ConfigurationService(directory.FullName);
+            configuration.UpdateAppConfig(new AppConfigUpdateRequest
+            {
+                RecordPath = directory.FullName,
+                WriteRecordingLog = false
+            });
+            var channel = configuration.AddChannel(new ChannelConfig
+            {
+                Name = "测试直播",
+                Url = "rtp://239.1.1.1:8000"
+            });
+            var manager = new RecordingManager(
+                _store,
+                configuration,
+                new NoopRecordingService(),
+                _notifier,
+                new TaskErrorLogService(_notifier),
+                NullLogger<RecordingManager>.Instance);
+
+            var scheduledStart = DateTimeOffset.UtcNow.AddMinutes(-5);
+            var created = await manager.CreateTaskAsync(new RecordingTaskCreateRequest
+            {
+                ChannelId = channel.Id,
+                StartTime = scheduledStart,
+                EndTime = DateTimeOffset.UtcNow.AddHours(1),
+                TaskName = "Live"
+            }, CancellationToken.None);
+
+            Assert.True(await manager.TryStartTaskAsync(created, CancellationToken.None));
+
+            var started = _store.GetById(created.Id);
+            Assert.NotNull(started);
+            Assert.NotNull(started.StartedAt);
+            var actualStartLocal = TimeZoneInfo.ConvertTime(started.StartedAt!.Value, BusinessTimeZone);
+            Assert.Equal($"Live_测试直播_{actualStartLocal:yyyyMMddHHmmss}", started.TaskName);
+            Assert.NotEqual(created.TaskName, started.TaskName);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
     }
 
     [Fact]
@@ -380,7 +471,7 @@ public class RecordingManagerTests : IDisposable
             timers.Add(first with { Name = "Covered", StartTime = "10:10", EndTime = "10:40" });
             timers.Add(first with { Name = "Overlap", StartTime = "10:30", EndTime = "12:00" });
             var localNow = new DateTime(2026, 11, 19, 9, 0, 0);
-            var now = new DateTimeOffset(localNow, TimeZoneInfo.Local.GetUtcOffset(localNow));
+            var now = new DateTimeOffset(localNow, BusinessTimeZone.GetUtcOffset(localNow));
 
             await service.ScanAndGenerateAsync(now, CancellationToken.None);
 
@@ -391,6 +482,46 @@ public class RecordingManagerTests : IDisposable
             directory.Delete(recursive: true);
         }
     }
+
+    [Fact]
+    public async Task Timer_LiveWindowAlreadyStarted_CreatesTaskFromNow()
+    {
+        var directory = Directory.CreateTempSubdirectory("rtsp-timer-live-now-");
+        try
+        {
+            var config = new ConfigurationService(directory.FullName);
+            var channel = config.AddChannel(new ChannelConfig { Name = "Test", Url = "udp://239.1.1.1:8000" });
+            var manager = new RecordingManager(_store, config, new NoopRecordingService(), _notifier,
+                new TaskErrorLogService(_notifier), NullLogger<RecordingManager>.Instance);
+            using var timers = new RecordingTimerStore(NullLogger<RecordingTimerStore>.Instance, Path.Combine(directory.FullName, "timers.json"));
+            var service = new RecordingTimerService(timers, config, manager, NullLogger<RecordingTimerService>.Instance);
+            timers.Add(new RecordingTimer
+            {
+                ChannelId = channel.Id,
+                Name = "直播规则",
+                StartTime = "10:00",
+                EndTime = "11:00",
+                StartDate = "2026-11-19",
+                EndDate = "2026-11-19",
+                Weekdays = [true, true, true, true, true, true, true]
+            });
+
+            var localNow = new DateTime(2026, 11, 19, 10, 30, 0);
+            var now = new DateTimeOffset(localNow, BusinessTimeZone.GetUtcOffset(localNow));
+            await service.ScanAndGenerateAsync(now, CancellationToken.None);
+
+            var task = Assert.Single(manager.GetAllTasks());
+            Assert.True(task.IsLive);
+            Assert.Equal(now, task.StartTime);
+            var expectedEnd = new DateTimeOffset(2026, 11, 19, 11, 0, 0, BusinessTimeZone.GetUtcOffset(new DateTime(2026, 11, 19, 11, 0, 0)));
+            Assert.Equal(expectedEnd, task.EndTime);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -411,10 +542,18 @@ public class RecordingManagerTests : IDisposable
                 StartDate = "2026-11-19", EndDate = "2026-11-20", Weekdays = [true, true, true, true, true, true, true]
             });
             var localNow = new DateTime(2026, 11, 19, 9, 0, 0);
-            var now = new DateTimeOffset(localNow, TimeZoneInfo.Local.GetUtcOffset(localNow));
+            var now = new DateTimeOffset(localNow, BusinessTimeZone.GetUtcOffset(localNow));
             await service.ScanAndGenerateAsync(now, CancellationToken.None);
             var created = manager.GetAllTasks().OrderBy(task => task.StartTime).ToArray();
             Assert.Equal(2, created.Length);
+            var expectedStart = new DateTimeOffset(2026, 11, 19, 10, 0, 0, BusinessTimeZone.GetUtcOffset(new DateTime(2026, 11, 19, 10, 0, 0)));
+            var expectedNextStart = new DateTimeOffset(2026, 11, 20, 10, 0, 0, BusinessTimeZone.GetUtcOffset(new DateTime(2026, 11, 20, 10, 0, 0)));
+            var expectedEnd = new DateTimeOffset(2026, 11, 19, 11, 0, 0, BusinessTimeZone.GetUtcOffset(new DateTime(2026, 11, 19, 11, 0, 0)));
+            var expectedNextEnd = new DateTimeOffset(2026, 11, 20, 11, 0, 0, BusinessTimeZone.GetUtcOffset(new DateTime(2026, 11, 20, 11, 0, 0)));
+            Assert.Equal(expectedStart, created[0].StartTime);
+            Assert.Equal(expectedEnd, created[0].EndTime);
+            Assert.Equal(expectedNextStart, created[1].StartTime);
+            Assert.Equal(expectedNextEnd, created[1].EndTime);
             if (legacyTask)
             {
                 _store.TryUpdate(created[0].Id, task => task with { TimerWindowStart = null });

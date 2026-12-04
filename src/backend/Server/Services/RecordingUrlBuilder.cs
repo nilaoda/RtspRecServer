@@ -4,7 +4,7 @@ namespace RtspRecServer.Server.Services;
 
 internal static class RecordingUrlBuilder
 {
-    public static string Build(RecordingTask task)
+    public static string Build(RecordingTask task, TimeZoneInfo timeZone)
     {
         var url = task.Url;
         if (url.Contains("playseek=", StringComparison.OrdinalIgnoreCase))
@@ -14,8 +14,9 @@ internal static class RecordingUrlBuilder
 
         if (url.Contains("/PLTV/", StringComparison.OrdinalIgnoreCase))
         {
-            var startLocal = task.StartTime.ToLocalTime().ToString("yyyyMMddHHmmss");
-            var endLocal = task.EndTime.ToLocalTime().AddMinutes(1).ToString("yyyyMMddHHmmss");
+            // playseek 使用 RTSP 源所在时区的本地时间（不是服务端本地时区）。
+            var startLocal = TimeZoneInfo.ConvertTime(task.StartTime, timeZone).ToString("yyyyMMddHHmmss");
+            var endLocal = TimeZoneInfo.ConvertTime(task.EndTime, timeZone).AddMinutes(1).ToString("yyyyMMddHHmmss");
             var separator = url.Contains('?') ? '&' : '?';
             return $"{url}{separator}playseek={startLocal}-{endLocal}";
         }

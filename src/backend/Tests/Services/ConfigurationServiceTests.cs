@@ -382,6 +382,27 @@ public class ConfigurationServiceTests
     }
 
     [Fact]
+    public void UpdateAppConfig_NormalizesTimeZone()
+    {
+        var directory = CreateTempDirectory();
+        try
+        {
+            var service = new ConfigurationService(directory);
+            Assert.Equal("Asia/Shanghai", service.GetAppConfig().TimeZone);
+
+            var updated = service.UpdateAppConfig(new AppConfigUpdateRequest { TimeZone = " UTC " });
+            Assert.Equal("UTC", updated.TimeZone);
+
+            Assert.Throws<InvalidOperationException>(
+                () => service.UpdateAppConfig(new AppConfigUpdateRequest { TimeZone = "Not/AZone" }));
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
     public void UpdateAppConfig_ReportsOnlyStartupBoundFieldsAsRestartRequired()
     {
         var directory = CreateTempDirectory();

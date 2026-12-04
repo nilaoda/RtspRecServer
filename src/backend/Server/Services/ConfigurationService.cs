@@ -74,6 +74,16 @@ public sealed class ConfigurationService
                 siteName = "RTSP Hub";
             }
 
+            var timeZone = request.TimeZone is null ? current.TimeZone : request.TimeZone.Trim();
+            if (string.IsNullOrWhiteSpace(timeZone))
+            {
+                timeZone = "Asia/Shanghai";
+            }
+            if (!TryFindTimeZone(timeZone, out _))
+            {
+                throw new InvalidOperationException("时区无效，请填写 IANA 时区，例如 Asia/Shanghai");
+            }
+
             var port = request.Port ?? current.Port;
             if (port is < 1 or > 65535)
             {
@@ -159,6 +169,7 @@ public sealed class ConfigurationService
             var updated = current with
             {
                 SiteName = siteName,
+                TimeZone = timeZone,
                 Port = port,
                 RecordPath = recordPath,
                 Host = host,
@@ -191,6 +202,7 @@ public sealed class ConfigurationService
         return new AppConfigView
         {
             SiteName = config.SiteName,
+            TimeZone = config.TimeZone,
             Port = config.Port,
             RecordPath = config.RecordPath,
             Host = config.Host,
@@ -247,6 +259,45 @@ public sealed class ConfigurationService
     private static bool IsValidClock(string value)
     {
         return TimeOnly.TryParseExact(value, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
+    }
+
+    public TimeZoneInfo GetTimeZone()
+    {
+        if (TryFindTimeZone(GetAppConfig().TimeZone, out var timeZone))
+        {
+            return timeZone;
+        }
+
+        return TryFindTimeZone("Asia/Shanghai", out var fallback)
+            ? fallback
+            : TimeZoneInfo.CreateCustomTimeZone("UTC+08:00", TimeSpan.FromHours(8), "UTC+08:00", "UTC+08:00");
+    }
+
+    private static bool TryFindTimeZone(string? id, out TimeZoneInfo timeZone)
+    {
+        if (!string.IsNullOrWhiteSpace(id))
+        {
+            try
+            {
+                timeZone = TimeZoneInfo.FindSystemTimeZoneById(id);
+                return true;
+            }
+            catch
+            {
+                // 无效时区按默认值处理
+            }
+
+            // 精简容器可能没有 tzdata，Asia/Shanghai 使用固定 UTC+8 兜底。
+            if (string.Equals(id, "Asia/Shanghai", StringComparison.OrdinalIgnoreCase))
+            {
+                timeZone = TimeZoneInfo.CreateCustomTimeZone(
+                    "UTC+08:00", TimeSpan.FromHours(8), "UTC+08:00", "UTC+08:00");
+                return true;
+            }
+        }
+
+        timeZone = TimeZoneInfo.Utc;
+        return false;
     }
 
     public List<ChannelConfig> GetChannels()
@@ -593,6 +644,10 @@ public sealed class ConfigurationService
         if (string.IsNullOrWhiteSpace(config.SiteName))
         {
             config = config with { SiteName = "RTSP Hub" };
+        }
+        if (!TryFindTimeZone(config.TimeZone, out _))
+        {
+            config = config with { TimeZone = "Asia/Shanghai" };
         }
         var hosts = NormalizeHosts(config.Host ?? []);
         if (hosts.Length == 0)

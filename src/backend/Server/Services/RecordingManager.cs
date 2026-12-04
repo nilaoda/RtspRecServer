@@ -115,10 +115,14 @@ public sealed class RecordingManager
 
         var isLive = LiveSourceClassifier.IsLive(channel.Url);
 
-        var localStart = request.StartTime.ToLocalTime();
+        // 文件名和播放时间统一使用配置的业务时区（默认 Asia/Shanghai），
+        // 避免服务端容器为 UTC 时，文件名/playseek 与界面时间相差 8 小时。
+        var timeZone = _configurationService.GetTimeZone();
+        var startLocal = TimeZoneInfo.ConvertTime(request.StartTime, timeZone);
+        var endLocal = TimeZoneInfo.ConvertTime(request.EndTime, timeZone);
         var suffix = isLive
-            ? $"{channel.Name}_{localStart:yyyyMMddHHmmss}"
-            : $"{channel.Name}_{localStart:yyyyMMddHHmmss}_{request.EndTime.ToLocalTime():yyyyMMddHHmmss}";
+            ? $"{channel.Name}_{startLocal:yyyyMMddHHmmss}"
+            : $"{channel.Name}_{startLocal:yyyyMMddHHmmss}_{endLocal:yyyyMMddHHmmss}";
         var baseName = string.IsNullOrWhiteSpace(request.TaskName)
             ? (isLive ? "Live" : "Playback")
             : request.TaskName.Trim();
@@ -140,7 +144,7 @@ public sealed class RecordingManager
             TimerWindowStart = timerWindowStart
         };
 
-        var prepared = task with { Url = isLive ? task.Url : RecordingUrlBuilder.Build(task) };
+        var prepared = task with { Url = isLive ? task.Url : RecordingUrlBuilder.Build(task, timeZone) };
         RecordingTask created;
         lock (_taskTransitionLock)
         {
@@ -564,15 +568,38 @@ public sealed class RecordingManager
                 return false;
             }
 
-            outputPath = GetAvailableOutputPath(ResolveRecordPath(config.RecordPath), currentTask.TaskName);
+            var startedAt = DateTimeOffset.UtcNow;
+            // 直播任务可能在预约时间之后才真正启动（并发已满、手动补录等），
+            // 文件名按实际启动时间生成，确保文件名与录像内容/界面显示一致。
+            var taskName = currentTask.TaskName;
+            // 仅对正常创建流程生成的自动命名直播任务重命名；手动命名或缺少展示名的历史任务保留原名。
+            if (currentTask.IsLive &&
+                !string.IsNullOrWhiteSpace(currentTask.DisplayName) &&
+                !string.IsNullOrWhiteSpace(currentTask.ChannelName))
+            {
+                var autoNamePrefix = $"{currentTask.DisplayName}_{currentTask.ChannelName}_";
+                var autoNameSuffix = currentTask.TaskName.Length > autoNamePrefix.Length
+                    ? currentTask.TaskName[autoNamePrefix.Length..]
+                    : string.Empty;
+                if (currentTask.TaskName.StartsWith(autoNamePrefix, StringComparison.Ordinal) &&
+                    autoNameSuffix.Length == 14 &&
+                    autoNameSuffix.All(char.IsAsciiDigit))
+                {
+                    var timeZone = _configurationService.GetTimeZone();
+                    var actualStartLocal = TimeZoneInfo.ConvertTime(startedAt, timeZone);
+                    taskName = $"{autoNamePrefix}{actualStartLocal:yyyyMMddHHmmss}";
+                }
+            }
+
+            outputPath = GetAvailableOutputPath(ResolveRecordPath(config.RecordPath), taskName);
 
             _logger.LogInformation("录制任务输出路径: {OutputPath}", outputPath);
 
-            var startedAt = DateTimeOffset.UtcNow;
             var updated = _taskStore.TryUpdate(task.Id, current =>
                 current.Status == RecordingStatus.Pending
                     ? current with
                     {
+                        TaskName = taskName,
                         Status = RecordingStatus.Recording,
                         StartedAt = startedAt,
                         FilePath = outputPath

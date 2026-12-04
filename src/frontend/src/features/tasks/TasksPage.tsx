@@ -7,7 +7,7 @@ import { useAppContext } from '../../app/context'
 import { useNow } from '../shared/now-context'
 import { extendLiveTasks, getTaskLog, retryTask } from '../../services/api'
 import type { RecordingTaskDto, RecordingTaskRuntimeSnapshot } from '../../types'
-import { formatBytes, formatDateTime } from '../shared/format'
+import { formatBytes, formatDateTime, toLocalIsoString } from '../shared/format'
 import { normalizeStatus, waitReasonLabel, type RecordingStatusKey } from '../shared/recording-task'
 import { useRecordingRuntime } from '../shared/useRecordingRuntime'
 import { ChannelProtocolBadge } from '@/components/channel-protocol-badge'
@@ -535,7 +535,7 @@ const TasksPage = () => {
 
     setSavingEndTime(true)
     try {
-      const saved = await updateTaskEndTime(endTimeEditOpen.taskId, editingEndTime.toISOString())
+      const saved = await updateTaskEndTime(endTimeEditOpen.taskId, toLocalIsoString(editingEndTime))
       if (saved) {
         setEndTimeEditOpen({ isOpen: false, taskId: null })
       }

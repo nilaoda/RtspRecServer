@@ -6,6 +6,7 @@ import { Check, ChevronsUpDown } from 'lucide-react'
 import { useAppContext } from '../../app/context'
 import { useNowGetter } from '../shared/now-context'
 import { formatChannelCodecSummary } from '../shared/channel-probe'
+import { toLocalIsoString } from '../shared/format'
 import { getRecordingSourceMode } from '../shared/recording-source'
 import { ChannelProtocolBadge } from '@/components/channel-protocol-badge'
 import { cn } from '@/lib/utils'
@@ -175,8 +176,8 @@ export default function TaskFormDialog({
     }
     const payload = {
       channelId,
-      startTime: values.startTime.toISOString(),
-      endTime: values.endTime.toISOString(),
+      startTime: toLocalIsoString(values.startTime),
+      endTime: toLocalIsoString(values.endTime),
       taskName: values.taskName?.trim() || null,
     }
     const created = await createTask(payload)

@@ -41,6 +41,7 @@ const restartLabels: Record<string, string> = {
 const settingsSchema = z
   .object({
     siteName: z.string().max(40, '网站名称不能超过 40 个字符'),
+    timeZone: z.string().min(1, '时区不能为空'),
     port: z.coerce.number().int('必须是整数').min(1, '端口范围 1-65535').max(65535, '端口范围 1-65535'),
     host: z.string().min(1, '监听地址不能为空'),
     recordPath: z.string().min(1, '录制目录不能为空'),
@@ -88,6 +89,7 @@ const SettingsPage = () => {
 
   const initialValues: SettingsFormValues = {
     siteName: appConfig?.siteName ?? 'RTSP Hub',
+    timeZone: appConfig?.timeZone ?? 'Asia/Shanghai',
     port: appConfig?.port ?? 8080,
     host: (appConfig?.host ?? ['0.0.0.0']).join(', '),
     recordPath: appConfig?.recordPath ?? './records',
@@ -124,6 +126,7 @@ const SettingsPage = () => {
     try {
       await updateConfig({
         siteName: values.siteName.trim(),
+        timeZone: values.timeZone.trim(),
         port: values.port,
         host: hosts,
         recordPath: values.recordPath.trim(),
@@ -244,6 +247,22 @@ const SettingsPage = () => {
                       <Input placeholder="./records" {...field} />
                     </FormControl>
                     <FormDescription>录像与日志的保存目录，支持相对路径；新录制的任务使用新目录，旧目录中的录像不再出现在录制列表里。</FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name="timeZone"
+                render={({ field }) => (
+                  <FormItem className="md:col-span-2">
+                    <FormLabel>业务时区</FormLabel>
+                    <FormControl>
+                      <Input placeholder="Asia/Shanghai" {...field} />
+                    </FormControl>
+                    <FormDescription>
+                      IANA 时区名称，例如 Asia/Shanghai。用于文件名、定时规则和 RTSP 回放时间计算；请与使用地区/浏览器时区保持一致，保存后立即生效。
+                    </FormDescription>
                     <FormMessage />
                   </FormItem>
                 )}

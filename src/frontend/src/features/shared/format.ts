@@ -12,6 +12,15 @@ export const formatInputDateTime = (date: Date) => {
   )}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
 }
 
+/** 带本地时区偏移的 ISO 时间，例如 2026-12-03T19:12:19+08:00。 */
+export const toLocalIsoString = (date: Date) => {
+  const offsetMinutes = -date.getTimezoneOffset()
+  const sign = offsetMinutes >= 0 ? '+' : '-'
+  const absolute = Math.abs(offsetMinutes)
+  const offset = `${sign}${pad(Math.floor(absolute / 60))}:${pad(absolute % 60)}`
+  return `${formatInputDateTime(date)}${offset}`
+}
+
 export const toApiDateTime = (value: string) => value.replace('T', ' ')
 
 export const parseInputDateTime = (value: string) => {

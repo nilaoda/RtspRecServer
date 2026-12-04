@@ -282,6 +282,7 @@ export const getConfig = () => fetchJson<AppConfig>('/api/config', { silent: tru
 
 export type UpdateConfigPayload = {
   siteName?: string
+  timeZone?: string
   port?: number
   recordPath?: string
   host?: string[]

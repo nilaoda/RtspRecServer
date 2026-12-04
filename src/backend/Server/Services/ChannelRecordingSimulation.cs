@@ -101,7 +101,7 @@ internal sealed class ChannelRecordingSimulation(
         {
             if (!isLive)
             {
-                task = task with { Url = RecordingUrlBuilder.Build(task) };
+                task = task with { Url = RecordingUrlBuilder.Build(task, configuration.GetTimeZone()) };
             }
 
             result = await recordingService.RecordAsync(

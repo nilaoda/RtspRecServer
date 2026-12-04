@@ -95,13 +95,14 @@ public sealed class RecordingTimerService
             .Select(t => (t.TimerId, t.TimerWindowStart, LegacyEnd: t.TimerWindowStart.HasValue ? (DateTimeOffset?)null : t.EndTime))
             .ToHashSet();
         var lookAheadEnd = now.AddDays(LookAheadDays);
-        var todayLocal = TimeZoneInfo.ConvertTime(now, TimeZoneInfo.Local).Date;
+        var timeZone = _configurationService.GetTimeZone();
+        var todayLocal = TimeZoneInfo.ConvertTime(now, timeZone).Date;
 
         foreach (var timer in timers)
         {
             // 从昨天开始枚举（覆盖跨午夜的在播窗口），筛选出未触发、仍在进行或三天内即将开始的窗口
             var windows = TimerWindowCalculator
-                .EnumerateWindows(timer, todayLocal.AddDays(-1), LookAheadDays + 2, TimeZoneInfo.Local)
+                .EnumerateWindows(timer, todayLocal.AddDays(-1), LookAheadDays + 2, timeZone)
                 .Where(w =>
                     w.EffectiveEnd > now &&
                     w.EffectiveStart <= lookAheadEnd &&
@@ -130,7 +131,7 @@ public sealed class RecordingTimerService
                 // 直播频道错过窗口开头时从当前时间起录剩余部分；未来窗口保持完整时间，由调度器准点启动
                 if (start < now && LiveSourceClassifier.IsLive(channel.Url))
                 {
-                    start = now;
+                    start = TimeZoneInfo.ConvertTime(now, timeZone);
                 }
 
                 // 已有任务完整覆盖所需的时间段时，才跳过这次录制。

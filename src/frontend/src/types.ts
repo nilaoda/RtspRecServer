@@ -8,6 +8,7 @@ export type EpgConfig = {
 
 export type AppConfig = {
   siteName: string
+  timeZone: string
   port: number
   recordPath: string
   host: string[]
