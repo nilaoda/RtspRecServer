@@ -1564,6 +1564,7 @@ public sealed class TsStreamAnalyzer : IDisposable
                     : null,
                 TimeSeconds = timeSeconds,
                 TimelineTimeSeconds = GetTimelineDisplayTime(),
+                IsRelativeTime = _timelineOrigin90k != long.MinValue,
                 IsEstimatedTime = estimated,
                 MessageCode = messageCode,
                 MessageArguments = messageArguments

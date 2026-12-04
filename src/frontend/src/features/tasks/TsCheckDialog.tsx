@@ -1,5 +1,5 @@
-import { formatBytes } from '../shared/format'
-import type { RecordingTaskDto, TsCheckSummary, TsStreamTrack } from '../../types'
+import { formatBytes, formatDateTime } from '../shared/format'
+import type { RecordingTaskDto, TsCheckAnomalyEvent, TsCheckSummary, TsStreamTrack } from '../../types'
 import { tsTrackText, tsVerdictClass, tsVerdictLabel } from './ts-display'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -48,9 +48,41 @@ function TrackList({ title, tracks, fallback }: { title: string; tracks?: TsStre
   )
 }
 
-export function TsCheckDetails({ tsCheck }: { tsCheck: TsCheckSummary }) {
+export function TsCheckDetails({ tsCheck, startedAt }: { tsCheck: TsCheckSummary; startedAt?: string | null }) {
   const startupTotal = tsCheck.startupAnomalies ?? tsCheck.startupContinuityGaps ?? 0
   const startupGaps = tsCheck.startupContinuityGaps ?? 0
+  const anomalyEvents: TsCheckAnomalyEvent[] =
+    tsCheck.anomalyEventDetails && tsCheck.anomalyEventDetails.length > 0
+      ? tsCheck.anomalyEventDetails
+      : (tsCheck.anomalyEvents ?? []).map((text) => ({ text }))
+  // 优先使用检测器收到首包的绝对时间，旧数据回退到任务实际开始时间。
+  const dataStartedAt = tsCheck.dataStartedAt ?? startedAt
+  const startMs = dataStartedAt ? new Date(dataStartedAt).getTime() : Number.NaN
+  const hasAbsoluteTime =
+    Number.isFinite(startMs) &&
+    (anomalyEvents.some((event) => event.isRelativeTime !== false && event.timeSeconds != null) ||
+      (tsCheck.lastEventDetails?.isRelativeTime !== false && tsCheck.lastEventDetails?.timeSeconds != null))
+
+  const formatOccurredAt = (event: TsCheckAnomalyEvent) => {
+    if (
+      event.timeSeconds == null ||
+      event.isRelativeTime === false ||
+      !Number.isFinite(event.timeSeconds) ||
+      !Number.isFinite(startMs)
+    ) {
+      return null
+    }
+    const occurredAt = new Date(startMs + Math.max(0, event.timeSeconds) * 1000)
+    if (Number.isNaN(occurredAt.getTime())) {
+      return null
+    }
+    const milliseconds = occurredAt.getMilliseconds().toString().padStart(3, '0')
+    return `${formatDateTime(occurredAt)}.${milliseconds}${event.isEstimatedTime ? '*' : ''}`
+  }
+
+  const lastEvent = tsCheck.lastEventDetails ?? (tsCheck.lastEvent ? { text: tsCheck.lastEvent } : null)
+  const lastEventOccurredAt = lastEvent ? formatOccurredAt(lastEvent) : null
+
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-2">
@@ -83,25 +115,39 @@ export function TsCheckDetails({ tsCheck }: { tsCheck: TsCheckSummary }) {
       <Separator />
 
       <div className="space-y-1.5">
-        <div className="text-xs text-muted-foreground">异常时刻（相对录制开始，* 为估算时刻）</div>
-        {tsCheck.anomalyEvents && tsCheck.anomalyEvents.length > 0 ? (
+        <div className="text-xs text-muted-foreground">
+          {hasAbsoluteTime
+            ? '异常时刻（发生时间 / 相对录制开始，* 为估算时刻）'
+            : '异常时刻（相对录制开始，* 为估算时刻）'}
+        </div>
+        {anomalyEvents.length > 0 ? (
           <div className="max-h-40 overflow-y-auto rounded-md border bg-muted/30 p-2">
-            {tsCheck.anomalyEvents.map((event, index) => (
-              <div key={index} className="break-all font-mono text-[11px] leading-5">
-                {event}
-              </div>
-            ))}
+            {anomalyEvents.map((event, index) => {
+              const occurredAt = formatOccurredAt(event)
+              return (
+                <div
+                  key={index}
+                  className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 font-mono text-[11px] leading-5"
+                >
+                  {occurredAt && <span className="shrink-0 text-muted-foreground">{occurredAt}</span>}
+                  <span className="break-all">{event.text}</span>
+                </div>
+              )
+            })}
           </div>
         ) : (
           <div className="text-xs text-muted-foreground">无异常事件</div>
         )}
       </div>
 
-      {tsCheck.lastEvent && (
+      {lastEvent && (
         <div className="space-y-1">
           <div className="text-xs text-muted-foreground">最近事件</div>
-          <div className="break-all rounded-md border bg-muted/30 p-2 font-mono text-[11px]">
-            {tsCheck.lastEvent}
+          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded-md border bg-muted/30 p-2 font-mono text-[11px]">
+            {lastEventOccurredAt && (
+              <span className="shrink-0 text-muted-foreground">{lastEventOccurredAt}</span>
+            )}
+            <span className="break-all">{lastEvent.text}</span>
           </div>
         </div>
       )}
@@ -137,7 +183,7 @@ export default function TsCheckDialog({
         </DialogHeader>
 
         {tsCheck ? (
-          <TsCheckDetails tsCheck={tsCheck} />
+          <TsCheckDetails tsCheck={tsCheck} startedAt={task?.startedAt} />
         ) : (
           <div className="text-sm text-muted-foreground">
             {isRecording ? '正在等待检测数据…' : '暂无检测数据'}

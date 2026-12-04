@@ -31,6 +31,13 @@ export type TsStreamTrack = {
   label: string
 }
 
+export type TsCheckAnomalyEvent = {
+  timeSeconds?: number | null
+  isRelativeTime?: boolean
+  isEstimatedTime?: boolean
+  text: string
+}
+
 export type TsCheckSummary = {
   verdict: 'pass' | 'warning' | 'error' | 'incomplete' | 'unknown'
   errorCount: number
@@ -49,7 +56,10 @@ export type TsCheckSummary = {
   audioTracks?: TsStreamTrack[]
   pidCount: number
   lastEvent?: string
+  lastEventDetails?: TsCheckAnomalyEvent | null
+  dataStartedAt?: string | null
   anomalyEvents?: string[]
+  anomalyEventDetails?: TsCheckAnomalyEvent[]
 }
 
 export type RecordingTaskDto = {

@@ -125,7 +125,14 @@ public class TsAnalysisTests
         var gapLine = Assert.Single(summary.AnomalyEvents, line => line.Contains("连续计数缺口"));
         Assert.Contains("00:00:01", gapLine);
         Assert.Matches(@"^\d{2}:\d{2}:\d{2}\.\d{3}\*? ", gapLine);
+        var gapDetail = Assert.Single(summary.AnomalyEventDetails, item => item.Text.Contains("连续计数缺口"));
+        Assert.Equal(gapLine, gapDetail.Text);
+        Assert.NotNull(gapDetail.TimeSeconds);
+        Assert.True(gapDetail.IsRelativeTime);
+        Assert.NotNull(summary.DataStartedAt);
         Assert.NotNull(summary.LastEvent);
+        Assert.NotNull(summary.LastEventDetails);
+        Assert.Equal(summary.LastEvent, summary.LastEventDetails.Text);
         Assert.Matches(@"^\d{2}:\d{2}:\d{2}\.\d{3}\*? ", summary.LastEvent);
         Assert.DoesNotContain(" / ", gapLine);
     }

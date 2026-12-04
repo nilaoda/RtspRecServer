@@ -106,6 +106,8 @@ public sealed class TsCheckEvent
     public double? SourceTimeSeconds { get; init; }
     public double? TimeSeconds { get; init; }
     public double? TimelineTimeSeconds { get; init; }
+    /// <summary>TimeSeconds 是否相对首个 PCR/录制开始；否则可能是 PCR/PTS 媒体时间绝对值。</summary>
+    public bool IsRelativeTime { get; init; }
     public bool IsEstimatedTime { get; init; }
     public required TsCheckMessageCode MessageCode { get; init; }
     public object[] MessageArguments { get; init; } = [];

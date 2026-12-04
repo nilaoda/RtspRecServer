@@ -6,6 +6,16 @@ public sealed record TsStreamTrack
     public string Label { get; init; } = string.Empty;
 }
 
+public sealed record TsCheckAnomalyEvent
+{
+    /// <summary>相对首包/录制开始的 0-based 时刻；null 表示该事件没有时间信息。</summary>
+    public double? TimeSeconds { get; init; }
+    /// <summary>TimeSeconds 是否可作为录制相对时刻换算绝对时间；媒体时间绝对值不参与换算。</summary>
+    public bool IsRelativeTime { get; init; }
+    public bool IsEstimatedTime { get; init; }
+    public string Text { get; init; } = string.Empty;
+}
+
 public sealed record TsCheckSummary
 {
     public string Verdict { get; init; } = "unknown";
@@ -25,6 +35,12 @@ public sealed record TsCheckSummary
     public TsStreamTrack[] AudioTracks { get; init; } = [];
     public int PidCount { get; init; }
     public string? LastEvent { get; init; }
+    /// <summary>最近事件的结构化版本，便于前端同时显示发生时间和相对时刻。</summary>
+    public TsCheckAnomalyEvent? LastEventDetails { get; init; }
+    /// <summary>检测会话收到首包时的绝对时间（UTC），用于把异常相对时刻换算成发生时间。</summary>
+    public DateTimeOffset? DataStartedAt { get; init; }
     /// <summary>最早的若干异常事件（含相对录制开始的 0-based 时刻），便于定位几分几秒出错。</summary>
     public string[] AnomalyEvents { get; init; } = [];
+    /// <summary>与 <see cref="AnomalyEvents"/> 对应的结构化异常事件，包含相对时刻和是否估算。</summary>
+    public TsCheckAnomalyEvent[] AnomalyEventDetails { get; init; } = [];
 }

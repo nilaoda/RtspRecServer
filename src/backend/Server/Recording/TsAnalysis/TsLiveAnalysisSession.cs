@@ -12,6 +12,7 @@ internal sealed class TsLiveAnalysisSession : IDisposable
 
     private readonly TsStreamAnalyzer _analyzer = new();
     private readonly TsProgressSink _progressSink = new();
+    private DateTimeOffset? _dataStartedAt;
     private long _appendedBytes;
     private bool _completed;
 
@@ -38,6 +39,8 @@ internal sealed class TsLiveAnalysisSession : IDisposable
 
         try
         {
+            // 与检测器的首包计时保持同一时间基准，供前端换算异常发生时间。
+            _dataStartedAt ??= DateTimeOffset.UtcNow;
             _analyzer.AppendOutput(data);
             _appendedBytes += data.Length;
         }
@@ -53,7 +56,7 @@ internal sealed class TsLiveAnalysisSession : IDisposable
         var progress = _progressSink.Latest;
         return progress is null
             ? null
-            : TsCheckSummaryMapper.FromProgress(progress.Value, _progressSink.AnomalyEvents);
+            : WithDataStartedAt(TsCheckSummaryMapper.FromProgress(progress.Value, _progressSink.AnomalyEvents));
     }
 
     public TsCheckSummary? Complete()
@@ -71,13 +74,16 @@ internal sealed class TsLiveAnalysisSession : IDisposable
 
         try
         {
-            return TsCheckSummaryMapper.FromResult(_analyzer.CompleteSession());
+            return WithDataStartedAt(TsCheckSummaryMapper.FromResult(_analyzer.CompleteSession()));
         }
         catch
         {
             return GetSummary();
         }
     }
+
+    private TsCheckSummary WithDataStartedAt(TsCheckSummary summary) =>
+        summary with { DataStartedAt = _dataStartedAt };
 
     public void Dispose()
     {
@@ -158,6 +164,17 @@ internal static class TsCheckSummaryMapper
             static pid => pid.Pid,
             static pid => pid.PacketCount,
             static pid => FormatPid(pid));
+        var anomalyEventDetails = BuildAnomalyEvents(anomalyEvents ?? []);
+        var lastEvent = progress.NewEvent ?? (anomalyEvents is { Count: > 0 } tracked ? tracked[tracked.Count - 1] : null);
+        var lastEventDetails = lastEvent is null
+            ? null
+            : new TsCheckAnomalyEvent
+            {
+                TimeSeconds = lastEvent.TimeSeconds,
+                IsRelativeTime = lastEvent.IsRelativeTime,
+                IsEstimatedTime = lastEvent.IsEstimatedTime,
+                Text = FormatEvent(lastEvent, lastEvent.Occurrences)
+            };
 
         return new TsCheckSummary
         {
@@ -182,12 +199,10 @@ internal static class TsCheckSummaryMapper
             AudioTracks = audioTracks,
             PidCount = progress.Pids.Count(static pid => pid.Pid >= 0),
             // 没有新事件的进度也会保留最近一条异常，避免“最近事件”在两帧之间消失
-            LastEvent = progress.NewEvent is { } newEvent
-                ? FormatEvent(newEvent, newEvent.Occurrences)
-                : anomalyEvents is { Count: > 0 } tracked
-                    ? FormatEvent(tracked[tracked.Count - 1], tracked[tracked.Count - 1].Occurrences)
-                    : null,
-            AnomalyEvents = BuildAnomalyEvents(anomalyEvents ?? []),
+            LastEvent = lastEventDetails?.Text,
+            LastEventDetails = lastEventDetails,
+            AnomalyEvents = anomalyEventDetails.Select(static item => item.Text).ToArray(),
+            AnomalyEventDetails = anomalyEventDetails,
         };
     }
 
@@ -205,8 +220,18 @@ internal static class TsCheckSummaryMapper
             static pid => pid.Pid,
             static pid => pid.PacketCount,
             static pid => FormatPid(pid));
+        var anomalyEventDetails = BuildAnomalyEvents(result.Events);
         var lastEvent = result.Events.LastOrDefault(static item => item.Severity == TsCheckSeverity.Error)
                         ?? result.Events.LastOrDefault(static item => item.Severity == TsCheckSeverity.Warning);
+        var lastEventDetails = lastEvent is null
+            ? null
+            : new TsCheckAnomalyEvent
+            {
+                TimeSeconds = lastEvent.TimeSeconds,
+                IsRelativeTime = lastEvent.IsRelativeTime,
+                IsEstimatedTime = lastEvent.IsEstimatedTime,
+                Text = FormatEvent(lastEvent, lastEvent.Occurrences)
+            };
 
         return new TsCheckSummary
         {
@@ -233,12 +258,14 @@ internal static class TsCheckSummaryMapper
             VideoTracks = videoTracks,
             AudioTracks = audioTracks,
             PidCount = result.Pids.Count,
-            LastEvent = lastEvent is null ? null : FormatEvent(lastEvent, lastEvent.Occurrences),
-            AnomalyEvents = BuildAnomalyEvents(result.Events),
+            LastEvent = lastEventDetails?.Text,
+            LastEventDetails = lastEventDetails,
+            AnomalyEvents = anomalyEventDetails.Select(static item => item.Text).ToArray(),
+            AnomalyEventDetails = anomalyEventDetails,
         };
     }
 
-    private static string[] BuildAnomalyEvents(IEnumerable<TsCheckEvent> events)
+    private static TsCheckAnomalyEvent[] BuildAnomalyEvents(IEnumerable<TsCheckEvent> events)
     {
         // 同级别、同类型且在短时间内的异常合并为一条（跨 PID 也合并），避免短时间大量异常刷屏
         var groups = new List<AnomalyGroup>(MaxAnomalyEvents);
@@ -286,7 +313,13 @@ internal static class TsCheckSummaryMapper
 
         return groups
             .Take(MaxAnomalyEvents)
-            .Select(group => FormatEvent(group.First, group.Occurrences, group.Pids.Count))
+            .Select(group => new TsCheckAnomalyEvent
+            {
+                TimeSeconds = group.First.TimeSeconds,
+                IsRelativeTime = group.First.IsRelativeTime,
+                IsEstimatedTime = group.First.IsEstimatedTime,
+                Text = FormatEvent(group.First, group.Occurrences, group.Pids.Count)
+            })
             .ToArray();
     }
 

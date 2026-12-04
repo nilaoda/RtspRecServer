@@ -43,6 +43,7 @@ namespace RtspRecServer.Shared;
 [JsonSerializable(typeof(ApiResponse))]
 [JsonSerializable(typeof(SystemStatus))]
 [JsonSerializable(typeof(TsCheckSummary))]
+[JsonSerializable(typeof(TsCheckAnomalyEvent))]
 [JsonSerializable(typeof(TsStreamTrack))]
 [JsonSerializable(typeof(LogFileInfo))]
 [JsonSerializable(typeof(LogFileContent))]
