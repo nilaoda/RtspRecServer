@@ -9,6 +9,7 @@ const ChannelsPage = lazy(() => import('./channels/ChannelsPage'))
 const M3uImportPage = lazy(() => import('./channels/M3uImportPage'))
 const RecordingsPage = lazy(() => import('./recordings/RecordingsPage'))
 const TimersPage = lazy(() => import('./timers/TimersPage'))
+const AutoRecPage = lazy(() => import('./autorec/AutoRecPage'))
 const SettingsPage = lazy(() => import('./settings/SettingsPage'))
 const LogsPage = lazy(() => import('./log-viewer/LogsPage'))
 
@@ -37,6 +38,7 @@ const AppRoutes = () => {
         <Route path="/channels/import" element={<M3uImportPage />} />
         <Route path="/recordings" element={<RecordingsPage />} />
         <Route path="/timers" element={<TimersPage />} />
+        <Route path="/autorec" element={<AutoRecPage />} />
         <Route path="/logs" element={<LogsPage />} />
         <Route path="/settings" element={<SettingsPage />} />
         {epgRoutes.map((route) => (

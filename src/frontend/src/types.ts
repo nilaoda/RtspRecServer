@@ -82,6 +82,11 @@ export type RecordingTaskDto = {
   tsCheck?: TsCheckSummary
   timerId?: number
   isSkipped?: boolean
+  autoRecRuleId?: number
+  autoRecProgramId?: string
+  autoRecProgramStart?: string
+  autoRecProgramEnd?: string
+  autoRecOverride?: boolean
 }
 
 export type TaskWaitReason = 'scheduled' | 'catchup' | 'sourceLimit' | 'writerLimit' | 'dispatch'
@@ -115,6 +120,35 @@ export type RecordingTimer = {
   enabled: boolean
   lastTriggeredAt?: string
   createdAt: string
+}
+
+export type AutoRecBinding = {
+  epgChannelId: string
+  epgChannelName: string
+  channelIds: number[]
+}
+
+export type AutoRecRule = {
+  id: number
+  name: string
+  keywords: string[]
+  bindings: AutoRecBinding[]
+  preOffsetMinutes: number
+  postOffsetMinutes: number
+  enabled: boolean
+  lookAheadDays: number
+  suppressedProgramKeys: string[]
+  lastSyncAt?: string
+  createdAt: string
+}
+
+export type AutoRecUpsertPayload = {
+  name: string
+  keywords: string[]
+  bindings: AutoRecBinding[]
+  preOffsetMinutes: number
+  postOffsetMinutes: number
+  enabled: boolean
 }
 
 export type TimerUpsertPayload = {

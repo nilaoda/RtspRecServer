@@ -71,6 +71,8 @@ try
     builder.Services.AddSingleton<ChannelPlaybackService>();
     builder.Services.AddSingleton<RecordingTimerStore>();
     builder.Services.AddSingleton<RecordingTimerService>();
+    builder.Services.AddSingleton<AutoRecRuleStore>();
+    builder.Services.AddSingleton<AutoRecService>();
     builder.Services.AddSingleton<UpdateCheckState>();
     builder.Services.AddHostedService<RecordingBackgroundService>();
     builder.Services.AddHostedService<UpdateCheckService>();
@@ -517,9 +519,20 @@ try
 
     app.MapPost("/api/tasks/bulk-delete", (
         RecordingManager manager,
+        AutoRecService autoRecService,
         RecordingTaskBulkRequest request) =>
     {
+        var tasks = request.TaskIds
+            .Select(id => manager.GetTask(id))
+            .Where(task => task is not null)
+            .Cast<RecordingTask>()
+            .ToArray();
         var result = manager.DeleteTasks(request.TaskIds);
+        var succeeded = result.SucceededIds.ToHashSet();
+        foreach (var task in tasks.Where(task => succeeded.Contains(task.Id)))
+        {
+            autoRecService.SuppressTask(task);
+        }
         return Results.Ok(result);
     });
 
@@ -540,7 +553,32 @@ try
         }
     });
 
-    app.MapDelete("/api/tasks/{id:long}", (RecordingManager manager, long id) =>
+    app.MapPut("/api/tasks/{id:long}/time", async (RecordingManager manager, long id, RecordingTaskTimeUpdateRequest request, CancellationToken cancellationToken) =>
+    {
+        try
+        {
+            var task = await manager.UpdateTaskTimeAsync(id, request.StartTime, request.EndTime, cancellationToken);
+            return task is null ? Results.NotFound(ApiResponse.Create("任务不存在")) : Results.Ok(ToDto(task));
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Results.BadRequest(ApiResponse.Create(ex.Message));
+        }
+        catch (Exception ex)
+        {
+            return Results.Problem(ex.Message);
+        }
+    });
+
+    app.MapPost("/api/tasks/{id:long}/auto-rec/follow", async (RecordingManager manager, long id, CancellationToken cancellationToken) =>
+    {
+        var task = await manager.ClearAutoRecOverrideAsync(id, cancellationToken);
+        return task is null
+            ? Results.BadRequest(ApiResponse.Create("任务不存在或不是等待中的自动录制任务"))
+            : Results.Ok(ToDto(task));
+    });
+
+    app.MapDelete("/api/tasks/{id:long}", (RecordingManager manager, AutoRecService autoRecService, long id) =>
     {
         var task = manager.GetTask(id);
         if (task is null)
@@ -551,9 +589,12 @@ try
         {
             return Results.BadRequest(ApiResponse.Create("任务正在录制，无法删除"));
         }
-        return manager.DeleteTask(id)
-            ? Results.Ok(ApiResponse.Create("任务已删除"))
-            : Results.BadRequest(ApiResponse.Create("删除失败"));
+        if (manager.DeleteTask(id))
+        {
+            autoRecService.SuppressTask(task);
+            return Results.Ok(ApiResponse.Create("任务已删除"));
+        }
+        return Results.BadRequest(ApiResponse.Create("删除失败"));
     });
 
     // ---- 定时录制规则 ----
@@ -598,6 +639,56 @@ try
         return service.Delete(id)
             ? Results.Ok(ApiResponse.Create("定时规则已删除"))
             : Results.NotFound(ApiResponse.Create("定时规则不存在"));
+    });
+
+    // ---- EPG 自动录制规则 ----
+
+    app.MapGet("/api/autorec", (AutoRecService service) => Results.Ok(service.GetAll()));
+
+    app.MapPost("/api/autorec", (AutoRecService service, AutoRecRuleUpsertRequest request) =>
+    {
+        try
+        {
+            return Results.Ok(service.Create(request));
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Results.BadRequest(ApiResponse.Create(ex.Message));
+        }
+        catch (Exception ex)
+        {
+            return Results.Problem(ex.Message);
+        }
+    });
+
+    app.MapPut("/api/autorec/{id:long}", (AutoRecService service, long id, AutoRecRuleUpsertRequest request) =>
+    {
+        try
+        {
+            var rule = service.Update(id, request);
+            return rule is null ? Results.NotFound(ApiResponse.Create("自动录制规则不存在")) : Results.Ok(rule);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Results.BadRequest(ApiResponse.Create(ex.Message));
+        }
+        catch (Exception ex)
+        {
+            return Results.Problem(ex.Message);
+        }
+    });
+
+    app.MapDelete("/api/autorec/{id:long}", (AutoRecService service, long id) =>
+    {
+        return service.Delete(id)
+            ? Results.Ok(ApiResponse.Create("自动录制规则已删除"))
+            : Results.NotFound(ApiResponse.Create("自动录制规则不存在"));
+    });
+
+    app.MapPost("/api/autorec/sync", async (AutoRecService service, CancellationToken cancellationToken) =>
+    {
+        await service.ScanAndSyncAsync(DateTimeOffset.UtcNow, cancellationToken);
+        return Results.Ok(ApiResponse.Create("自动录制已同步"));
     });
 
     app.MapGet("/api/tasks/{id:long}/download", (RecordingManager manager, long id) =>
@@ -851,7 +942,12 @@ static RecordingTaskDto ToDto(RecordingTask task)
         PcrElapsedSeconds = task.PcrElapsedSeconds,
         TsCheck = task.TsCheck,
         TimerId = task.TimerId,
-        IsSkipped = task.IsSkipped
+        IsSkipped = task.IsSkipped,
+        AutoRecRuleId = task.AutoRecRuleId,
+        AutoRecProgramId = task.AutoRecProgramId,
+        AutoRecProgramStart = task.AutoRecProgramStart,
+        AutoRecProgramEnd = task.AutoRecProgramEnd,
+        AutoRecOverride = task.AutoRecOverride
     };
 }
 

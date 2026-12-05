@@ -25,6 +25,14 @@ public sealed record RecordingTask
     public long? TimerId { get; init; }
     public DateTimeOffset? TimerWindowStart { get; init; }
     public bool IsSkipped { get; init; }
+
+    // 自动录制（EPG 关键词）任务信息
+    public long? AutoRecRuleId { get; init; }
+    public string? AutoRecProgramId { get; init; }
+    public DateTimeOffset? AutoRecProgramStart { get; init; }
+    public DateTimeOffset? AutoRecProgramEnd { get; init; }
+    /// <summary>用户手动调整过时间，之后不再跟随 EPG 变化。</summary>
+    public bool AutoRecOverride { get; init; }
 }
 
 public sealed record RecordingTaskCreateRequest
@@ -38,6 +46,12 @@ public sealed record RecordingTaskCreateRequest
 
 public sealed record RecordingTaskEndTimeUpdateRequest
 {
+    public DateTimeOffset EndTime { get; init; }
+}
+
+public sealed record RecordingTaskTimeUpdateRequest
+{
+    public DateTimeOffset StartTime { get; init; }
     public DateTimeOffset EndTime { get; init; }
 }
 
@@ -93,6 +107,13 @@ public sealed record RecordingTaskDto
     // 非空表示该任务由定时规则自动生成
     public long? TimerId { get; init; }
     public bool IsSkipped { get; init; }
+
+    // 自动录制（EPG 关键词）任务信息
+    public long? AutoRecRuleId { get; init; }
+    public string? AutoRecProgramId { get; init; }
+    public DateTimeOffset? AutoRecProgramStart { get; init; }
+    public DateTimeOffset? AutoRecProgramEnd { get; init; }
+    public bool AutoRecOverride { get; init; }
 }
 
 public sealed record RecordingTaskStatusUpdate

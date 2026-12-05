@@ -1,15 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import type { AppConfig, ChannelConfig, ChannelProbeResult, RecordingFileDeleteResult, RecordingFileInfo, RecordingTaskDto, RecordingTimer, SystemStatus, TaskErrorLogEntry, TaskErrorLogMessage, TimerUpsertPayload } from '../types'
+import type { AppConfig, AutoRecRule, AutoRecUpsertPayload, ChannelConfig, ChannelProbeResult, RecordingFileDeleteResult, RecordingFileInfo, RecordingTaskDto, RecordingTimer, SystemStatus, TaskErrorLogEntry, TaskErrorLogMessage, TimerUpsertPayload } from '../types'
 import {
   addChannel,
   clearTaskErrorLog as clearTaskErrorLogApi,
+  createAutoRecRule as createAutoRecRuleApi,
   createTask,
   createTimer as createTimerApi,
+  deleteAutoRecRule as deleteAutoRecRuleApi,
   deleteTask,
   deleteTasks as deleteTasksApi,
   deleteRecordings as deleteRecordingsApi,
   deleteTimer as deleteTimerApi,
+  followAutoRecTask as followAutoRecTaskApi,
+  getAutoRecRules,
   getChannels,
   getChannelProfiles,
   getConfig,
@@ -23,10 +27,13 @@ import {
   removeChannel,
   stopTask,
   stopTasks as stopTasksApi,
+  syncAutoRecRules as syncAutoRecRulesApi,
+  updateAutoRecRule as updateAutoRecRuleApi,
   updateChannel,
   updateConfig,
   updateTimer as updateTimerApi,
   updateTaskEndTime as updateTaskEndTimeApi,
+  updateTaskTime as updateTaskTimeApi,
 } from '../services/api'
 import type { UpdateConfigPayload } from '../services/api'
 import { connectWebSocket } from '../services/ws'
@@ -58,6 +65,7 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
   const [channelProfiles, setChannelProfiles] = useState<Record<number, ChannelProbeResult>>({})
   const [recordings, setRecordings] = useState<RecordingFileInfo[]>([])
   const [timers, setTimers] = useState<RecordingTimer[]>([])
+  const [autoRecRules, setAutoRecRules] = useState<AutoRecRule[]>([])
   const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null)
   const [appConfig, setAppConfig] = useState<AppConfig | null>(null)
   const [taskErrorLog, setTaskErrorLog] = useState<TaskErrorLogEntry[]>([])
@@ -145,6 +153,15 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
     }
   }, [notifyError])
 
+  const reloadAutoRecRules = useCallback(async () => {
+    try {
+      const data = await getAutoRecRules()
+      setAutoRecRules(data)
+    } catch {
+      notifyError('加载自动录制规则失败')
+    }
+  }, [notifyError])
+
   const reloadConfig = useCallback(async () => {
     try {
       const data = await getConfig()
@@ -218,11 +235,12 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
       reloadChannelProfiles()
       reloadRecordings()
       reloadTimers()
+      reloadAutoRecRules()
       reloadConfig()
       reloadTaskErrorLog()
     }, 0)
     return () => window.clearTimeout(timer)
-  }, [refreshSystemStatus, reloadTasks, reloadChannels, reloadChannelProfiles, reloadRecordings, reloadTimers, reloadConfig, reloadTaskErrorLog])
+  }, [refreshSystemStatus, reloadTasks, reloadChannels, reloadChannelProfiles, reloadRecordings, reloadTimers, reloadAutoRecRules, reloadConfig, reloadTaskErrorLog])
 
   // 每秒 tick 已移至 NowContextProvider（见渲染部分），避免本 context
   // 的 value 每秒变化把所有消费者（含 EPG 网格里数千个录制按钮）拖下水重渲染
@@ -262,6 +280,7 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
       reloadChannelProfiles()
       reloadRecordings()
       reloadTimers()
+      reloadAutoRecRules()
       reloadConfig()
     }
     const onVisible = () => {
@@ -275,7 +294,7 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
       document.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('focus', sync)
     }
-  }, [refreshSystemStatus, reloadTasks, reloadChannels, reloadChannelProfiles, reloadRecordings, reloadTimers, reloadConfig])
+  }, [refreshSystemStatus, reloadTasks, reloadChannels, reloadChannelProfiles, reloadRecordings, reloadTimers, reloadAutoRecRules, reloadConfig])
 
   useEffect(() => {
     let cancelled = false
@@ -377,14 +396,43 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
     async (id: number, endTime: string) => {
       try {
         const updated = await updateTaskEndTimeApi(id, endTime)
-        setTasks((prev) => prev.map((task) => (task.id === id ? { ...task, endTime: updated.endTime } : task)))
-        notifySuccess('结束时间已更新')
+        setTasks((prev) => prev.map((task) => (task.id === id ? updated : task)))
+        notifySuccess(updated.autoRecRuleId ? '结束时间已更新，之后不再跟随节目表' : '结束时间已更新')
         return true
       } catch {
         return false
       }
     },
     [notifySuccess],
+  )
+
+  const updateTaskTimeAction = useCallback(
+    async (id: number, startTime: string, endTime: string) => {
+      try {
+        const updated = await updateTaskTimeApi(id, startTime, endTime)
+        setTasks((prev) => prev.map((task) => (task.id === id ? updated : task)))
+        notifySuccess(updated.autoRecRuleId ? '时间已更新，之后不再跟随节目表' : '时间已更新')
+        return true
+      } catch {
+        return false
+      }
+    },
+    [notifySuccess],
+  )
+
+  const followAutoRecTaskAction = useCallback(
+    async (id: number) => {
+      try {
+        const updated = await followAutoRecTaskApi(id)
+        setTasks((prev) => prev.map((task) => (task.id === id ? updated : task)))
+        notifySuccess('已恢复跟随节目表')
+        reloadTasks()
+        return true
+      } catch {
+        return false
+      }
+    },
+    [notifySuccess, reloadTasks],
   )
 
   const deleteTaskAction = useCallback(
@@ -529,6 +577,62 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
     [notifySuccess, reloadTimers, reloadTasks],
   )
 
+  const createAutoRecRuleAction = useCallback(
+    async (payload: AutoRecUpsertPayload) => {
+      try {
+        await createAutoRecRuleApi(payload)
+        notifySuccess('自动录制规则已创建')
+        reloadAutoRecRules()
+        reloadTasks()
+      } catch {
+        return
+      }
+    },
+    [notifySuccess, reloadAutoRecRules, reloadTasks],
+  )
+
+  const updateAutoRecRuleAction = useCallback(
+    async (id: number, payload: AutoRecUpsertPayload) => {
+      try {
+        await updateAutoRecRuleApi(id, payload)
+        notifySuccess('自动录制规则已保存')
+        reloadAutoRecRules()
+        reloadTasks()
+      } catch {
+        return
+      }
+    },
+    [notifySuccess, reloadAutoRecRules, reloadTasks],
+  )
+
+  const deleteAutoRecRuleAction = useCallback(
+    async (id: number) => {
+      try {
+        await deleteAutoRecRuleApi(id)
+        notifySuccess('已删除自动录制规则')
+        reloadAutoRecRules()
+        reloadTasks()
+      } catch {
+        return
+      }
+    },
+    [notifySuccess, reloadAutoRecRules, reloadTasks],
+  )
+
+  const syncAutoRecRulesAction = useCallback(
+    async () => {
+      try {
+        await syncAutoRecRulesApi()
+        notifySuccess('自动录制已同步')
+        reloadAutoRecRules()
+        reloadTasks()
+      } catch {
+        return
+      }
+    },
+    [notifySuccess, reloadAutoRecRules, reloadTasks],
+  )
+
   const updateConfigAction = useCallback(async (payload: UpdateConfigPayload) => {
     try {
       const data = await updateConfig(payload)
@@ -570,6 +674,7 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
       channelProfiles,
       recordings,
       timers,
+      autoRecRules,
       systemStatus,
       appConfig,
       taskErrorLog,
@@ -583,11 +688,14 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
       reloadChannelProfiles,
       reloadRecordings,
       reloadTimers,
+      reloadAutoRecRules,
       reloadConfig,
       createTask: createTaskAction,
       stopTask: stopTaskAction,
       stopTasks: stopTasksAction,
       updateTaskEndTime: updateTaskEndTimeAction,
+      updateTaskTime: updateTaskTimeAction,
+      followAutoRecTask: followAutoRecTaskAction,
       deleteTask: deleteTaskAction,
       deleteTasks: deleteTasksAction,
       deleteRecordings: deleteRecordingsAction,
@@ -598,6 +706,10 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
       createTimer: createTimerAction,
       updateTimer: updateTimerAction,
       deleteTimer: deleteTimerAction,
+      createAutoRecRule: createAutoRecRuleAction,
+      updateAutoRecRule: updateAutoRecRuleAction,
+      deleteAutoRecRule: deleteAutoRecRuleAction,
+      syncAutoRecRules: syncAutoRecRulesAction,
       updateConfig: updateConfigAction,
       getTaskMediaInfo,
       getRecordingMediaInfo,
@@ -609,6 +721,7 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
       channelProfiles,
       recordings,
       timers,
+      autoRecRules,
       systemStatus,
       appConfig,
       taskErrorLog,
@@ -622,11 +735,14 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
       reloadChannelProfiles,
       reloadRecordings,
       reloadTimers,
+      reloadAutoRecRules,
       reloadConfig,
       createTaskAction,
       stopTaskAction,
       stopTasksAction,
       updateTaskEndTimeAction,
+      updateTaskTimeAction,
+      followAutoRecTaskAction,
       deleteTaskAction,
       deleteTasksAction,
       deleteRecordingsAction,
@@ -637,6 +753,10 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
       createTimerAction,
       updateTimerAction,
       deleteTimerAction,
+      createAutoRecRuleAction,
+      updateAutoRecRuleAction,
+      deleteAutoRecRuleAction,
+      syncAutoRecRulesAction,
       updateConfigAction,
       debouncedTotalBitrateKbps,
     ],

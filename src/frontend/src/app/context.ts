@@ -1,6 +1,8 @@
 import { createContext, useContext } from 'react'
 import type {
   AppConfig,
+  AutoRecRule,
+  AutoRecUpsertPayload,
   ChannelConfig,
   ChannelProbeResult,
   RecordingFileDeleteResult,
@@ -21,6 +23,7 @@ export type AppContextValue = {
   channelProfiles: Record<number, ChannelProbeResult>
   recordings: RecordingFileInfo[]
   timers: RecordingTimer[]
+  autoRecRules: AutoRecRule[]
   systemStatus: SystemStatus | null
   appConfig: AppConfig | null
   taskErrorLog: TaskErrorLogEntry[]
@@ -34,6 +37,7 @@ export type AppContextValue = {
   reloadChannelProfiles: () => Promise<void>
   reloadRecordings: () => Promise<void>
   reloadTimers: () => Promise<void>
+  reloadAutoRecRules: () => Promise<void>
   reloadConfig: () => Promise<void>
   createTask: (payload: {
     channelId: number
@@ -44,6 +48,8 @@ export type AppContextValue = {
   stopTask: (id: number) => Promise<void>
   stopTasks: (ids: number[]) => Promise<void>
   updateTaskEndTime: (id: number, endTime: string) => Promise<boolean>
+  updateTaskTime: (id: number, startTime: string, endTime: string) => Promise<boolean>
+  followAutoRecTask: (id: number) => Promise<boolean>
   deleteTask: (id: number) => Promise<void>
   deleteTasks: (ids: number[]) => Promise<void>
   deleteRecordings: (fileNames: string[]) => Promise<RecordingFileDeleteResult | null>
@@ -54,6 +60,10 @@ export type AppContextValue = {
   createTimer: (payload: TimerUpsertPayload) => Promise<void>
   updateTimer: (id: number, payload: TimerUpsertPayload) => Promise<void>
   deleteTimer: (id: number) => Promise<void>
+  createAutoRecRule: (payload: AutoRecUpsertPayload) => Promise<void>
+  updateAutoRecRule: (id: number, payload: AutoRecUpsertPayload) => Promise<void>
+  deleteAutoRecRule: (id: number) => Promise<void>
+  syncAutoRecRules: () => Promise<void>
   updateConfig: (payload: UpdateConfigPayload) => Promise<void>
   getTaskMediaInfo: (id: number) => Promise<string>
   getRecordingMediaInfo: (filePath: string) => Promise<string>

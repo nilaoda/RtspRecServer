@@ -5,6 +5,12 @@ using RtspRecServer.Shared;
 
 namespace RtspRecServer.Server.Services;
 
+internal sealed record AutoRecTaskContext(
+    long RuleId,
+    string ProgramId,
+    DateTimeOffset ProgramStart,
+    DateTimeOffset ProgramEnd);
+
 public sealed class RecordingManager
 {
     private readonly RecordingTaskStore _taskStore;
@@ -78,6 +84,12 @@ public sealed class RecordingManager
     internal Task<RecordingTask> CreateTimerTaskAsync(RecordingTaskCreateRequest request, DateTimeOffset windowStart, CancellationToken cancellationToken) =>
         CreateTaskAsync(request, null, windowStart, cancellationToken);
 
+    internal Task<RecordingTask> CreateAutoRecTaskAsync(
+        RecordingTaskCreateRequest request,
+        AutoRecTaskContext autoRec,
+        CancellationToken cancellationToken) =>
+        CreateTaskAsync(request, null, null, cancellationToken, autoRec);
+
     public async Task<RecordingTask?> RetryTaskAsync(long id, CancellationToken cancellationToken)
     {
         var original = _taskStore.GetById(id);
@@ -95,7 +107,12 @@ public sealed class RecordingManager
         }, id, null, cancellationToken);
     }
 
-    private async Task<RecordingTask> CreateTaskAsync(RecordingTaskCreateRequest request, long? retryTaskId, DateTimeOffset? timerWindowStart, CancellationToken cancellationToken)
+    private async Task<RecordingTask> CreateTaskAsync(
+        RecordingTaskCreateRequest request,
+        long? retryTaskId,
+        DateTimeOffset? timerWindowStart,
+        CancellationToken cancellationToken,
+        AutoRecTaskContext? autoRec = null)
     {
         if (request.EndTime <= request.StartTime)
         {
@@ -118,15 +135,10 @@ public sealed class RecordingManager
         // 文件名和播放时间统一使用配置的业务时区（默认 Asia/Shanghai），
         // 避免服务端容器为 UTC 时，文件名/playseek 与界面时间相差 8 小时。
         var timeZone = _configurationService.GetTimeZone();
-        var startLocal = TimeZoneInfo.ConvertTime(request.StartTime, timeZone);
-        var endLocal = TimeZoneInfo.ConvertTime(request.EndTime, timeZone);
-        var suffix = isLive
-            ? $"{channel.Name}_{startLocal:yyyyMMddHHmmss}"
-            : $"{channel.Name}_{startLocal:yyyyMMddHHmmss}_{endLocal:yyyyMMddHHmmss}";
         var baseName = string.IsNullOrWhiteSpace(request.TaskName)
             ? (isLive ? "Live" : "Playback")
             : request.TaskName.Trim();
-        var taskName = $"{baseName}_{suffix}";
+        var taskName = BuildTaskName(baseName, channel.Name, isLive, request.StartTime, request.EndTime, timeZone);
 
         var task = new RecordingTask
         {
@@ -141,7 +153,11 @@ public sealed class RecordingManager
             Status = RecordingStatus.Pending,
             CreatedAt = DateTimeOffset.UtcNow,
             TimerId = request.TimerId,
-            TimerWindowStart = timerWindowStart
+            TimerWindowStart = timerWindowStart,
+            AutoRecRuleId = autoRec?.RuleId,
+            AutoRecProgramId = autoRec?.ProgramId,
+            AutoRecProgramStart = autoRec?.ProgramStart,
+            AutoRecProgramEnd = autoRec?.ProgramEnd
         };
 
         var prepared = task with { Url = isLive ? task.Url : RecordingUrlBuilder.Build(task, timeZone) };
@@ -350,6 +366,150 @@ public sealed class RecordingManager
         return update.Task is null ? null : await PublishEndTimeAsync(update.Task, update.Session, cancellationToken);
     }
 
+    /// <summary>手动调整任务开始/结束时间；自动录制任务会标记为不再跟随 EPG。</summary>
+    public async Task<RecordingTask?> UpdateTaskTimeAsync(
+        long id,
+        DateTimeOffset startTime,
+        DateTimeOffset endTime,
+        CancellationToken cancellationToken)
+    {
+        (RecordingTask? Task, RecordingSession? Session) update;
+        lock (_taskTransitionLock)
+        {
+            update = ChangeTaskTime(id, startTime, endTime, markAutoOverride: true);
+        }
+        return update.Task is null ? null : await PublishEndTimeAsync(update.Task, update.Session, cancellationToken);
+    }
+
+    /// <summary>EPG 同步更新尚未开始的自动任务时间，不改变手动调整标记。</summary>
+    internal async Task<RecordingTask?> UpdateAutoRecTaskTimeAsync(
+        long id,
+        DateTimeOffset startTime,
+        DateTimeOffset endTime,
+        CancellationToken cancellationToken)
+    {
+        (RecordingTask? Task, RecordingSession? Session) update;
+        lock (_taskTransitionLock)
+        {
+            update = ChangeTaskTime(id, startTime, endTime, markAutoOverride: false);
+        }
+        return update.Task is null ? null : await PublishEndTimeAsync(update.Task, update.Session, cancellationToken);
+    }
+
+    /// <summary>EPG 同步更新正在录制任务的结束时间，不改变手动调整标记。</summary>
+    internal async Task<RecordingTask?> UpdateAutoRecTaskEndTimeAsync(
+        long id,
+        DateTimeOffset endTime,
+        CancellationToken cancellationToken)
+    {
+        (RecordingTask? Task, RecordingSession? Session) update;
+        lock (_taskTransitionLock)
+        {
+            update = ChangeTaskEndTime(id, _ => endTime, false, markAutoOverride: false);
+        }
+        return update.Task is null ? null : await PublishEndTimeAsync(update.Task, update.Session, cancellationToken);
+    }
+
+    public async Task<RecordingTask?> ClearAutoRecOverrideAsync(long id, CancellationToken cancellationToken)
+    {
+        RecordingTask? updated;
+        lock (_taskTransitionLock)
+        {
+            updated = _taskStore.TryUpdate(id, current =>
+                current.AutoRecRuleId.HasValue && current.Status == RecordingStatus.Pending
+                    ? current with { AutoRecOverride = false }
+                    : null);
+        }
+
+        if (updated is null)
+        {
+            return null;
+        }
+
+        await _notifier.NotifyTaskUpdateAsync(ToDto(updated), cancellationToken);
+        return updated;
+    }
+
+    private (RecordingTask? Task, RecordingSession? Session) ChangeTaskTime(
+        long id,
+        DateTimeOffset startTime,
+        DateTimeOffset endTime,
+        bool markAutoOverride)
+    {
+        if (_activeSessions.TryGetValue(id, out var session) &&
+            (session.ScheduledStopRequested || session.ManualStopRequested))
+        {
+            throw new InvalidOperationException("任务正在停止，无法修改时间");
+        }
+
+        var updated = _taskStore.TryUpdate(id, current =>
+        {
+            if (current.Status != RecordingStatus.Pending)
+            {
+                throw new InvalidOperationException("仅等待中的任务支持修改开始时间");
+            }
+
+            if (endTime <= startTime)
+            {
+                throw new InvalidOperationException("结束时间必须大于开始时间");
+            }
+
+            if (current.IsLive && endTime <= DateTimeOffset.UtcNow)
+            {
+                throw new InvalidOperationException("结束时间必须晚于当前时间");
+            }
+
+            var channel = _configurationService.GetChannels().FirstOrDefault(item => item.Id == current.ChannelId)
+                ?? throw new InvalidOperationException("频道不存在");
+            var timeZone = _configurationService.GetTimeZone();
+            var baseName = string.IsNullOrWhiteSpace(current.DisplayName)
+                ? (current.IsLive ? "Live" : "Playback")
+                : current.DisplayName;
+            var taskName = BuildTaskName(baseName, channel.Name, current.IsLive, startTime, endTime, timeZone);
+            var next = current with
+            {
+                StartTime = startTime,
+                EndTime = endTime,
+                TaskName = taskName,
+                AutoRecOverride = current.AutoRecRuleId.HasValue
+                    ? (markAutoOverride || current.AutoRecOverride)
+                    : current.AutoRecOverride
+            };
+            return next with
+            {
+                Url = current.IsLive ? next.Url : RecordingUrlBuilder.Build(next, timeZone)
+            };
+        });
+
+        if (updated is not null)
+        {
+            session?.UpdateEndTime(updated.EndTime);
+        }
+        return (updated, session);
+    }
+
+    /// <summary>删除规则下尚未开始、且未被用户手动调整的自动任务。</summary>
+    public int RemovePendingAutoRecTasksByRule(long ruleId)
+    {
+        var removed = 0;
+        foreach (var task in _taskStore.GetAll().Where(t =>
+                     t.AutoRecRuleId == ruleId &&
+                     t.Status == RecordingStatus.Pending &&
+                     !t.AutoRecOverride))
+        {
+            if (DeleteTask(task.Id))
+            {
+                removed++;
+            }
+        }
+
+        if (removed > 0)
+        {
+            _logger.LogInformation("已清理自动录制规则 {RuleId} 预生成的 {Count} 个待录任务", ruleId, removed);
+        }
+        return removed;
+    }
+
     public async Task<RecordingTaskBulkResult> ExtendLiveTasksAsync(IReadOnlyCollection<long> taskIds, int minutes, CancellationToken cancellationToken)
     {
         if (minutes is not (5 or 15 or 30))
@@ -394,7 +554,10 @@ public sealed class RecordingManager
 
     // 调用方持有 _taskTransitionLock。
     private (RecordingTask? Task, RecordingSession? Session) ChangeTaskEndTime(
-        long id, Func<RecordingTask, DateTimeOffset> getEndTime, bool recordingOnly)
+        long id,
+        Func<RecordingTask, DateTimeOffset> getEndTime,
+        bool recordingOnly,
+        bool markAutoOverride = true)
     {
         if (_activeSessions.TryGetValue(id, out var session) &&
             (session.ScheduledStopRequested || session.ManualStopRequested))
@@ -430,7 +593,13 @@ public sealed class RecordingManager
                 throw new InvalidOperationException("结束时间必须晚于当前时间");
             }
 
-            return current with { EndTime = endTime };
+            return current with
+            {
+                EndTime = endTime,
+                AutoRecOverride = current.AutoRecRuleId.HasValue
+                    ? (markAutoOverride || current.AutoRecOverride)
+                    : current.AutoRecOverride
+            };
         });
 
         if (updated is not null)
@@ -955,6 +1124,21 @@ public sealed class RecordingManager
         return Path.GetFullPath(combined);
     }
 
+    private static string BuildTaskName(
+        string baseName,
+        string channelName,
+        bool isLive,
+        DateTimeOffset start,
+        DateTimeOffset end,
+        TimeZoneInfo timeZone)
+    {
+        var startLocal = TimeZoneInfo.ConvertTime(start, timeZone);
+        var suffix = isLive
+            ? $"{channelName}_{startLocal:yyyyMMddHHmmss}"
+            : $"{channelName}_{startLocal:yyyyMMddHHmmss}_{TimeZoneInfo.ConvertTime(end, timeZone):yyyyMMddHHmmss}";
+        return $"{baseName}_{suffix}";
+    }
+
     private static RecordingTaskDto ToDto(RecordingTask task)
     {
         return new RecordingTaskDto
@@ -976,7 +1160,12 @@ public sealed class RecordingManager
             PcrElapsedSeconds = task.PcrElapsedSeconds,
             TsCheck = task.TsCheck,
             TimerId = task.TimerId,
-            IsSkipped = task.IsSkipped
+            IsSkipped = task.IsSkipped,
+            AutoRecRuleId = task.AutoRecRuleId,
+            AutoRecProgramId = task.AutoRecProgramId,
+            AutoRecProgramStart = task.AutoRecProgramStart,
+            AutoRecProgramEnd = task.AutoRecProgramEnd,
+            AutoRecOverride = task.AutoRecOverride
         };
     }
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Loader2, Plus, Info, Download, Trash2, StopCircle, Ban, RefreshCw, CalendarClock, ChevronLeft, ChevronRight, FileText } from 'lucide-react'
+import { Loader2, Plus, Info, Download, Trash2, StopCircle, Ban, RefreshCw, CalendarClock, ChevronLeft, ChevronRight, FileText, Pencil, Sparkles } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { useAppContext } from '../../app/context'
@@ -139,6 +139,8 @@ type TaskDisplay = {
   bitrateDisplay: string
   showInfoActions: boolean
   canEditEndTime: boolean
+  canEditTaskTime: boolean
+  canFollowAutoRec: boolean
   canRetry: boolean
 }
 
@@ -194,6 +196,8 @@ const getTaskDisplay = (task: RecordingTaskDto, nowMs: number): TaskDisplay => {
     bitrateDisplay,
     showInfoActions: ['Completed', 'Failed', 'Stopped'].includes(normalizedStatus),
     canEditEndTime: task.isLive && (normalizedStatus === 'Pending' || normalizedStatus === 'Recording'),
+    canEditTaskTime: task.autoRecRuleId != null && normalizedStatus === 'Pending',
+    canFollowAutoRec: task.autoRecRuleId != null && task.autoRecOverride === true && normalizedStatus === 'Pending',
     canRetry: normalizedStatus === 'Failed' || normalizedStatus === 'Stopped',
   }
 }
@@ -273,7 +277,7 @@ const TaskProgress = ({
 )
 
 const TasksPage = () => {
-  const { tasks, channels, reloadTasks, stopTask, stopTasks, updateTaskEndTime, deleteTask, deleteTasks, getTaskMediaInfo, totalBitrateKbps } = useAppContext()
+  const { tasks, channels, autoRecRules, reloadTasks, stopTask, stopTasks, updateTaskEndTime, updateTaskTime, followAutoRecTask, deleteTask, deleteTasks, getTaskMediaInfo, totalBitrateKbps } = useAppContext()
   const now = useNow()
   const [searchParams, setSearchParams] = useSearchParams()
   const linkedTaskId = searchParams.get('task')
@@ -431,6 +435,10 @@ const TasksPage = () => {
   const [endTimeEditOpen, setEndTimeEditOpen] = useState<{ isOpen: boolean; taskId: number | null }>({ isOpen: false, taskId: null })
   const [editingEndTime, setEditingEndTime] = useState<Date | undefined>(undefined)
   const [savingEndTime, setSavingEndTime] = useState(false)
+  const [timeEditTask, setTimeEditTask] = useState<RecordingTaskDto | null>(null)
+  const [editingTaskStart, setEditingTaskStart] = useState<Date | undefined>(undefined)
+  const [editingTaskEnd, setEditingTaskEnd] = useState<Date | undefined>(undefined)
+  const [savingTaskTime, setSavingTaskTime] = useState(false)
 
   const openRetry = (task: RecordingTaskDto) => {
     if (task.isLive && parseTaskTime(task.endTime) <= now.getTime()) {
@@ -523,6 +531,42 @@ const TasksPage = () => {
     setEndTimeEditOpen({ isOpen: true, taskId: id })
   }, [])
 
+  const openTaskTimeEditor = useCallback((task: RecordingTaskDto) => {
+    setTimeEditTask(task)
+    setEditingTaskStart(new Date(task.startTime))
+    setEditingTaskEnd(new Date(task.endTime))
+  }, [])
+
+  const onSaveTaskTime = async () => {
+    if (!timeEditTask || !editingTaskStart || !editingTaskEnd || savingTaskTime) return
+    if (editingTaskEnd.getTime() <= editingTaskStart.getTime()) {
+      toast.error('结束时间必须晚于开始时间')
+      return
+    }
+    if (editingTaskEnd.getTime() <= Date.now()) {
+      toast.error('结束时间必须晚于当前时间')
+      return
+    }
+
+    setSavingTaskTime(true)
+    try {
+      const saved = await updateTaskTime(
+        timeEditTask.id,
+        toLocalIsoString(editingTaskStart),
+        toLocalIsoString(editingTaskEnd),
+      )
+      if (saved) {
+        setTimeEditTask(null)
+      }
+    } finally {
+      setSavingTaskTime(false)
+    }
+  }
+
+  const onFollowAutoRec = async (task: RecordingTaskDto) => {
+    await followAutoRecTask(task.id)
+  }
+
   const onSaveEndTime = async () => {
     if (!endTimeEditOpen.taskId || !editingEndTime || savingEndTime) {
       return
@@ -592,9 +636,33 @@ const TasksPage = () => {
   }
 
   const renderMobileActions = (task: RecordingTaskDto, display: TaskDisplay) => {
-    const { normalizedStatus, showInfoActions, canEditEndTime, canRetry } = display
+    const { normalizedStatus, showInfoActions, canEditEndTime, canEditTaskTime, canFollowAutoRec, canRetry } = display
     return (
       <div className="flex shrink-0 items-center gap-1">
+        {canEditTaskTime && (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-8 w-8"
+            onClick={() => openTaskTimeEditor(task)}
+            aria-label="编辑任务时间"
+            title="编辑开始/结束时间"
+          >
+            <Pencil className="h-4 w-4" />
+          </Button>
+        )}
+        {canFollowAutoRec && (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-8 w-8"
+            onClick={() => void onFollowAutoRec(task)}
+            aria-label="恢复跟随节目表"
+            title="恢复跟随节目表"
+          >
+            <RefreshCw className="h-4 w-4" />
+          </Button>
+        )}
         {canEditEndTime && (
           <Button
             variant="ghost"
@@ -858,9 +926,12 @@ const TasksPage = () => {
                                 bitrateDisplay,
                                 showInfoActions,
                                 canEditEndTime,
+                                canEditTaskTime,
+                                canFollowAutoRec,
                                 canRetry,
                             } = getTaskDisplay(task, now.getTime())
                             const channel = channels.find((item) => item.id === task.channelId)
+                            const autoRecRule = autoRecRules.find((rule) => rule.id === task.autoRecRuleId)
                             const selected = selectedTaskIds.has(task.id)
 
                             return (
@@ -883,6 +954,17 @@ const TasksPage = () => {
                                         <div className="font-medium truncate max-w-full" title={task.displayName || '--'}>
                                             {task.displayName || '--'}
                                         </div>
+                                        {task.autoRecRuleId != null && (
+                                            <div className="mt-1 flex flex-wrap gap-1">
+                                                <Badge variant="outline" className="gap-1 px-1 py-0 text-[10px]">
+                                                    <Sparkles className="h-2.5 w-2.5" />
+                                                    自动{autoRecRule ? ` · ${autoRecRule.name}` : ''}
+                                                </Badge>
+                                                {task.autoRecOverride && (
+                                                    <Badge variant="secondary" className="px-1 py-0 text-[10px]">已手动调整</Badge>
+                                                )}
+                                            </div>
+                                        )}
                                     </TableCell>
                                     <TableCell>
                                         <div className="flex min-w-0 flex-col gap-0.5 text-sm text-muted-foreground" title={`${task.channelId} - ${task.channelName}`}>
@@ -1012,6 +1094,46 @@ const TasksPage = () => {
                                                         </TooltipTrigger>
                                                         <TooltipContent>
                                                             <p>修改结束时间</p>
+                                                        </TooltipContent>
+                                                    </Tooltip>
+                                                </TooltipProvider>
+                                            )}
+                                            {canEditTaskTime && (
+                                                <TooltipProvider>
+                                                    <Tooltip>
+                                                        <TooltipTrigger asChild>
+                                                            <Button
+                                                                variant="ghost"
+                                                                size="icon"
+                                                                className="h-8 w-8"
+                                                                onClick={() => openTaskTimeEditor(task)}
+                                                            >
+                                                                <Pencil className="h-4 w-4" />
+                                                                <span className="sr-only">编辑任务时间</span>
+                                                            </Button>
+                                                        </TooltipTrigger>
+                                                        <TooltipContent>
+                                                            <p>编辑开始/结束时间</p>
+                                                        </TooltipContent>
+                                                    </Tooltip>
+                                                </TooltipProvider>
+                                            )}
+                                            {canFollowAutoRec && (
+                                                <TooltipProvider>
+                                                    <Tooltip>
+                                                        <TooltipTrigger asChild>
+                                                            <Button
+                                                                variant="ghost"
+                                                                size="icon"
+                                                                className="h-8 w-8"
+                                                                onClick={() => void onFollowAutoRec(task)}
+                                                            >
+                                                                <RefreshCw className="h-4 w-4" />
+                                                                <span className="sr-only">恢复跟随节目表</span>
+                                                            </Button>
+                                                        </TooltipTrigger>
+                                                        <TooltipContent>
+                                                            <p>恢复跟随节目表</p>
                                                         </TooltipContent>
                                                     </Tooltip>
                                                 </TooltipProvider>
@@ -1149,6 +1271,7 @@ const TasksPage = () => {
                   const display = getTaskDisplay(task, now.getTime())
                   const normalizedStatus = display.normalizedStatus
                   const channel = channels.find((item) => item.id === task.channelId)
+                  const autoRecRule = autoRecRules.find((rule) => rule.id === task.autoRecRuleId)
                   const selected = selectedTaskIds.has(task.id)
                   return (
                     <div key={task.id} className={cn("space-y-3 p-4", selected && "bg-primary/5")}>
@@ -1168,6 +1291,17 @@ const TasksPage = () => {
                                 {task.displayName || '--'}
                               </span>
                             </div>
+                            {task.autoRecRuleId != null && (
+                              <div className="flex flex-wrap gap-1">
+                                <Badge variant="outline" className="gap-1 px-1 py-0 text-[10px]">
+                                  <Sparkles className="h-2.5 w-2.5" />
+                                  自动{autoRecRule ? ` · ${autoRecRule.name}` : ''}
+                                </Badge>
+                                {task.autoRecOverride && (
+                                  <Badge variant="secondary" className="px-1 py-0 text-[10px]">已手动调整</Badge>
+                                )}
+                              </div>
+                            )}
                             <TaskStatusDetail task={task} status={normalizedStatus} runtime={runtime} onViewFailure={onViewFailure} />
                             <div className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
                               <span className="truncate">{task.channelId} - {task.channelName}</span>
@@ -1450,6 +1584,37 @@ const TasksPage = () => {
           initialValues={{ channelId: rescheduleTask.channelId, taskName: rescheduleTask.displayName }}
         />
       )}
+      <Dialog open={timeEditTask != null} onOpenChange={(open) => !open && setTimeEditTask(null)}>
+        <DialogContent className="max-h-[90dvh] max-w-[calc(100vw-2rem)] overflow-y-auto sm:max-w-[460px]">
+          <DialogHeader>
+            <DialogTitle>编辑任务时间</DialogTitle>
+            <DialogDescription>
+              {timeEditTask?.autoRecRuleId
+                ? '手动调整后，该任务不再跟随节目表变化；可稍后恢复跟随。'
+                : '修改任务的开始和结束时间。'}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-1">
+              <div className="text-sm font-medium">开始时间</div>
+              <DateTimePicker date={editingTaskStart} setDate={setEditingTaskStart} />
+            </div>
+            <div className="space-y-1">
+              <div className="text-sm font-medium">结束时间</div>
+              <DateTimePicker date={editingTaskEnd} setDate={setEditingTaskEnd} />
+            </div>
+            <DialogFooter className="gap-2 sm:gap-0">
+              <Button type="button" variant="outline" onClick={() => setTimeEditTask(null)}>
+                取消
+              </Button>
+              <Button type="button" onClick={() => void onSaveTaskTime()} disabled={savingTaskTime}>
+                {savingTaskTime ? '保存中…' : '保存'}
+              </Button>
+            </DialogFooter>
+          </div>
+        </DialogContent>
+      </Dialog>
+
       <TsCheckDialog
         task={tsDialogTask}
         onOpenChange={(open) => {

@@ -1,6 +1,8 @@
 import { toast } from 'sonner'
 import type {
   AppConfig,
+  AutoRecRule,
+  AutoRecUpsertPayload,
   BulkTaskResult,
   ChannelBulkEditItem,
   ChannelBulkEditResult,
@@ -153,6 +155,16 @@ export const updateTaskEndTime = (id: number, endTime: string) =>
     body: JSON.stringify({ endTime }),
   })
 
+export const updateTaskTime = (id: number, startTime: string, endTime: string) =>
+  fetchJson<RecordingTaskDto>(`/api/tasks/${id}/time`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ startTime, endTime }),
+  })
+
+export const followAutoRecTask = (id: number) =>
+  fetchJson<RecordingTaskDto>(`/api/tasks/${id}/auto-rec/follow`, { method: 'POST' })
+
 export const deleteTask = (id: number) =>
   fetchJson<{ message: string }>(`/api/tasks/${id}`, { method: 'DELETE' })
 
@@ -191,6 +203,30 @@ export const updateTimer = (id: number, payload: TimerUpsertPayload) =>
 
 export const deleteTimer = (id: number) =>
   fetchJson<{ message: string }>(`/api/timers/${id}`, { method: 'DELETE' })
+
+// ---- EPG 自动录制规则 ----
+
+export const getAutoRecRules = () => fetchJson<AutoRecRule[]>('/api/autorec', { silent: true })
+
+export const createAutoRecRule = (payload: AutoRecUpsertPayload) =>
+  fetchJson<AutoRecRule>('/api/autorec', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+
+export const updateAutoRecRule = (id: number, payload: AutoRecUpsertPayload) =>
+  fetchJson<AutoRecRule>(`/api/autorec/${id}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+
+export const deleteAutoRecRule = (id: number) =>
+  fetchJson<{ message: string }>(`/api/autorec/${id}`, { method: 'DELETE' })
+
+export const syncAutoRecRules = () =>
+  fetchJson<{ message: string }>('/api/autorec/sync', { method: 'POST' })
 
 export const getChannels = () => fetchJson<ChannelConfig[]>('/api/channels', { silent: true })
 

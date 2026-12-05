@@ -7,18 +7,22 @@ public sealed class RecordingBackgroundService : BackgroundService
     private readonly RecordingManager _manager;
     private readonly ConfigurationService _configurationService;
     private readonly RecordingTimerService _timerService;
+    private readonly AutoRecService _autoRecService;
     private readonly WebSocketConnectionManager _connections;
     private readonly UpdateCheckState _updateCheckState;
     private readonly ILogger<RecordingBackgroundService> _logger;
 
     // 磁盘检查间隔：每 5 秒检查一次
     private int _diskCheckCounter = 0;
+    private int _autoRecCounter = 0;
     private const int DiskCheckIntervalSeconds = 5;
+    private const int AutoRecIntervalSeconds = 30;
 
     public RecordingBackgroundService(
         RecordingManager manager,
         ConfigurationService configurationService,
         RecordingTimerService timerService,
+        AutoRecService autoRecService,
         WebSocketConnectionManager connections,
         UpdateCheckState updateCheckState,
         ILogger<RecordingBackgroundService> logger)
@@ -26,6 +30,7 @@ public sealed class RecordingBackgroundService : BackgroundService
         _manager = manager;
         _configurationService = configurationService;
         _timerService = timerService;
+        _autoRecService = autoRecService;
         _connections = connections;
         _updateCheckState = updateCheckState;
         _logger = logger;
@@ -48,6 +53,28 @@ public sealed class RecordingBackgroundService : BackgroundService
 
                 // 扫描定时规则，命中窗口则自动生成录制任务
                 await _timerService.ScanAndGenerateAsync(now, stoppingToken);
+
+                // EPG 自动录制：节目级匹配比定时窗口重，降低到 30 秒一次。
+                if (++_autoRecCounter >= AutoRecIntervalSeconds)
+                {
+                    _autoRecCounter = 0;
+                    // EPG 首次加载可能触发网络刷新，不能阻塞录制调度循环。
+                    _ = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            await _autoRecService.ScanAndSyncAsync(now, stoppingToken);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            // 应用停止
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger.LogError(ex, "自动录制同步失败");
+                        }
+                    }, stoppingToken);
+                }
 
                 var tasks = _manager.GetAllTasks();
                 _logger.LogDebug("录制调度循环开始，当前任务数: {TaskCount}", tasks.Count);
