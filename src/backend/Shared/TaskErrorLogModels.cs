@@ -13,6 +13,8 @@ public sealed record TaskErrorLogEntry
     public string Message { get; init; } = string.Empty;
     /// <summary>去掉时间/次数前缀后的异常身份，用于短时间合并</summary>
     public string Identity { get; init; } = string.Empty;
+    /// <summary>异常实际发生时间；未知时回退到日志记录时间。</summary>
+    public DateTimeOffset? OccurredAt { get; init; }
     public DateTimeOffset Timestamp { get; init; }
 }
 

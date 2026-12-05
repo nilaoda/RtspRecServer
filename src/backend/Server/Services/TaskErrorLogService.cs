@@ -87,7 +87,7 @@ public sealed class TaskErrorLogService
             var warningDelta = currentCheck.WarningCount - (previous?.TsCheck?.WarningCount ?? 0);
             if (previous?.TsCheck is null || errorDelta > 0 || warningDelta > 0)
             {
-                AppendOrMerge(current, errorDelta > 0 ? "error" : "warning", lastEvent);
+                AppendOrMerge(current, errorDelta > 0 ? "error" : "warning", lastEvent, GetEventOccurredAt(currentCheck));
             }
         }
 
@@ -97,11 +97,22 @@ public sealed class TaskErrorLogService
              previous.Status != RecordingStatus.Failed ||
              !string.Equals(previous.ErrorMessage, current.ErrorMessage, StringComparison.Ordinal)))
         {
-            AppendOrMerge(current, "error", $"失败：{current.ErrorMessage}");
+            AppendOrMerge(current, "error", $"失败：{current.ErrorMessage}", current.FinishedAt ?? _clock());
         }
     }
 
-    private void AppendOrMerge(RecordingTask task, string severity, string message)
+    private static DateTimeOffset? GetEventOccurredAt(TsCheckSummary? check)
+    {
+        if (check?.DataStartedAt is { } dataStartedAt &&
+            check.LastEventDetails is { TimeSeconds: { } seconds, IsRelativeTime: true })
+        {
+            return dataStartedAt.AddSeconds(Math.Max(0, seconds));
+        }
+
+        return null;
+    }
+
+    private void AppendOrMerge(RecordingTask task, string severity, string message, DateTimeOffset? occurredAt = null)
     {
         TaskErrorLogMessage? outbound;
         lock (_sync)
@@ -120,6 +131,7 @@ public sealed class TaskErrorLogService
                 {
                     Revision = ++_nextRevision,
                     Timestamp = now,
+                    OccurredAt = occurredAt ?? last.OccurredAt,
                     Message = message,
                     Severity = severity == "error" ? "error" : last.Severity,
                     TaskName = taskName,
@@ -151,6 +163,7 @@ public sealed class TaskErrorLogService
                     Severity = severity,
                     Message = message,
                     Identity = identity,
+                    OccurredAt = occurredAt,
                     Timestamp = now
                 };
                 _entries.Add(entry);

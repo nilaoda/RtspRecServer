@@ -17,6 +17,13 @@ public class TaskErrorLogServiceTests
             new TsCheckSummary
             {
                 LastEvent = "19:00:00 / 00:00:01.000* 连续计数缺口 (PID 0x0101)",
+                DataStartedAt = DateTimeOffset.Parse("2026-11-16T19:00:00+08:00"),
+                LastEventDetails = new TsCheckAnomalyEvent
+                {
+                    TimeSeconds = 1,
+                    IsRelativeTime = true,
+                    Text = "00:00:01.000* 连续计数缺口 (PID 0x0101)"
+                },
                 ErrorCount = 1
             });
         service.RecordTaskChange(null, first);
@@ -27,6 +34,13 @@ public class TaskErrorLogServiceTests
             new TsCheckSummary
             {
                 LastEvent = "19:00:01 / 00:00:02.000* ×3 连续计数缺口 (PID 0x0101)",
+                DataStartedAt = DateTimeOffset.Parse("2026-11-16T19:00:00+08:00"),
+                LastEventDetails = new TsCheckAnomalyEvent
+                {
+                    TimeSeconds = 2,
+                    IsRelativeTime = true,
+                    Text = "00:00:02.000* ×3 连续计数缺口 (PID 0x0101)"
+                },
                 ErrorCount = 3
             });
         service.RecordTaskChange(first, second);
@@ -37,6 +51,9 @@ public class TaskErrorLogServiceTests
         Assert.Contains("×3", snapshot.Entries[0].Message);
         Assert.Equal("error", snapshot.Entries[0].Severity);
         Assert.Equal(2, snapshot.Entries[0].Revision);
+        Assert.Equal(
+            DateTimeOffset.Parse("2026-11-16T19:00:02+08:00"),
+            snapshot.Entries[0].OccurredAt);
         Assert.Equal(2, notifier.Messages.Count);
     }
 

@@ -271,6 +271,7 @@ export type TaskErrorLogEntry = {
   severity: 'error' | 'warning'
   message: string
   identity: string
+  occurredAt?: string | null
   timestamp: string
 }
 

@@ -22,6 +22,7 @@ type LogGroup = {
   errorCount: number
   warningCount: number
   latestAt: number
+  latestOccurredAt: number
 }
 
 const pad = (value: number) => String(value).padStart(2, '0')
@@ -98,6 +99,10 @@ const TaskErrorLogPanel = () => {
       const latestEntry = sorted[0]
       const errorCount = entries.filter((entry) => entry.severity === 'error').length
       const warningCount = entries.length - errorCount
+      const latestOccurredAt = sorted.reduce((latest, entry) => {
+        const value = entry.occurredAt ? new Date(entry.occurredAt).getTime() : Number.NaN
+        return Number.isFinite(value) ? Math.max(latest, value) : latest
+      }, 0)
       result.push({
         taskId,
         taskName: latestEntry.taskName || latestEntry.channelName || `任务 ${taskId}`,
@@ -108,6 +113,7 @@ const TaskErrorLogPanel = () => {
         errorCount,
         warningCount,
         latestAt: new Date(latestEntry.timestamp).getTime(),
+        latestOccurredAt,
       })
     }
 
@@ -125,6 +131,7 @@ const TaskErrorLogPanel = () => {
         errorCount: 0,
         warningCount: 0,
         latestAt: task.startedAt ? new Date(task.startedAt).getTime() : 0,
+        latestOccurredAt: 0,
       })
     }
 
@@ -141,6 +148,8 @@ const TaskErrorLogPanel = () => {
   const errorGroups = groups.filter((group) => group.severity === 'error').length
   const warningGroups = groups.filter((group) => group.severity === 'warning').length
   const totalEntries = taskErrorLog.length
+  const latestOccurredAt = groups.reduce((latest, group) => Math.max(latest, group.latestOccurredAt), 0)
+  const latestPanelAt = latestOccurredAt || groups.reduce((latest, group) => Math.max(latest, group.latestAt), 0)
 
   const toggleExpanded = useCallback(() => setExpanded((value) => !value), [])
 
@@ -243,6 +252,14 @@ const TaskErrorLogPanel = () => {
               </>
             )}
             {totalEntries > 0 && <span className="ml-1.5 hidden sm:inline">共 {totalEntries} 条</span>}
+            {totalEntries > 0 && latestPanelAt > 0 && (
+              <span
+                className="ml-1.5 shrink-0 text-[10px] tabular-nums text-muted-foreground"
+                title={latestOccurredAt > 0 ? '最近异常发生时间' : '最近日志时间'}
+              >
+                {formatClock(latestPanelAt)}
+              </span>
+            )}
           </span>
         </button>
         <Button
@@ -278,6 +295,7 @@ const TaskErrorLogPanel = () => {
           ) : (
             groups.map((group) => {
               const collapsed = collapsedGroups.has(group.taskId)
+              const latestTime = group.latestOccurredAt || group.latestAt
               return (
                 <div key={group.taskId} className="border-b border-border/60 last:border-b-0">
                   <button
@@ -308,9 +326,12 @@ const TaskErrorLogPanel = () => {
                           正常
                         </span>
                       )}
-                      {group.latestAt > 0 && (
-                        <span className="hidden text-[10px] tabular-nums text-muted-foreground sm:inline">
-                          {formatClock(group.latestAt)}
+                      {latestTime > 0 && (
+                        <span
+                          className="shrink-0 text-[10px] tabular-nums text-muted-foreground"
+                          title={group.latestOccurredAt > 0 ? '最近异常发生时间' : '最近日志时间'}
+                        >
+                          {formatClock(latestTime)}
                         </span>
                       )}
                       <ChevronDown
@@ -338,11 +359,15 @@ const TaskErrorLogPanel = () => {
                               lineClass(entry.severity),
                             )}
                           >
-                            {!hasOwnTimePrefix(entry.message) && (
+                            {entry.occurredAt ? (
+                              <span className="shrink-0 text-muted-foreground">
+                                {formatClock(entry.occurredAt)}
+                              </span>
+                            ) : !hasOwnTimePrefix(entry.message) ? (
                               <span className="shrink-0 text-muted-foreground">
                                 {formatClock(entry.timestamp)}
                               </span>
-                            )}
+                            ) : null}
                             <span>{entry.message}</span>
                           </div>
                         ))
