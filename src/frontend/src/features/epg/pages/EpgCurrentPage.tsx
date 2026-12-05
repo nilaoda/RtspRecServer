@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useVirtualizer } from '@tanstack/react-virtual'
 import { useNavigate } from 'react-router-dom'
 import { CalendarX, List, Search } from 'lucide-react'
 import { useAppContext } from '../../../app/context'
@@ -14,8 +15,6 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-
-const COLUMN_WIDTH = 'w-[240px] sm:w-[264px]'
 
 type GridProgram = {
   start: Date
@@ -118,6 +117,144 @@ const ProgramCell = memo(function ProgramCell({
   )
 })
 
+type ChannelMatch = { channel: { id: number }; catchup: boolean }
+
+type ChannelColumnProps = {
+  col: GridColumn
+  index: number
+  width: number
+  displayDay: string
+  now: number
+  searching: boolean
+  query: string
+  viewDate: string | null
+  reservedProgramIds: Set<string>
+  matched?: ChannelMatch
+  highlighted: boolean
+  focusProgramId?: string | null
+  onFocusHandled: () => void
+  onNavigate: (channelId: string) => void
+}
+
+// 每个频道列独立挂载/滚动；横向虚拟化后，只有可视区附近的列会渲染。
+const ChannelColumn = memo(function ChannelColumn({
+  col,
+  index,
+  width,
+  displayDay,
+  now,
+  searching,
+  query,
+  viewDate,
+  reservedProgramIds,
+  matched,
+  highlighted,
+  focusProgramId,
+  onFocusHandled,
+  onNavigate,
+}: ChannelColumnProps) {
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const dayPrograms = useMemo(
+    () => col.programs.filter((p) => dayKey(p.start) === displayDay),
+    [col.programs, displayDay],
+  )
+  const currentIdx = useMemo(
+    () => (viewDate ? -1 : dayPrograms.findIndex((p) => p.start.getTime() <= now && now < p.end.getTime())),
+    [dayPrograms, now, viewDate],
+  )
+
+  // 切换日期时先回到列顶部，避免复用列时沿用上一天的滚动位置。
+  useEffect(() => {
+    if (bodyRef.current) bodyRef.current.scrollTop = 0
+  }, [displayDay])
+
+  // 列挂载或当前节目变化时，只滚动这一列到正在播出的节目。
+  useEffect(() => {
+    if (viewDate || searching) return
+    const body = bodyRef.current
+    const current = body?.querySelector('[data-current="true"]') as HTMLElement | null
+    if (!body || !current) return
+    const nodeTop = current.getBoundingClientRect().top - body.getBoundingClientRect().top
+    body.scrollTop += nodeTop - body.clientHeight / 2
+  }, [currentIdx, displayDay, searching, viewDate])
+
+  // 跨天结果跳转时，等目标列挂载后滚动到对应节目。
+  useEffect(() => {
+    if (!focusProgramId) return
+    const body = bodyRef.current
+    const node = body?.querySelector(
+      `[data-program-id="${CSS.escape(focusProgramId)}"]`,
+    ) as HTMLElement | null
+    if (!body || !node) return
+    const nodeTop = node.getBoundingClientRect().top - body.getBoundingClientRect().top
+    body.scrollTop += nodeTop - body.clientHeight / 2
+    onFocusHandled()
+  }, [displayDay, focusProgramId, onFocusHandled])
+
+  return (
+    <div className="flex h-full flex-col" style={{ width }}>
+      <button
+        type="button"
+        data-channel-header={col.channelId}
+        onClick={() => onNavigate(col.channelId)}
+        title="打开频道节目表"
+        className={cn(
+          'flex flex-none items-center gap-2 border-b-2 border-border bg-background px-3 py-2 text-left hover:bg-muted/30',
+          index > 0 && 'border-l border-border/60',
+          highlighted && 'bg-primary/15 ring-1 ring-inset ring-primary/60',
+        )}
+      >
+        {col.iconUrl ? (
+          <img src={col.iconUrl} alt="" className="h-7 w-7 flex-none rounded-md object-contain" />
+        ) : (
+          <span className="flex h-7 w-7 flex-none items-center justify-center rounded-md bg-muted text-xs font-semibold text-muted-foreground">
+            {col.channelName.charAt(0)}
+          </span>
+        )}
+        <span className="truncate text-sm font-semibold" title={col.channelName}>{col.channelName}</span>
+      </button>
+
+      <div
+        ref={bodyRef}
+        data-channel-col={col.channelId}
+        className={cn(
+          'min-h-0 flex-1 overflow-y-auto px-1.5 py-2',
+          index > 0 && 'border-l border-border/60',
+        )}
+      >
+        {dayPrograms.length === 0 ? (
+          <div className="px-2 py-1.5 text-xs text-muted-foreground">暂无节目信息</div>
+        ) : (
+          dayPrograms.map((p, programIndex) => {
+            const isCurrent = programIndex === currentIdx && !viewDate
+            const isPast = p.end.getTime() <= now
+            const isMatch = searching && p.program.title.toLowerCase().includes(query)
+            // 回看预填只在匹配频道支持回放时提供；未来节目直接预填匹配频道
+            const prefillChannelId =
+              matched == null
+                ? undefined
+                : isPast && !matched.catchup
+                  ? undefined
+                  : matched.channel.id
+            return (
+              <ProgramCell
+                key={p.program.id}
+                p={p}
+                isCurrent={isCurrent}
+                isPast={isPast}
+                searching={searching}
+                isMatch={isMatch}
+                reserved={reservedProgramIds.has(p.program.id)}
+                prefillChannelId={prefillChannelId}
+              />
+            )
+          })
+        )}
+      </div>
+    </div>
+  )
+})
+
 export default function EpgCurrentPage() {
   const { channels, tasks } = useAppContext()
   const now = useCoarseNow(15000).getTime()
@@ -135,6 +272,30 @@ export default function EpgCurrentPage() {
   const [viewDate, setViewDate] = useState<string | null>(null)
   const [crossOpen, setCrossOpen] = useState(false)
   const [pendingFocus, setPendingFocus] = useState<{ channelId: string; programId: string } | null>(null)
+  const [columnWidth, setColumnWidth] = useState(() =>
+    typeof window !== 'undefined' && window.matchMedia('(min-width: 640px)').matches ? 264 : 240,
+  )
+
+  useEffect(() => {
+    const media = window.matchMedia('(min-width: 640px)')
+    const update = () => setColumnWidth(media.matches ? 264 : 240)
+    update()
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [])
+
+  const columnVirtualizer = useVirtualizer({
+    count: columns.length,
+    getScrollElement: () => scrollRef.current,
+    horizontal: true,
+    estimateSize: () => columnWidth,
+    overscan: 2,
+    getItemKey: (index) => columns[index]?.channelId ?? index,
+  })
+
+  useEffect(() => {
+    columnVirtualizer.measure()
+  }, [columnWidth, columns.length, columnVirtualizer])
 
   const load = useCallback(async () => {
     try {
@@ -268,41 +429,18 @@ export default function EpgCurrentPage() {
     if (!searching && viewDate) setViewDate(null)
   }, [searching, viewDate])
 
-  // 跨天结果点击后：等网格切到对应日期渲染，再把该节目滚动到列中心
+  const handleFocusHandled = useCallback(() => setPendingFocus(null), [])
+
+  // 跨天结果点击后：先把目标频道列滚入可视区；节目定位由该列组件在挂载后完成。
   useEffect(() => {
     if (!pendingFocus || !viewDate) return
-    // 直接在 effect 内滚动：DOM 已提交可同步测量；不能用 rAF，后台标签页不会触发导致跳转失效
-    const header = scrollRef.current?.querySelector(
-      `[data-channel-header="${pendingFocus.channelId}"]`,
-    ) as HTMLElement | null
-    if (header) scrollRef.current!.scrollLeft = Math.max(0, header.offsetLeft - 8)
-
-    const col = scrollRef.current?.querySelector(
-      `[data-channel-col="${CSS.escape(pendingFocus.channelId)}"]`,
-    )
-    const node = col?.querySelector(`[data-program-id="${pendingFocus.programId}"]`)
-    if (col && node) {
-      const nodeTop = node.getBoundingClientRect().top - col.getBoundingClientRect().top
-      col.scrollTop += nodeTop - col.clientHeight / 2
-      setHighlightId(pendingFocus.channelId)
-      window.setTimeout(() => setHighlightId((v) => (v === pendingFocus.channelId ? null : v)), 2200)
+    const index = columns.findIndex((col) => col.channelId === pendingFocus.channelId)
+    if (index < 0) {
+      setPendingFocus(null)
+      return
     }
-    setPendingFocus(null)
-  }, [pendingFocus, viewDate, columns])
-
-  // 数据就绪后，把每列滚动到当前正在播出的节目位置（仅列内纵向滚动）
-  useEffect(() => {
-    if (columns.length === 0 || totalPrograms === 0 || searching) return
-    // 直接触发（后台标签页 rAF 不触发会让定位失效）
-    scrollRef.current
-      ?.querySelectorAll('[data-current="true"]')
-      .forEach((node) => {
-        const column = node.closest('[data-channel-col]')
-        if (!column) return
-        const nodeTop = node.getBoundingClientRect().top - column.getBoundingClientRect().top
-        column.scrollTop += nodeTop - column.clientHeight / 2
-      })
-  }, [columns, totalPrograms, searching])
+    columnVirtualizer.scrollToIndex(index, { align: 'start' })
+  }, [pendingFocus, viewDate, columns, columnVirtualizer])
 
   // 左右翻页箭头：滚到头自动隐藏
   const updateArrows = useCallback(() => {
@@ -328,16 +466,19 @@ export default function EpgCurrentPage() {
     el?.scrollBy({ left: direction * (el.clientWidth - 120), behavior: 'smooth' })
   }
 
-  // 频道索引跳转：瞬时定位（64 列的重渲染会阻塞平滑滚动动画，导致停在半路）
+  const navigateToChannel = useCallback(
+    (channelId: string) => navigate(`/epg/channels/${channelId}`),
+    [navigate],
+  )
+
+  // 频道索引跳转：直接滚动虚拟列表到目标索引，目标列会在渲染后挂载。
   const jumpToChannel = useCallback((channelId: string) => {
-    const el = scrollRef.current
-    if (!el) return
-    const header = el.querySelector(`[data-channel-header="${channelId}"]`) as HTMLElement | null
-    if (!header) return
-    el.scrollTo({ left: Math.max(0, header.offsetLeft - 8) })
+    const index = columns.findIndex((col) => col.channelId === channelId)
+    if (index < 0) return
+    columnVirtualizer.scrollToIndex(index, { align: 'start' })
     setHighlightId(channelId)
     window.setTimeout(() => setHighlightId((value) => (value === channelId ? null : value)), 2200)
-  }, [])
+  }, [columns, columnVirtualizer])
 
   if (loading && columns.length === 0) {
     return <Loading tip="正在加载节目表..." />
@@ -394,6 +535,8 @@ export default function EpgCurrentPage() {
                       setCrossOpen(false)
                       setViewDate(m.day)
                       setPendingFocus({ channelId: m.channelId, programId: m.program.id })
+                      setHighlightId(m.channelId)
+                      window.setTimeout(() => setHighlightId((v) => (v === m.channelId ? null : v)), 2200)
                     }}
                     className="flex w-full flex-col gap-0.5 rounded-md px-2 py-1.5 text-left hover:bg-muted/40"
                   >
@@ -478,85 +621,39 @@ export default function EpgCurrentPage() {
           onScroll={updateArrows}
           className="relative h-full min-h-0 flex-1 overflow-x-auto overflow-y-hidden"
         >
-          <div className="flex h-full min-w-max flex-col">
-            <div className="z-10 flex flex-none border-b-2 border-border bg-background">
-              {columns.map((col) => (
-                <button
+          <div className="relative h-full" style={{ width: columnVirtualizer.getTotalSize() }}>
+            {columnVirtualizer.getVirtualItems().map((virtualItem) => {
+              const col = columns[virtualItem.index]
+              if (!col) return null
+              return (
+                <div
                   key={col.channelId}
-                  type="button"
-                  data-channel-header={col.channelId}
-                  onClick={() => navigate(`/epg/channels/${col.channelId}`)}
-                  title="打开频道节目表"
-                  className={cn(
-                    COLUMN_WIDTH,
-                    'flex flex-none items-center gap-2 border-l border-border/60 px-3 py-2 text-left first:border-l-0 hover:bg-muted/30',
-                    highlightId === col.channelId && 'bg-primary/15 ring-1 ring-inset ring-primary/60',
-                  )}
+                  data-index={virtualItem.index}
+                  ref={columnVirtualizer.measureElement}
+                  className="absolute left-0 top-0 h-full"
+                  style={{ width: columnWidth, transform: `translateX(${virtualItem.start}px)` }}
                 >
-                  {col.iconUrl ? (
-                    <img
-                      src={col.iconUrl}
-                      alt=""
-                      className="h-7 w-7 flex-none rounded-md object-contain"
-                    />
-                  ) : (
-                    <span className="flex h-7 w-7 flex-none items-center justify-center rounded-md bg-muted text-xs font-semibold text-muted-foreground">
-                      {col.channelName.charAt(0)}
-                    </span>
-                  )}
-                  <span className="truncate text-sm font-semibold" title={col.channelName}>{col.channelName}</span>
-                </button>
-              ))}
-            </div>
-
-            <div className="flex min-h-0 flex-1">
-              {columns.map((col) => {
-                const dayPrograms = col.programs.filter((p) => dayKey(p.start) === displayDay)
-                const currentIdx = dayPrograms.findIndex(
-                  (p) => p.start.getTime() <= now && now < p.end.getTime(),
-                )
-                return (
-                  <div
-                    key={`${col.channelId}-${displayDay}`}
-                    data-channel-col={col.channelId}
-                    className={cn(
-                      COLUMN_WIDTH,
-                      'flex-none overflow-y-auto border-l border-border/60 px-1.5 py-2 first:border-l-0',
-                    )}
-                  >
-                    {dayPrograms.length === 0 ? (
-                      <div className="px-2 py-1.5 text-xs text-muted-foreground">暂无节目信息</div>
-                    ) : (
-                      dayPrograms.map((p, index) => {
-                        const isCurrent = index === currentIdx && !viewDate
-                        const isPast = p.end.getTime() <= now
-                        const isMatch = searching && p.program.title.toLowerCase().includes(query)
-                        const matched = matchedByChannel.get(col.channelId)
-                        // 回看预填只在匹配频道支持回放时提供；未来节目直接预填匹配频道
-                        const prefillChannelId =
-                          matched == null
-                            ? undefined
-                            : isPast && !matched.catchup
-                              ? undefined
-                              : matched.channel.id
-                        return (
-                          <ProgramCell
-                            key={p.program.id}
-                            p={p}
-                            isCurrent={isCurrent}
-                            isPast={isPast}
-                            searching={searching}
-                            isMatch={isMatch}
-                            reserved={reservedProgramIds.has(p.program.id)}
-                            prefillChannelId={prefillChannelId}
-                          />
-                        )
-                      })
-                    )}
-                  </div>
-                )
-              })}
-            </div>
+                  <ChannelColumn
+                    col={col}
+                    index={virtualItem.index}
+                    width={columnWidth}
+                    displayDay={displayDay}
+                    now={now}
+                    searching={searching}
+                    query={query}
+                    viewDate={viewDate}
+                    reservedProgramIds={reservedProgramIds}
+                    matched={matchedByChannel.get(col.channelId)}
+                    highlighted={highlightId === col.channelId}
+                    focusProgramId={
+                      pendingFocus?.channelId === col.channelId ? pendingFocus.programId : null
+                    }
+                    onFocusHandled={handleFocusHandled}
+                    onNavigate={navigateToChannel}
+                  />
+                </div>
+              )
+            })}
           </div>
         </div>
 
