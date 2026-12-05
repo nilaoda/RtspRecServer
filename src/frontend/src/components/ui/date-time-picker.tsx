@@ -61,12 +61,12 @@ function TimeColumn({ label, count, value, onChange }: {
   }
 
   return (
-    <div className="min-w-0 flex-1">
-      <div className="border-b py-2 text-center text-sm font-medium">{label}</div>
+    <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex-none border-b py-2 text-center text-sm font-medium">{label}</div>
       <ul
         ref={listRef}
         aria-label={label}
-        className="relative h-44 touch-pan-y select-none overflow-y-auto overscroll-contain py-[66px] scrollbar-hide"
+        className="relative h-44 touch-pan-y select-none overflow-y-auto overscroll-contain py-[66px] scrollbar-hide sm:h-64"
         onKeyDown={handleKeyDown}
       >
         {Array.from({ length: count }, (_, option) => (
@@ -171,7 +171,7 @@ export function DateTimePicker({
             onSelect={handleDateSelect}
             locale={zhCN}
           />
-          <div className="flex shrink-0 divide-x sm:w-44">
+          <div className="flex shrink-0 divide-x sm:w-48">
             <TimeColumn label="小时" count={24} value={selectedDate.getHours()} onChange={(value) => handleTimeChange("hour", value)} />
             <TimeColumn label="分钟" count={60} value={selectedDate.getMinutes()} onChange={(value) => handleTimeChange("minute", value)} />
             <TimeColumn label="秒" count={60} value={selectedDate.getSeconds()} onChange={(value) => handleTimeChange("second", value)} />
@@ -191,7 +191,7 @@ export function DateTimePicker({
         <DialogTrigger asChild>{triggerButton}</DialogTrigger>
         <DialogContent
           aria-describedby={undefined}
-          className="flex max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md flex-col gap-0 overflow-hidden rounded-lg p-0"
+          className="flex max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg flex-col gap-0 overflow-hidden rounded-lg p-0"
         >
           <DialogHeader className="shrink-0 border-b px-10 py-4">
             <DialogTitle>选择日期和时间</DialogTitle>
@@ -207,7 +207,7 @@ export function DateTimePicker({
       <PopoverTrigger asChild>{triggerButton}</PopoverTrigger>
       <PopoverContent
         aria-label="选择日期和时间"
-        className="flex max-h-[var(--radix-popover-content-available-height)] w-auto flex-col overflow-hidden p-0"
+        className="flex max-h-[var(--radix-popover-content-available-height)] w-[29rem] max-w-[calc(100vw-2rem)] flex-col overflow-hidden p-0"
         align="start"
         collisionPadding={16}
       >
