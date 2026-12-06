@@ -280,7 +280,7 @@ const CurrentTimeLine = ({ displayDay, channelWidth }: { displayDay: string; cha
   if (dayKey(now) !== displayDay) return null
   return (
     <div
-      className="pointer-events-none absolute bottom-0 z-20 w-px bg-red-500/80"
+      className="pointer-events-none absolute bottom-0 z-[5] w-px bg-red-500/80"
       style={{ left: channelWidth + minutesOfDay(now) * PX_PER_MINUTE, top: HEADER_HEIGHT }}
     />
   )
