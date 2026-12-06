@@ -36,7 +36,19 @@ export default function RecordProgramButton({
   )
 
   if (reserved) {
-    return (
+    return compact ? (
+      <Badge
+        variant="secondary"
+        title="已预约"
+        className={cn(
+          'h-5 w-5 justify-center border-emerald-200 bg-emerald-100 p-0 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-400',
+          className,
+        )}
+      >
+        <CalendarCheck className="h-3 w-3" />
+        <span className="sr-only">已预约</span>
+      </Badge>
+    ) : (
       <Badge
         variant="secondary"
         className={cn(

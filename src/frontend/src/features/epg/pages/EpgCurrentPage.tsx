@@ -11,10 +11,15 @@ import { getRecordingSourceMode } from '../../shared/recording-source'
 import Loading from '../../shared/Loading'
 import type { EpgProgram } from '../types/epg'
 import { cn } from '@/lib/utils'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+
+const PX_PER_MINUTE = 4.5
+const DAY_MINUTES = 24 * 60
+const TIMELINE_WIDTH = DAY_MINUTES * PX_PER_MINUTE
+const HEADER_HEIGHT = 38
+const ROW_HEIGHT = 64
 
 type GridProgram = {
   start: Date
@@ -26,8 +31,11 @@ type GridColumn = {
   channelId: string
   channelName: string
   iconUrl?: string
+  category?: string
   programs: GridProgram[]
 }
+
+type ChannelMatch = { channel: { id: number }; catchup: boolean }
 
 type CrossMatch = {
   channelId: string
@@ -42,10 +50,36 @@ const dayKey = (d: Date) =>
 const timeText = (d: Date) =>
   `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 
+const minutesOfDay = (d: Date) => d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60
+
 const dayLabel = (day: string) => `${day.slice(5, 7)}月${day.slice(8, 10)}日`
 
-type ProgramCellProps = {
+const dayStart = (day: string) => new Date(`${day}T00:00:00`)
+
+const dayEnd = (day: string) => {
+  const start = dayStart(day)
+  const end = new Date(start)
+  end.setDate(end.getDate() + 1)
+  return end
+}
+
+// 只有“正在播出”的进度条订阅每秒 tick，避免整张时间轴随秒刷新。
+const ProgramProgressBar = ({ start, end }: { start: number; end: number }) => {
+  const now = useNow().getTime()
+  const pct = end > start
+    ? Math.min(100, Math.max(0, ((now - start) / (end - start)) * 100))
+    : 0
+  return (
+    <div className="absolute bottom-1 left-2 right-2 h-1 overflow-hidden rounded-full bg-muted">
+      <div className="h-full bg-primary" style={{ width: `${pct}%` }} />
+    </div>
+  )
+}
+
+type ProgramBlockProps = {
   p: GridProgram
+  left: number
+  width: number
   isCurrent: boolean
   isPast: boolean
   searching: boolean
@@ -54,206 +88,203 @@ type ProgramCellProps = {
   prefillChannelId: number | undefined
 }
 
-// 只有“正在播出”的进度条订阅每秒 tick，避免整张节目网格随秒刷新
-const ProgramProgress = ({ start, end }: { start: number; end: number }) => {
-  const now = useNow().getTime()
-  const pct = end > start
-    ? Math.min(100, Math.max(0, Math.round(((now - start) / (end - start)) * 100)))
-    : 0
-  const remaining = Math.max(0, Math.round((end - now) / 60000))
-  return (
-    <div className="mt-1.5">
-      <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-        <div className="h-full bg-primary" style={{ width: `${pct}%` }} />
-      </div>
-      <div className="mt-1 text-right text-[11px] text-muted-foreground">剩余 {remaining} 分钟</div>
-    </div>
-  )
-}
-
-// 单个节目卡片。除“正在播出”的进度条外，props 在数据/搜索词不变时全部稳定，
-// memo 可跳过绝大多数重渲染。
-const ProgramCell = memo(function ProgramCell({
+const ProgramBlock = memo(function ProgramBlock({
   p,
+  left,
+  width,
   isCurrent,
   isPast,
   searching,
   isMatch,
   reserved,
   prefillChannelId,
-}: ProgramCellProps) {
+}: ProgramBlockProps) {
+  const showTime = width >= 66
   return (
-    <div className="mb-1" data-program-id={p.program.id} data-current={isCurrent ? 'true' : undefined}>
-      <div
-        className={cn(
-          'rounded-md border px-2 py-1.5',
-          searching
-            ? isMatch
-              ? 'border-amber-500/60 bg-amber-500/10'
-              : 'border-transparent opacity-15'
-            : isCurrent
-              ? 'border-primary/20 bg-primary/5'
-              : isPast
-                ? 'border-transparent opacity-40'
-                : 'border-transparent hover:border-border hover:bg-muted/30',
+    <div
+      className={cn(
+        'group absolute bottom-1 top-1 overflow-hidden rounded-md border px-1.5 py-1 pr-6 text-left sm:px-2 sm:pr-7',
+        searching
+          ? isMatch
+            ? 'border-amber-500/60 bg-amber-500/10'
+            : 'border-transparent opacity-15'
+          : isCurrent
+            ? 'border-primary/30 bg-primary/5'
+            : isPast
+              ? 'border-transparent opacity-40'
+              : 'border-border/70 bg-muted/25 hover:border-border hover:bg-muted/40',
+      )}
+      style={{ left, width }}
+      title={`${timeText(p.start)} ${p.program.title}`}
+    >
+      <div className="flex min-w-0 items-baseline gap-1.5">
+        {showTime && (
+          <span className="flex-none font-mono text-[10px] text-muted-foreground">{timeText(p.start)}</span>
         )}
-      >
-        <div className="flex items-baseline gap-2">
-          <span className="flex-none font-mono text-xs text-muted-foreground">{timeText(p.start)}</span>
-          <span
-            className={cn('truncate text-[13px]', isCurrent && 'font-semibold text-primary')}
-            title={p.program.title}
-          >
-            {p.program.title}
-          </span>
-          <span className="ml-auto flex flex-none items-center">
-            <RecordProgramButton program={p.program} compact isPast={isPast} reserved={reserved} prefillChannelId={prefillChannelId} />
-          </span>
-          {isCurrent && <Badge className="h-5 flex-none px-1 py-0 text-[10px]">正在播出</Badge>}
-        </div>
-        {isCurrent && <ProgramProgress start={p.start.getTime()} end={p.end.getTime()} />}
+        <span className={cn('truncate text-[12px]', isCurrent && 'font-semibold text-primary')}>
+          {p.program.title}
+        </span>
+      </div>
+      {isCurrent && <ProgramProgressBar start={p.start.getTime()} end={p.end.getTime()} />}
+      <div className="absolute right-0.5 top-1/2 -translate-y-1/2 opacity-0 transition-opacity group-hover:opacity-100 max-lg:opacity-100">
+        <RecordProgramButton
+          program={p.program}
+          compact
+          isPast={isPast}
+          reserved={reserved}
+          prefillChannelId={prefillChannelId}
+          className="h-6 w-6 max-lg:h-5 max-lg:w-5"
+        />
       </div>
     </div>
   )
 })
 
-type ChannelMatch = { channel: { id: number }; catchup: boolean }
-
-type ChannelColumnProps = {
+type ChannelRowProps = {
   col: GridColumn
-  index: number
-  width: number
+  channelWidth: number
   displayDay: string
   now: number
   searching: boolean
   query: string
-  viewDate: string | null
   reservedProgramIds: Set<string>
   matched?: ChannelMatch
   highlighted: boolean
-  focusProgramId?: string | null
-  onFocusHandled: () => void
   onNavigate: (channelId: string) => void
 }
 
-// 每个频道列独立挂载/滚动；横向虚拟化后，只有可视区附近的列会渲染。
-const ChannelColumn = memo(function ChannelColumn({
+const ChannelRow = memo(function ChannelRow({
   col,
-  index,
-  width,
+  channelWidth,
   displayDay,
   now,
   searching,
   query,
-  viewDate,
   reservedProgramIds,
   matched,
   highlighted,
-  focusProgramId,
-  onFocusHandled,
   onNavigate,
-}: ChannelColumnProps) {
-  const bodyRef = useRef<HTMLDivElement>(null)
-  const dayPrograms = useMemo(
-    () => col.programs.filter((p) => dayKey(p.start) === displayDay),
-    [col.programs, displayDay],
+}: ChannelRowProps) {
+  const start = dayStart(displayDay)
+  const end = dayEnd(displayDay)
+  const visiblePrograms = useMemo(
+    () => col.programs.filter((p) => p.end > start && p.start < end),
+    [col.programs, end, start],
   )
-  const currentIdx = useMemo(
-    () => (viewDate ? -1 : dayPrograms.findIndex((p) => p.start.getTime() <= now && now < p.end.getTime())),
-    [dayPrograms, now, viewDate],
-  )
-
-  // 切换日期时先回到列顶部，避免复用列时沿用上一天的滚动位置。
-  useEffect(() => {
-    if (bodyRef.current) bodyRef.current.scrollTop = 0
-  }, [displayDay])
-
-  // 列挂载或当前节目变化时，只滚动这一列到正在播出的节目。
-  useEffect(() => {
-    if (viewDate || searching) return
-    const body = bodyRef.current
-    const current = body?.querySelector('[data-current="true"]') as HTMLElement | null
-    if (!body || !current) return
-    const nodeTop = current.getBoundingClientRect().top - body.getBoundingClientRect().top
-    body.scrollTop += nodeTop - body.clientHeight / 2
-  }, [currentIdx, displayDay, searching, viewDate])
-
-  // 跨天结果跳转时，等目标列挂载后滚动到对应节目。
-  useEffect(() => {
-    if (!focusProgramId) return
-    const body = bodyRef.current
-    const node = body?.querySelector(
-      `[data-program-id="${CSS.escape(focusProgramId)}"]`,
-    ) as HTMLElement | null
-    if (!body || !node) return
-    const nodeTop = node.getBoundingClientRect().top - body.getBoundingClientRect().top
-    body.scrollTop += nodeTop - body.clientHeight / 2
-    onFocusHandled()
-  }, [displayDay, focusProgramId, onFocusHandled])
 
   return (
-    <div className="flex h-full flex-col" style={{ width }}>
+    <div className={cn('flex h-full border-b border-border/60', highlighted && 'bg-primary/5')}>
       <button
         type="button"
-        data-channel-header={col.channelId}
         onClick={() => onNavigate(col.channelId)}
         title="打开频道节目表"
         className={cn(
-          'flex flex-none items-center gap-2 border-b-2 border-border bg-background px-3 py-2 text-left hover:bg-muted/30',
-          index > 0 && 'border-l border-border/60',
-          highlighted && 'bg-primary/15 ring-1 ring-inset ring-primary/60',
+          'sticky left-0 z-10 flex w-full flex-none items-center gap-1.5 border-r bg-background px-2 text-left hover:bg-muted sm:gap-2 sm:px-3',
+          highlighted && 'ring-1 ring-inset ring-primary/50',
         )}
+        style={{ width: channelWidth }}
       >
         {col.iconUrl ? (
-          <img src={col.iconUrl} alt="" className="h-7 w-7 flex-none rounded-md object-contain" />
+          <img src={col.iconUrl} alt="" className="h-6 w-6 flex-none rounded-md object-contain sm:h-7 sm:w-7" />
         ) : (
-          <span className="flex h-7 w-7 flex-none items-center justify-center rounded-md bg-muted text-xs font-semibold text-muted-foreground">
+          <span className="flex h-6 w-6 flex-none items-center justify-center rounded-md bg-muted text-xs font-semibold text-muted-foreground sm:h-7 sm:w-7">
             {col.channelName.charAt(0)}
           </span>
         )}
-        <span className="truncate text-sm font-semibold" title={col.channelName}>{col.channelName}</span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-xs font-semibold sm:text-sm" title={col.channelName}>
+            {col.channelName}
+          </span>
+          <span className="block truncate text-[10px] text-muted-foreground sm:text-[11px]">
+            {col.category || (col.programs.length > 0 ? `${col.programs.length} 档` : '未匹配')}
+          </span>
+        </span>
       </button>
 
-      <div
-        ref={bodyRef}
-        data-channel-col={col.channelId}
-        className={cn(
-          'min-h-0 flex-1 overflow-y-auto px-1.5 py-2',
-          index > 0 && 'border-l border-border/60',
-        )}
-      >
-        {dayPrograms.length === 0 ? (
-          <div className="px-2 py-1.5 text-xs text-muted-foreground">暂无节目信息</div>
-        ) : (
-          dayPrograms.map((p, programIndex) => {
-            const isCurrent = programIndex === currentIdx && !viewDate
-            const isPast = p.end.getTime() <= now
-            const isMatch = searching && p.program.title.toLowerCase().includes(query)
-            // 回看预填只在匹配频道支持回放时提供；未来节目直接预填匹配频道
-            const prefillChannelId =
-              matched == null
+      <div className="relative flex-none" style={{ width: TIMELINE_WIDTH }}>
+        {visiblePrograms.map((p) => {
+          const visibleStart = Math.max(p.start.getTime(), start.getTime())
+          const visibleEnd = Math.min(p.end.getTime(), end.getTime())
+          const left = ((visibleStart - start.getTime()) / 60000) * PX_PER_MINUTE
+          const width = Math.max(6, ((visibleEnd - visibleStart) / 60000) * PX_PER_MINUTE - 2)
+          const isCurrent = !searching && p.start.getTime() <= now && now < p.end.getTime()
+          const isPast = p.end.getTime() <= now
+          const isMatch = searching && p.program.title.toLowerCase().includes(query)
+          const prefillChannelId =
+            matched == null
+              ? undefined
+              : isPast && !matched.catchup
                 ? undefined
-                : isPast && !matched.catchup
-                  ? undefined
-                  : matched.channel.id
-            return (
-              <ProgramCell
-                key={p.program.id}
-                p={p}
-                isCurrent={isCurrent}
-                isPast={isPast}
-                searching={searching}
-                isMatch={isMatch}
-                reserved={reservedProgramIds.has(p.program.id)}
-                prefillChannelId={prefillChannelId}
-              />
-            )
-          })
-        )}
+                : matched.channel.id
+          return (
+            <ProgramBlock
+              key={p.program.id}
+              p={p}
+              left={left}
+              width={width}
+              isCurrent={isCurrent}
+              isPast={isPast}
+              searching={searching}
+              isMatch={isMatch}
+              reserved={reservedProgramIds.has(p.program.id)}
+              prefillChannelId={prefillChannelId}
+            />
+          )
+        })}
       </div>
     </div>
   )
 })
+
+// 当前时间标签跟随秒级 tick 单独刷新，避免整条时间头每秒重渲染。
+const CurrentTimeBadge = ({ displayDay }: { displayDay: string }) => {
+  const now = useNow()
+  if (dayKey(now) !== displayDay) return null
+  return (
+    <div
+      className="pointer-events-none absolute top-0 z-10 -translate-x-full sm:-translate-x-1/2"
+      style={{ left: minutesOfDay(now) * PX_PER_MINUTE }}
+    >
+      <span className="block rounded-b-md bg-red-500 px-1 py-0.5 font-mono text-[10px] leading-none text-white shadow-sm">
+        {timeText(now)}
+      </span>
+    </div>
+  )
+}
+
+const TimeHeader = ({ channelWidth, displayDay }: { channelWidth: number; displayDay: string }) => (
+  <div className="sticky top-0 z-30 flex h-[38px] flex-none border-b-2 border-border bg-background">
+    <div
+      className="sticky left-0 z-40 flex flex-none items-center border-r bg-background px-2 text-xs font-medium text-muted-foreground sm:px-3"
+      style={{ width: channelWidth }}
+    >
+      频道
+    </div>
+    <div className="relative flex-none" style={{ width: TIMELINE_WIDTH }}>
+      {Array.from({ length: 24 }, (_, hour) => (
+        <span
+          key={hour}
+          className="absolute top-1/2 -translate-y-1/2 font-mono text-[11px] text-muted-foreground"
+          style={{ left: hour * 60 * PX_PER_MINUTE + 4 }}
+        >
+          {String(hour).padStart(2, '0')}:00
+        </span>
+      ))}
+      <CurrentTimeBadge displayDay={displayDay} />
+    </div>
+  </div>
+)
+
+const CurrentTimeLine = ({ displayDay, channelWidth }: { displayDay: string; channelWidth: number }) => {
+  const now = useNow()
+  if (dayKey(now) !== displayDay) return null
+  return (
+    <div
+      className="pointer-events-none absolute bottom-0 z-20 w-px bg-red-500/80"
+      style={{ left: channelWidth + minutesOfDay(now) * PX_PER_MINUTE, top: HEADER_HEIGHT }}
+    />
+  )
+}
 
 export default function EpgCurrentPage() {
   const { channels, tasks } = useAppContext()
@@ -263,6 +294,7 @@ export default function EpgCurrentPage() {
   const [loading, setLoading] = useState(true)
   const scrollRef = useRef<HTMLDivElement>(null)
   const indexSearchRef = useRef<HTMLInputElement>(null)
+  const initialScrollDone = useRef(false)
   const [atStart, setAtStart] = useState(true)
   const [atEnd, setAtEnd] = useState(false)
   const [indexOpen, setIndexOpen] = useState(false)
@@ -272,30 +304,25 @@ export default function EpgCurrentPage() {
   const [viewDate, setViewDate] = useState<string | null>(null)
   const [crossOpen, setCrossOpen] = useState(false)
   const [pendingFocus, setPendingFocus] = useState<{ channelId: string; programId: string } | null>(null)
-  const [columnWidth, setColumnWidth] = useState(() =>
-    typeof window !== 'undefined' && window.matchMedia('(min-width: 640px)').matches ? 264 : 240,
+  const [channelWidth, setChannelWidth] = useState(() =>
+    typeof window !== 'undefined' && window.matchMedia('(min-width: 640px)').matches ? 260 : 144,
   )
 
   useEffect(() => {
     const media = window.matchMedia('(min-width: 640px)')
-    const update = () => setColumnWidth(media.matches ? 264 : 240)
+    const update = () => setChannelWidth(media.matches ? 260 : 144)
     update()
     media.addEventListener('change', update)
     return () => media.removeEventListener('change', update)
   }, [])
 
-  const columnVirtualizer = useVirtualizer({
+  const rowVirtualizer = useVirtualizer({
     count: columns.length,
     getScrollElement: () => scrollRef.current,
-    horizontal: true,
-    estimateSize: () => columnWidth,
-    overscan: 2,
+    estimateSize: () => ROW_HEIGHT,
+    overscan: 6,
     getItemKey: (index) => columns[index]?.channelId ?? index,
   })
-
-  useEffect(() => {
-    columnVirtualizer.measure()
-  }, [columnWidth, columns.length, columnVirtualizer])
 
   const load = useCallback(async () => {
     try {
@@ -316,6 +343,7 @@ export default function EpgCurrentPage() {
           channelId: item.channel.id,
           channelName: item.channel.name,
           iconUrl: item.channel.iconUrl,
+          category: item.channel.categories?.[0] ?? '',
           programs,
         }
       })
@@ -359,7 +387,7 @@ export default function EpgCurrentPage() {
 
   // 每列的录制频道匹配结果（列名固定 → 匹配结果按数据加载缓存，供卡片预填）
   const matchedByChannel = useMemo(() => {
-    const map = new Map<string, { channel: (typeof channels)[number]; catchup: boolean }>()
+    const map = new Map<string, ChannelMatch>()
     for (const col of columns) {
       const matched = matchRecordingChannel(col.channelName, channels)
       if (matched != null) {
@@ -370,8 +398,6 @@ export default function EpgCurrentPage() {
   }, [columns, channels])
 
   // 已有预约中任务的节目集合：tasks 变化时重算，卡片按节目 id 命中。
-  // 频道匹配复用 matchedByChannel（避免每个节目重复做全频道名归一化）；
-  // 无活动任务时直接短路。
   const reservedProgramIds = useMemo(() => {
     const ids = new Set<string>()
     const activeTasks = tasks.filter(isActiveTask)
@@ -429,9 +455,24 @@ export default function EpgCurrentPage() {
     if (!searching && viewDate) setViewDate(null)
   }, [searching, viewDate])
 
-  const handleFocusHandled = useCallback(() => setPendingFocus(null), [])
+  // 从跨天视图回到今天时，允许重新定位到当前时刻。
+  useEffect(() => {
+    if (!viewDate) initialScrollDone.current = false
+  }, [viewDate])
 
-  // 跨天结果点击后：先把目标频道列滚入可视区；节目定位由该列组件在挂载后完成。
+  // 数据加载后把时间轴滚到当前时刻前一段。scrollLeft 只按时间轴计算，
+  // 不能再加频道栏宽度，否则固定左栏会把这段提前量吃掉。
+  useEffect(() => {
+    if (initialScrollDone.current || columns.length === 0 || viewDate) return
+    const currentMinutes = minutesOfDay(new Date())
+    const leadMinutes = channelWidth >= 240 ? 60 : 25
+    scrollRef.current?.scrollTo({
+      left: Math.max(0, (currentMinutes - leadMinutes) * PX_PER_MINUTE),
+    })
+    initialScrollDone.current = true
+  }, [channelWidth, columns.length, viewDate])
+
+  // 跨天结果点击后：定位频道行，并把时间轴滚到节目开始位置。
   useEffect(() => {
     if (!pendingFocus || !viewDate) return
     const index = columns.findIndex((col) => col.channelId === pendingFocus.channelId)
@@ -439,8 +480,18 @@ export default function EpgCurrentPage() {
       setPendingFocus(null)
       return
     }
-    columnVirtualizer.scrollToIndex(index, { align: 'start' })
-  }, [pendingFocus, viewDate, columns, columnVirtualizer])
+    rowVirtualizer.scrollToIndex(index, { align: 'center' })
+    const program = columns[index].programs.find((p) => p.program.id === pendingFocus.programId)
+    if (program) {
+      const start = dayStart(viewDate)
+      const visibleStart = Math.max(program.start.getTime(), start.getTime())
+      const left = ((visibleStart - start.getTime()) / 60000) * PX_PER_MINUTE
+      scrollRef.current?.scrollTo({ left: Math.max(0, left - 120) })
+      setHighlightId(pendingFocus.channelId)
+      window.setTimeout(() => setHighlightId((value) => (value === pendingFocus.channelId ? null : value)), 2200)
+    }
+    setPendingFocus(null)
+  }, [columns, pendingFocus, rowVirtualizer, viewDate])
 
   // 左右翻页箭头：滚到头自动隐藏
   const updateArrows = useCallback(() => {
@@ -471,14 +522,14 @@ export default function EpgCurrentPage() {
     [navigate],
   )
 
-  // 频道索引跳转：直接滚动虚拟列表到目标索引，目标列会在渲染后挂载。
+  // 频道索引跳转：直接滚动虚拟行到目标频道。
   const jumpToChannel = useCallback((channelId: string) => {
     const index = columns.findIndex((col) => col.channelId === channelId)
     if (index < 0) return
-    columnVirtualizer.scrollToIndex(index, { align: 'start' })
+    rowVirtualizer.scrollToIndex(index, { align: 'center' })
     setHighlightId(channelId)
     window.setTimeout(() => setHighlightId((value) => (value === channelId ? null : value)), 2200)
-  }, [columns, columnVirtualizer])
+  }, [columns, rowVirtualizer])
 
   if (loading && columns.length === 0) {
     return <Loading tip="正在加载节目表..." />
@@ -490,7 +541,7 @@ export default function EpgCurrentPage() {
         <h2 className="text-sm font-semibold text-muted-foreground">
           当前播放
           <span className="ml-3 hidden font-normal lg:inline">
-            频道横向排列，每列是该频道的今日节目；左右箭头翻页，触控板可直接滑动
+            频道按行排列，节目按时间轴铺开；左右滑动查看全天，点击节目预约/回看
           </span>
         </h2>
         <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -535,8 +586,6 @@ export default function EpgCurrentPage() {
                       setCrossOpen(false)
                       setViewDate(m.day)
                       setPendingFocus({ channelId: m.channelId, programId: m.program.id })
-                      setHighlightId(m.channelId)
-                      window.setTimeout(() => setHighlightId((v) => (v === m.channelId ? null : v)), 2200)
                     }}
                     className="flex w-full flex-col gap-0.5 rounded-md px-2 py-1.5 text-left hover:bg-muted/40"
                   >
@@ -566,7 +615,6 @@ export default function EpgCurrentPage() {
               align="end"
               className="w-72 p-2"
               onOpenAutoFocus={(event) => {
-                // autoFocus 属性会与 Radix 焦点管理冲突导致浮层开启即关闭，改为手动聚焦搜索框
                 event.preventDefault()
                 requestAnimationFrame(() => indexSearchRef.current?.focus())
               }}
@@ -615,69 +663,82 @@ export default function EpgCurrentPage() {
           <span className="text-xs">请确认已配置 EPG 源，然后点击右上角“刷新节目表”。</span>
         </div>
       ) : (
-      <div className="relative flex min-h-0 flex-1">
-        <div
-          ref={scrollRef}
-          onScroll={updateArrows}
-          className="relative h-full min-h-0 flex-1 overflow-x-auto overflow-y-hidden"
-        >
-          <div className="relative h-full" style={{ width: columnVirtualizer.getTotalSize() }}>
-            {columnVirtualizer.getVirtualItems().map((virtualItem) => {
-              const col = columns[virtualItem.index]
-              if (!col) return null
-              return (
-                <div
-                  key={col.channelId}
-                  data-index={virtualItem.index}
-                  ref={columnVirtualizer.measureElement}
-                  className="absolute left-0 top-0 h-full"
-                  style={{ width: columnWidth, transform: `translateX(${virtualItem.start}px)` }}
-                >
-                  <ChannelColumn
-                    col={col}
-                    index={virtualItem.index}
-                    width={columnWidth}
-                    displayDay={displayDay}
-                    now={now}
-                    searching={searching}
-                    query={query}
-                    viewDate={viewDate}
-                    reservedProgramIds={reservedProgramIds}
-                    matched={matchedByChannel.get(col.channelId)}
-                    highlighted={highlightId === col.channelId}
-                    focusProgramId={
-                      pendingFocus?.channelId === col.channelId ? pendingFocus.programId : null
-                    }
-                    onFocusHandled={handleFocusHandled}
-                    onNavigate={navigateToChannel}
+        <div className="relative flex min-h-0 flex-1">
+          <div
+            ref={scrollRef}
+            onScroll={updateArrows}
+            className="relative h-full min-h-0 flex-1 overflow-auto overscroll-contain"
+          >
+            <div
+              className="relative"
+              style={{
+                width: channelWidth + TIMELINE_WIDTH,
+                height: HEADER_HEIGHT + rowVirtualizer.getTotalSize(),
+              }}
+            >
+              <TimeHeader channelWidth={channelWidth} displayDay={displayDay} />
+              <div
+                className="pointer-events-none absolute bottom-0 top-0"
+                style={{ left: channelWidth, width: TIMELINE_WIDTH }}
+              >
+                {Array.from({ length: 25 }, (_, hour) => (
+                  <div
+                    key={hour}
+                    className="absolute bottom-0 top-0 w-px bg-border/40"
+                    style={{ left: hour * 60 * PX_PER_MINUTE }}
                   />
-                </div>
-              )
-            })}
+                ))}
+              </div>
+              {rowVirtualizer.getVirtualItems().map((virtualItem) => {
+                const col = columns[virtualItem.index]
+                if (!col) return null
+                return (
+                  <div
+                    key={col.channelId}
+                    data-index={virtualItem.index}
+                    className="absolute left-0 w-full"
+                    style={{ top: HEADER_HEIGHT + virtualItem.start, height: ROW_HEIGHT }}
+                  >
+                    <ChannelRow
+                      col={col}
+                      channelWidth={channelWidth}
+                      displayDay={displayDay}
+                      now={now}
+                      searching={searching}
+                      query={query}
+                      reservedProgramIds={reservedProgramIds}
+                      matched={matchedByChannel.get(col.channelId)}
+                      highlighted={highlightId === col.channelId}
+                      onNavigate={navigateToChannel}
+                    />
+                  </div>
+                )
+              })}
+              <CurrentTimeLine displayDay={displayDay} channelWidth={channelWidth} />
+            </div>
           </div>
-        </div>
 
-        {!atStart && (
-          <button
-            type="button"
-            aria-label="向左翻页"
-            onClick={() => page(-1)}
-            className="absolute left-0 top-1/2 z-20 flex h-16 w-9 -translate-y-1/2 items-center justify-center rounded-r-lg border border-border bg-background/80 text-lg text-foreground backdrop-blur-sm"
-          >
-            ‹
-          </button>
-        )}
-        {!atEnd && (
-          <button
-            type="button"
-            aria-label="向右翻页"
-            onClick={() => page(1)}
-            className="absolute right-0 top-1/2 z-20 flex h-16 w-9 -translate-y-1/2 items-center justify-center rounded-l-lg border border-border bg-background/80 text-lg text-foreground backdrop-blur-sm"
-          >
-            ›
-          </button>
-        )}
-      </div>
+          {!atStart && (
+            <button
+              type="button"
+              aria-label="向左翻页"
+              onClick={() => page(-1)}
+              className="absolute left-0 top-1/2 z-40 hidden h-16 w-9 -translate-y-1/2 items-center justify-center rounded-r-lg border border-border bg-background/80 text-lg text-foreground backdrop-blur-sm sm:flex"
+            >
+              ‹
+            </button>
+          )}
+          {!atEnd && (
+            <button
+              type="button"
+              aria-label="向右翻页"
+              onClick={() => page(1)}
+              className="absolute right-0 top-1/2 z-40 hidden h-16 w-9 -translate-y-1/2 items-center justify-center rounded-l-lg border border-border bg-background/80 text-lg text-foreground backdrop-blur-sm sm:flex"
+            >
+              ›
+            </button>
+          )}
+        </div>
       )}
     </div>
   )
