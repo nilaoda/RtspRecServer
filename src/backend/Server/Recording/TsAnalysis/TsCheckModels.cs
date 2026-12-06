@@ -41,7 +41,8 @@ public enum TsCheckEventType
     MissingProgramTable,
     MissingPcr,
     MissingTimestamp,
-    InvalidPacketHeader
+    InvalidPacketHeader,
+    SegmentContinuityReset
 }
 
 public enum TsCheckMessageCode
@@ -71,7 +72,8 @@ public enum TsCheckMessageCode
     MissingPmt,
     MissingPcr,
     MissingTimestamp,
-    InvalidAdaptationControl
+    InvalidAdaptationControl,
+    SegmentContinuityReset
 }
 
 public enum TsMpegAudioLayer

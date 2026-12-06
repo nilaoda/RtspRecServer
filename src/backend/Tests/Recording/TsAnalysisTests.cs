@@ -251,6 +251,70 @@ public class TsAnalysisTests
     }
 
     [Fact]
+    public void LiveSession_MuxBufferDepthChangesDoNotCreateDrift()
+    {
+        var packets = new List<byte[]>
+        {
+            CreatePsiPacket(0, 0, BuildPatSection(0x1000)),
+            CreatePsiPacket(0x1000, 0, BuildPmtSection(
+                0x0103, (TsStreamTypes.H264, 0x0101), (TsStreamTypes.Aac, 0x0102)))
+        };
+        var video = 0;
+        var audio = 0;
+        var pcr = 0;
+        for (var second = 0; second < 30; second++)
+        {
+            // 视频提前到达的帧数发生变化，各轨道自身仍始终每 20 ms 前进。
+            var leadFrames = second is >= 10 and < 20 ? 70 : 105;
+            while (video < (second + 1) * 50 + leadFrames)
+            {
+                packets.Add(CreatePesPacket(0x0101, video & 15, 900_000 + video * 1_800));
+                video++;
+            }
+            while (audio < (second + 1) * 50)
+            {
+                packets.Add(CreatePesPacket(0x0102, audio & 15, 900_000 + audio * 1_800, 0xC0));
+                audio++;
+            }
+            for (var quarter = 1; quarter <= 4; quarter++)
+            {
+                packets.Add(CreatePacket(0x0103, pcr++ & 15,
+                    pcrBase: 900_000 + second * 90_000L + quarter * 22_500L));
+            }
+        }
+
+        using var session = new TsLiveAnalysisSession("test");
+        foreach (var packet in packets)
+        {
+            session.Append(packet);
+        }
+
+        var summary = session.Complete();
+        Assert.NotNull(summary);
+        Assert.Equal(0, summary!.ErrorCount);
+        Assert.DoesNotContain(summary.AnomalyEvents, line => line.Contains("音画漂移"));
+    }
+
+    [Fact]
+    public void LiveSession_GradualAudioClockDriftIsStillReported()
+    {
+        var packets = BuildAvStream(
+            seconds: 40,
+            videoJitter: _ => 0,
+            audioJitter: second => Math.Max(0, second - 9) * 9_000L);
+
+        using var session = new TsLiveAnalysisSession("test");
+        foreach (var packet in packets)
+        {
+            session.Append(packet);
+        }
+
+        var summary = session.Complete();
+        Assert.NotNull(summary);
+        Assert.Contains(summary!.AnomalyEvents, line => line.Contains("音画漂移"));
+    }
+
+    [Fact]
     public void LiveSession_IgnoresContinuityGapsDuringStartupWarmup()
     {
         // 组播录制启动的前几秒（加入组播组、接收预热）会丢初始数据包，
@@ -392,6 +456,154 @@ public class TsAnalysisTests
         Assert.Equal(1, summary.ContinuityErrors);
         Assert.DoesNotContain(summary.AnomalyEvents, line => line.Contains("音画漂移"));
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SegmentCounterResetsWithContinuousClocksProduceWarnings(bool incremental)
+    {
+        var packets = CreateCounterResetSegments(3);
+        var bytes = packets.SelectMany(packet => packet).ToArray();
+        using var analyzer = new TsStreamAnalyzer();
+        analyzer.BeginSession("segments.ts");
+        var chunkSize = incremental ? 317 : bytes.Length;
+        for (var offset = 0; offset < bytes.Length; offset += chunkSize)
+        {
+            analyzer.AppendOutput(bytes.AsSpan(offset, Math.Min(chunkSize, bytes.Length - offset)));
+        }
+        var result = analyzer.CompleteSession();
+
+        Assert.Equal(0, result.ErrorCount);
+        Assert.Equal(2, result.WarningCount);
+        Assert.Equal(2, Count(result, TsCheckEventType.SegmentContinuityReset));
+        Assert.Equal(0, result.Pids[0x0101].ErrorCount);
+        Assert.True(result.Pids[0x0102].DuplicatePackets > 0);
+        var warning = result.Events.First(item => item.Type == TsCheckEventType.SegmentContinuityReset);
+        Assert.Equal(29, warning.StartPacket);
+        Assert.Equal(29 * TsStreamAnalyzer.PacketSize, warning.FileOffset);
+        Assert.Contains("0x0102: 0→0/1 @#32", (string)warning.MessageArguments[2]);
+    }
+
+    [Fact]
+    public void LiveSession_FormatsSegmentResetWarning()
+    {
+        var packets = CreateCounterResetSegments(2);
+        using var session = new TsLiveAnalysisSession("segments.ts");
+        foreach (var packet in packets)
+        {
+            session.Append(packet);
+        }
+
+        var summary = session.Complete();
+
+        Assert.NotNull(summary);
+        Assert.Equal(0, summary!.ErrorCount);
+        Assert.Contains(summary.AnomalyEvents, line =>
+            line.Contains("疑似分片 CC 重置") && line.Contains("节目 1"));
+    }
+
+    [Fact]
+    public void UnconfirmedSegmentResetIsReportedAtEndOrCancellation()
+    {
+        var packets = CreateCounterResetSegments(2);
+        using var analyzer = new TsStreamAnalyzer();
+        analyzer.BeginSession("partial-segment.ts");
+        analyzer.AppendOutput(packets.Take(31).SelectMany(packet => packet).ToArray());
+        var result = analyzer.CompleteSession();
+        Assert.Equal(0, Count(result, TsCheckEventType.SegmentContinuityReset));
+        Assert.Equal(2, Count(result, TsCheckEventType.ContinuityGap));
+        Assert.Equal(29, result.Events.First(item => item.Type == TsCheckEventType.ContinuityGap).StartPacket);
+    }
+
+    [Fact]
+    public void SegmentResetCandidateExpiresBeforeLateMediaStarts()
+    {
+        var packets = CreateCounterResetSegments(2);
+        packets.InsertRange(31, Enumerable.Range(0, 8_193).Select(_ => CreatePacket(0x1FFF, 0)));
+        var result = AnalyzeInMemory(packets);
+        Assert.True(result.ErrorCount > 0);
+        Assert.Equal(0, Count(result, TsCheckEventType.SegmentContinuityReset));
+        Assert.True(Count(result, TsCheckEventType.ContinuityGap) >= 2);
+    }
+
+    [Fact]
+    public void SegmentResetCountsStayConsistentWithoutDetailsAndWithoutSupportingChecks()
+    {
+        var packets = CreateCounterResetSegments(2);
+        var summary = AnalyzeInMemory(packets, TsStreamAnalyzeFeatures.Default & ~TsStreamAnalyzeFeatures.DetailedEvents);
+        Assert.Equal(0, summary.ErrorCount);
+        Assert.Equal(1, summary.WarningCount);
+        Assert.Empty(summary.Events);
+        var withoutPesValidation = AnalyzeInMemory(packets,
+            TsStreamAnalyzeFeatures.Default & ~TsStreamAnalyzeFeatures.PesSizeValidation);
+        Assert.True(withoutPesValidation.ErrorCount > 0);
+        Assert.Equal(0, Count(withoutPesValidation, TsCheckEventType.SegmentContinuityReset));
+    }
+
+    private static TsCheckResult AnalyzeInMemory(
+        IEnumerable<byte[]> packets,
+        TsStreamAnalyzeFeatures? features = null)
+    {
+        using var analyzer = new TsStreamAnalyzer();
+        analyzer.BeginSession("memory.ts", new TsStreamAnalyzeOptions
+        {
+            Features = features ?? TsStreamAnalyzeFeatures.Default
+        });
+        analyzer.AppendOutput(packets.SelectMany(packet => packet).ToArray());
+        return analyzer.CompleteSession();
+    }
+
+    private static List<byte[]> CreateCounterResetSegments(int count)
+    {
+        var packets = new List<byte[]>();
+        var pat = BuildPatSection(0x1000);
+        var pmt = BuildPmtSection(0x0101, (TsStreamTypes.H264, 0x0101), (TsStreamTypes.Aac, 0x0102));
+        for (var segment = 0; segment < count; segment++)
+        {
+            packets.Add(CreatePsiPacket(0, 0, pat));
+            packets.Add(CreatePsiPacket(0x1000, 0, pmt));
+            var audioCounter = 0;
+            for (var frame = 0; frame < 8; frame++)
+            {
+                if (frame == 4)
+                {
+                    packets.Add(CreatePsiPacket(0, 1, pat));
+                    packets.Add(CreatePsiPacket(0x1000, 1, pmt));
+                }
+                var index = segment * 8 + frame;
+                var dts = 900_000 + index * 1_800;
+                var video = CreatePacket(0x0101, frame, pcrBase: dts);
+                video[1] |= 0x40;
+                var payload = video.AsSpan(12);
+                CreatePesPacket(0x0101, frame, dts + 3_600).AsSpan(4, payload.Length).CopyTo(payload);
+                var declared = payload.Length - 6;
+                payload[4] = (byte)(declared >> 8);
+                payload[5] = (byte)declared;
+                payload[7] = 0xC0;
+                payload[8] = 10;
+                WritePts(payload.Slice(9, 5), dts + 3_600);
+                payload[9] |= 0x30;
+                WritePts(payload.Slice(14, 5), dts);
+                payload[14] = (byte)((payload[14] & 15) | 0x10);
+                packets.Add(video);
+
+                // 每个音频 PES 两包，末帧三包，使下一片的 CC=0 与前一片末包相同。
+                var audioPackets = frame == 7 ? 3 : 2;
+                var audio = CreatePesPacket(0x0102, audioCounter++, 900_000 + index * 1_920, 0xC0);
+                declared = audioPackets * 184 - 6;
+                audio[8] = (byte)(declared >> 8);
+                audio[9] = (byte)declared;
+                packets.Add(audio);
+                for (var continuation = 1; continuation < audioPackets; continuation++)
+                    packets.Add(CreatePacket(0x0102, audioCounter++));
+            }
+        }
+        return packets;
+    }
+
+    private static int Count(TsCheckResult result, TsCheckEventType type) => result.Events
+        .Where(item => item.Type == type)
+        .Sum(item => item.Occurrences);
 
     private static List<byte[]> BuildAvStream(
         int seconds,

@@ -26,6 +26,7 @@ internal sealed class TsLiveAnalysisSession : IDisposable
                        TsStreamAnalyzeFeatures.TimestampValidation |
                        TsStreamAnalyzeFeatures.AvSyncValidation |
                        TsStreamAnalyzeFeatures.DetailedEvents |
+                       TsStreamAnalyzeFeatures.Timeline |
                        TsStreamAnalyzeFeatures.PesSizeValidation
         }, _progressSink);
     }
@@ -459,6 +460,7 @@ internal static class TsCheckSummaryMapper
             TsCheckEventType.MissingPcr => "缺少 PCR",
             TsCheckEventType.MissingTimestamp => "缺少时间戳",
             TsCheckEventType.InvalidPacketHeader => "TS 包头异常",
+            TsCheckEventType.SegmentContinuityReset => "疑似分片 CC 重置",
             _ => item.Type.ToString(),
         };
 
@@ -491,6 +493,9 @@ internal static class TsCheckSummaryMapper
             TsCheckEventType.AvSyncDrift
                 when item.MessageArguments is [_, _, double driftMs] =>
                 $"{(driftMs >= 0 ? "+" : string.Empty)}{driftMs:F0}ms",
+            TsCheckEventType.SegmentContinuityReset
+                when item.MessageArguments is [int programNumber, int pidCount, string details] =>
+                $"节目 {programNumber} 疑似在分片拼接处重置连续计数器，PCR 与音视频解码时间戳连续。涉及 {pidCount} 个 PID。CC（原值→实际值/预期值）及包索引：{details}。",
             _ => null
         };
     }

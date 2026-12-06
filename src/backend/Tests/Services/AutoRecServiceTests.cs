@@ -88,8 +88,8 @@ public class AutoRecServiceTests : IDisposable
     [Fact]
     public async Task Scan_FollowsEpgTimeChangeUntilUserOverrides()
     {
-        var now = DateTimeOffset.Parse("2026-12-05T10:00:00+08:00");
-        var programStart = DateTimeOffset.Parse("2026-12-05T11:00:00+08:00");
+        var now = DateTimeOffset.UtcNow;
+        var programStart = now.AddHours(1);
         _epg.SetPrograms("epg1", "新闻联播", programStart, programStart.AddHours(1));
         var rule = _service.Create(new AutoRecRuleUpsertRequest
         {
