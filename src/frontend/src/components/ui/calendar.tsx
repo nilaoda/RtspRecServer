@@ -175,6 +175,7 @@ function CalendarDayButton({
   className,
   day,
   modifiers,
+  onMouseDown,
   ...props
 }: React.ComponentProps<typeof DayButton>) {
   const defaultClassNames = getDefaultClassNames()
@@ -204,6 +205,11 @@ function CalendarDayButton({
         defaultClassNames.day,
         className
       )}
+      onMouseDown={(event) => {
+        // 避免首次点击时 mousedown 先触发焦点/重渲染，导致随后的 click 被吞掉。
+        event.preventDefault()
+        onMouseDown?.(event)
+      }}
       {...props}
     />
   )
