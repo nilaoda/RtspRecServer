@@ -23,7 +23,7 @@ public sealed record AppConfig
 
 public sealed record EpgConfig
 {
-    public string Url { get; init; } = "http://epg.51zmt.top:8000/e.xml.gz";
+    public string Url { get; init; } = "https://epg.zsdc.eu.org/t.xml";
     public string UpdateTime { get; init; } = "08:00";
     public int CacheDurationHours { get; init; } = 24;
 }

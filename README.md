@@ -88,7 +88,7 @@
     "writeRecordingLog": true, // 是否在录像旁写入同名 .log
     "taskErrorLogMaxEntries": 10000, // 实时错误日志内存上限（条）
     "epg": {
-        "url": "http://epg.51zmt.top:8000/e.xml.gz",
+        "url": "https://epg.zsdc.eu.org/t.xml",
         "updateTime": "08:00",
         "cacheDurationHours": 24
     }

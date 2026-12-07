@@ -185,7 +185,7 @@ namespace RtspRecServer.Server.Services.Epg
             try
             {
                 var config = _configurationService.GetAppConfig();
-                var epgUrl = config.Epg?.Url ?? "http://epg.51zmt.top:8000/e.xml.gz";
+                var epgUrl = config.Epg?.Url ?? "https://epg.zsdc.eu.org/t.xml";
                 
                 using var httpClient = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
                 using var response = await httpClient.GetAsync(epgUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
