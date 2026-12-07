@@ -60,7 +60,7 @@ public class RecordingManagerTests : IDisposable
             }, CancellationToken.None);
 
             Assert.Contains("广东卫视_20261203191219_20261203191335", task.TaskName);
-            Assert.Contains("playseek=20261203191219-20261203191435", task.Url);
+            Assert.Contains("playseek=20261203191219-20991231235959", task.Url);
         }
         finally
         {
@@ -133,15 +133,107 @@ public class RecordingManagerTests : IDisposable
     }
 
     [Fact]
-    public async Task UpdateTaskEndTime_RejectsPlaybackTask()
+    public async Task UpdateTaskEndTime_UpdatesPendingPlaybackTask()
     {
         var start = DateTimeOffset.UtcNow.AddHours(1);
         var task = AddTask(isLive: false, start, start.AddHours(1));
+        var newEnd = start.AddHours(2);
+
+        var updated = await _manager.UpdateTaskEndTimeAsync(task.Id, newEnd, CancellationToken.None);
+
+        Assert.NotNull(updated);
+        Assert.Equal(newEnd, updated!.EndTime);
+        Assert.Equal(newEnd, _store.GetById(task.Id)!.EndTime);
+        var startLocal = TimeZoneInfo.ConvertTime(start, BusinessTimeZone).ToString("yyyyMMddHHmmss");
+        Assert.Equal($"rtsp://host/PLTV/1.smil?playseek={startLocal}-20991231235959", updated.Url);
+        Assert.Single(_notifier.Tasks);
+    }
+
+    [Fact]
+    public async Task UpdateTaskEndTime_UpdatesRecordingPlaybackTask()
+    {
+        var start = DateTimeOffset.UtcNow.AddHours(-1);
+        var task = AddTask(isLive: false, start, start.AddHours(1), RecordingStatus.Recording);
+        var newEnd = DateTimeOffset.UtcNow.AddHours(1);
+
+        var updated = await _manager.UpdateTaskEndTimeAsync(task.Id, newEnd, CancellationToken.None);
+
+        Assert.NotNull(updated);
+        Assert.Equal(newEnd, updated!.EndTime);
+        Assert.Equal(task.Url, updated.Url);
+        Assert.Single(_notifier.Tasks);
+    }
+
+    [Fact]
+    public async Task UpdateTaskEndTime_RejectsExtendingRecordingPlaybackWithFixedEnd()
+    {
+        var start = DateTimeOffset.UtcNow.AddHours(-1);
+        var task = _store.Add(new RecordingTask
+        {
+            ChannelId = 1,
+            ChannelName = "CCTV-1",
+            Url = "rtsp://host/PLTV/1.smil?playseek=20260102030405-20260102033505",
+            TaskName = "task",
+            DisplayName = "task",
+            IsLive = false,
+            StartTime = start,
+            EndTime = start.AddHours(1),
+            Status = RecordingStatus.Recording
+        });
 
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(
             () => _manager.UpdateTaskEndTimeAsync(task.Id, start.AddHours(2), CancellationToken.None));
 
-        Assert.Contains("仅直播任务", exception.Message);
+        Assert.Contains("固定结束时间", exception.Message);
+    }
+
+    [Fact]
+    public async Task UpdateTaskTime_UpdatesPendingPlaybackUrl()
+    {
+        var directory = Directory.CreateTempSubdirectory("rtsp-task-time-");
+        try
+        {
+            var configuration = new ConfigurationService(directory.FullName);
+            var channel = configuration.AddChannel(new ChannelConfig
+            {
+                Name = "Test",
+                Url = "rtsp://host/PLTV/1.smil"
+            });
+            var manager = new RecordingManager(
+                _store,
+                configuration,
+                new NoopRecordingService(),
+                _notifier,
+                new TaskErrorLogService(_notifier),
+                NullLogger<RecordingManager>.Instance);
+            var start = DateTimeOffset.UtcNow.AddHours(1);
+            var task = _store.Add(new RecordingTask
+            {
+                ChannelId = channel.Id,
+                ChannelName = channel.Name,
+                Url = channel.Url,
+                TaskName = "task",
+                DisplayName = "task",
+                IsLive = false,
+                StartTime = start,
+                EndTime = start.AddHours(1),
+                Status = RecordingStatus.Pending
+            });
+            var newStart = start.AddMinutes(15);
+            var newEnd = start.AddHours(2);
+
+            var updated = await manager.UpdateTaskTimeAsync(task.Id, newStart, newEnd, CancellationToken.None);
+
+            Assert.NotNull(updated);
+            Assert.Equal(newStart, updated!.StartTime);
+            Assert.Equal(newEnd, updated.EndTime);
+            var startLocal = TimeZoneInfo.ConvertTime(newStart, BusinessTimeZone).ToString("yyyyMMddHHmmss");
+            Assert.Equal($"rtsp://host/PLTV/1.smil?playseek={startLocal}-20991231235959", updated.Url);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
     }
 
     [Fact]

@@ -32,15 +32,14 @@ public class RecordingUrlBuilderTests
     }
 
     [Fact]
-    public void Build_Pltv_AppendsLocalPlayseekWithOneMinutePadding()
+    public void Build_Pltv_AppendsOpenEndedLocalPlayseek()
     {
         var start = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.FromHours(8));
         var end = start.AddMinutes(30);
         var task = CreateTask("rtsp://host/PLTV/88888888/1.smil", start, end);
         var expectedStart = "20260102030405";
-        var expectedEnd = "20260102033505";
 
-        Assert.Equal($"rtsp://host/PLTV/88888888/1.smil?playseek={expectedStart}-{expectedEnd}", RecordingUrlBuilder.Build(task, Tz));
+        Assert.Equal($"rtsp://host/PLTV/88888888/1.smil?playseek={expectedStart}-20991231235959", RecordingUrlBuilder.Build(task, Tz));
     }
 
     [Fact]
@@ -53,6 +52,7 @@ public class RecordingUrlBuilderTests
         var url = RecordingUrlBuilder.Build(task, Tz);
 
         Assert.Contains("?token=abc&playseek=", url);
+        Assert.EndsWith("-20991231235959", url);
     }
 
     [Fact]
@@ -60,18 +60,21 @@ public class RecordingUrlBuilderTests
     {
         var task = CreateTask("rtsp://host/pltv/1.smil");
 
-        Assert.Contains("playseek=", RecordingUrlBuilder.Build(task, Tz));
+        var url = RecordingUrlBuilder.Build(task, Tz);
+
+        Assert.Contains("playseek=", url);
+        Assert.EndsWith("-20991231235959", url);
     }
 
     [Fact]
-    public void Build_Generic_UsesUtcStartAndEndWithOneMinutePadding()
+    public void Build_Generic_UsesUtcStartOnly()
     {
         var start = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.FromHours(8));
         var end = start.AddMinutes(30);
         var task = CreateTask("rtsp://host/live", start, end);
 
         Assert.Equal(
-            "rtsp://host/live?starttime=20260101T190405Z&endtime=20260101T193505Z",
+            "rtsp://host/live?starttime=20260101T190405Z",
             RecordingUrlBuilder.Build(task, Tz));
     }
 
@@ -83,8 +86,51 @@ public class RecordingUrlBuilderTests
         var task = CreateTask("rtsp://host/live?token=abc", start, end);
 
         Assert.Equal(
-            "rtsp://host/live?token=abc&starttime=20260101T190405Z&endtime=20260101T193505Z",
+            "rtsp://host/live?token=abc&starttime=20260101T190405Z",
             RecordingUrlBuilder.Build(task, Tz));
+    }
+
+    [Fact]
+    public void Rebuild_ReplacesExistingPlayseekWithOpenEndedRange()
+    {
+        var start = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.FromHours(8));
+        var task = CreateTask("rtsp://host/live?token=abc&playseek=20260102120000-20260102130000", start);
+
+        Assert.Equal(
+            "rtsp://host/live?token=abc&playseek=20260102030405-20991231235959",
+            RecordingUrlBuilder.Rebuild(task, Tz));
+    }
+
+    [Fact]
+    public void Rebuild_ReplacesStartTimeAndRemovesEndTime()
+    {
+        var start = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.FromHours(8));
+        var task = CreateTask("rtsp://host/live?starttime=old&endtime=old&token=abc", start);
+
+        Assert.Equal(
+            "rtsp://host/live?starttime=20260101T190405Z&token=abc",
+            RecordingUrlBuilder.Rebuild(task, Tz));
+    }
+
+    [Fact]
+    public void Rebuild_AppendsOpenEndedStartForPlainUrl()
+    {
+        var start = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.FromHours(8));
+        var task = CreateTask("rtsp://host/PLTV/1.smil", start);
+
+        Assert.Equal(
+            "rtsp://host/PLTV/1.smil?playseek=20260102030405-20991231235959",
+            RecordingUrlBuilder.Rebuild(task, Tz));
+    }
+
+    [Fact]
+    public void IsOpenEnded_DetectsPlayseekAndStartTimeForms()
+    {
+        Assert.True(RecordingUrlBuilder.IsOpenEnded("rtsp://host/PLTV/1.smil?playseek=20260102030405-20991231235959"));
+        Assert.True(RecordingUrlBuilder.IsOpenEnded("rtsp://host/PLTV/1.smil?playseek=20260102030405-"));
+        Assert.True(RecordingUrlBuilder.IsOpenEnded("rtsp://host/live?starttime=20260101T190405Z"));
+        Assert.False(RecordingUrlBuilder.IsOpenEnded("rtsp://host/PLTV/1.smil?playseek=20260102030405-20260102033505"));
+        Assert.False(RecordingUrlBuilder.IsOpenEnded("rtsp://host/live?starttime=20260101T190405Z&endtime=20260101T193505Z"));
     }
 
     private static RecordingTask CreateTask(

@@ -195,7 +195,7 @@ const getTaskDisplay = (task: RecordingTaskDto, nowMs: number): TaskDisplay => {
     progress,
     bitrateDisplay,
     showInfoActions: ['Completed', 'Failed', 'Stopped'].includes(normalizedStatus),
-    canEditEndTime: task.isLive && (normalizedStatus === 'Pending' || normalizedStatus === 'Recording'),
+    canEditEndTime: normalizedStatus === 'Pending' || normalizedStatus === 'Recording',
     canEditTaskTime: task.autoRecRuleId != null && normalizedStatus === 'Pending',
     canFollowAutoRec: task.autoRecRuleId != null && task.autoRecOverride === true && normalizedStatus === 'Pending',
     canRetry: normalizedStatus === 'Failed' || normalizedStatus === 'Stopped',

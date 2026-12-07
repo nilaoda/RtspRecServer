@@ -477,7 +477,7 @@ public sealed class RecordingManager
             };
             return next with
             {
-                Url = current.IsLive ? next.Url : RecordingUrlBuilder.Build(next, timeZone)
+                Url = current.IsLive ? next.Url : RecordingUrlBuilder.Rebuild(next, timeZone)
             };
         });
 
@@ -565,13 +565,9 @@ public sealed class RecordingManager
             throw new InvalidOperationException("任务正在停止，无法修改结束时间");
         }
 
+        var timeZone = _configurationService.GetTimeZone();
         var updated = _taskStore.TryUpdate(id, current =>
         {
-            if (!current.IsLive)
-            {
-                throw new InvalidOperationException("仅直播任务支持修改结束时间");
-            }
-
             if (recordingOnly && (session is null || current.Status != RecordingStatus.Recording))
             {
                 throw new InvalidOperationException("仅正在录制的直播任务支持批量延长");
@@ -593,13 +589,25 @@ public sealed class RecordingManager
                 throw new InvalidOperationException("结束时间必须晚于当前时间");
             }
 
-            return current with
+            if (!current.IsLive &&
+                current.Status == RecordingStatus.Recording &&
+                endTime > current.EndTime &&
+                !RecordingUrlBuilder.IsOpenEnded(current.Url))
+            {
+                throw new InvalidOperationException("该回放任务的 URL 仍包含固定结束时间，无法延长；请重新创建任务");
+            }
+
+            var next = current with
             {
                 EndTime = endTime,
                 AutoRecOverride = current.AutoRecRuleId.HasValue
                     ? (markAutoOverride || current.AutoRecOverride)
                     : current.AutoRecOverride
             };
+            // 回放任务只带开始时间，结束时间由调度器控制；待录制时同步重建 URL。
+            return !current.IsLive && current.Status == RecordingStatus.Pending
+                ? next with { Url = RecordingUrlBuilder.Rebuild(next, timeZone) }
+                : next;
         });
 
         if (updated is not null)
@@ -816,9 +824,8 @@ public sealed class RecordingManager
             _logger.LogWarning(ex, "发送录制任务启动通知失败，任务ID: {TaskId}", started.Id);
         }
 
-        var duration = !started.IsLive && started.EndTime > started.StartTime
-            ? started.EndTime - started.StartTime
-            : (TimeSpan?)null;
+        // 回放 URL 只带开始时间，结束时间由调度器控制；直播任务同样按墙钟停止。
+        var duration = (TimeSpan?)null;
 
         _ = Task.Run(async () =>
         {
@@ -881,7 +888,8 @@ public sealed class RecordingManager
                 }
                 if (finalStatus == RecordingStatus.Completed && !started.IsLive)
                 {
-                    var plannedDurationSeconds = (started.EndTime - started.StartTime).TotalSeconds;
+                    var finalTask = _taskStore.GetById(started.Id) ?? started;
+                    var plannedDurationSeconds = (finalTask.EndTime - finalTask.StartTime).TotalSeconds;
                     var actualPcrSeconds = result.PcrElapsedSeconds ?? 0;
 
                     // 如果实际录制的 PCR 时长比预估时长少超过 60 秒（1 分钟），则标记为失败
@@ -1203,7 +1211,7 @@ public sealed class RecordingManager
 
         public bool IsDue(DateTimeOffset now)
         {
-            return IsLive && EndTime <= now;
+            return EndTime <= now;
         }
 
         public bool RequestManualStop()
