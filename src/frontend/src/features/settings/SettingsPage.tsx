@@ -42,6 +42,8 @@ const settingsSchema = z
   .object({
     siteName: z.string().max(40, '网站名称不能超过 40 个字符'),
     timeZone: z.string().min(1, '时区不能为空'),
+    huaweiTimeOffsetHours: z.coerce.number().int('必须是整数').min(-14, '范围 -14 到 +14').max(14, '范围 -14 到 +14'),
+    zteTimeOffsetHours: z.coerce.number().int('必须是整数').min(-14, '范围 -14 到 +14').max(14, '范围 -14 到 +14'),
     port: z.coerce.number().int('必须是整数').min(1, '端口范围 1-65535').max(65535, '端口范围 1-65535'),
     host: z.string().min(1, '监听地址不能为空'),
     recordPath: z.string().min(1, '录制目录不能为空'),
@@ -90,6 +92,8 @@ const SettingsPage = () => {
   const initialValues: SettingsFormValues = {
     siteName: appConfig?.siteName ?? 'RTSP Hub',
     timeZone: appConfig?.timeZone ?? 'Asia/Shanghai',
+    huaweiTimeOffsetHours: appConfig?.huaweiTimeOffsetHours ?? 8,
+    zteTimeOffsetHours: appConfig?.zteTimeOffsetHours ?? 0,
     port: appConfig?.port ?? 8080,
     host: (appConfig?.host ?? ['0.0.0.0']).join(', '),
     recordPath: appConfig?.recordPath ?? './records',
@@ -127,6 +131,8 @@ const SettingsPage = () => {
       await updateConfig({
         siteName: values.siteName.trim(),
         timeZone: values.timeZone.trim(),
+        huaweiTimeOffsetHours: values.huaweiTimeOffsetHours,
+        zteTimeOffsetHours: values.zteTimeOffsetHours,
         port: values.port,
         host: hosts,
         recordPath: values.recordPath.trim(),
@@ -261,12 +267,45 @@ const SettingsPage = () => {
                       <Input placeholder="Asia/Shanghai" {...field} />
                     </FormControl>
                     <FormDescription>
-                      IANA 时区名称，例如 Asia/Shanghai。用于文件名、定时规则和 RTSP 回放时间计算；请与使用地区/浏览器时区保持一致，保存后立即生效。
+                      IANA 时区名称，例如 Asia/Shanghai。用于文件名和定时规则；请与使用地区/浏览器时区保持一致，保存后立即生效。
                     </FormDescription>
                     <FormMessage />
                   </FormItem>
                 )}
               />
+              <div className="grid gap-4 md:col-span-2 md:grid-cols-2">
+                <FormField
+                  control={form.control}
+                  name="huaweiTimeOffsetHours"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>华为平台偏移（小时）</FormLabel>
+                      <FormControl>
+                        <Input type="number" min={-14} max={14} step={1} {...field} />
+                      </FormControl>
+                      <FormDescription>例如 +8 表示 UTC+8；用于 `/PLTV/` 和 `/TVOD/` 回放参数。</FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name="zteTimeOffsetHours"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>中兴平台偏移（小时）</FormLabel>
+                      <FormControl>
+                        <Input type="number" min={-14} max={14} step={1} {...field} />
+                      </FormControl>
+                      <FormDescription>默认 0（UTC）；其余 HLS/RTSP 回放源按此偏移生成参数。</FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <p className="text-xs text-muted-foreground md:col-span-2">
+                  平台偏移只影响回放 URL 的时间参数，不影响直播任务、任务调度时间或录像文件名。
+                </p>
+              </div>
             </CardContent>
           </Card>
 

@@ -319,6 +319,8 @@ export const getConfig = () => fetchJson<AppConfig>('/api/config', { silent: tru
 export type UpdateConfigPayload = {
   siteName?: string
   timeZone?: string
+  huaweiTimeOffsetHours?: number
+  zteTimeOffsetHours?: number
   port?: number
   recordPath?: string
   host?: string[]

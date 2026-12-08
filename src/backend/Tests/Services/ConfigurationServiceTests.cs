@@ -317,6 +317,8 @@ public class ConfigurationServiceTests
                 Port = 9090,
                 RecordPath = " D:/records ",
                 Host = ["0.0.0.0", " 192.0.2.10 "],
+                HuaweiTimeOffsetHours = 6,
+                ZteTimeOffsetHours = -3,
                 UseAuth = true,
                 Username = " viewer ",
                 Password = null,
@@ -335,6 +337,9 @@ public class ConfigurationServiceTests
             Assert.Equal(9090, updated.Port);
             Assert.Equal("D:/records", updated.RecordPath);
             Assert.Equal(["0.0.0.0", "192.0.2.10"], updated.Host);
+            Assert.Equal(6, updated.HuaweiTimeOffsetHours);
+            Assert.Equal(-3, updated.ZteTimeOffsetHours);
+            Assert.Equal(6, service.GetAppConfigView().HuaweiTimeOffsetHours);
             Assert.True(updated.UseAuth);
             Assert.Equal("viewer", updated.Username);
             Assert.Equal("admin", updated.Password); // 空密码保持原值
@@ -348,6 +353,8 @@ public class ConfigurationServiceTests
 
             var reloaded = new ConfigurationService(directory).GetAppConfig();
             Assert.Equal(9090, reloaded.Port);
+            Assert.Equal(6, reloaded.HuaweiTimeOffsetHours);
+            Assert.Equal(-3, reloaded.ZteTimeOffsetHours);
             Assert.Equal("viewer", reloaded.Username);
         }
         finally
@@ -395,6 +402,27 @@ public class ConfigurationServiceTests
 
             Assert.Throws<InvalidOperationException>(
                 () => service.UpdateAppConfig(new AppConfigUpdateRequest { TimeZone = "Not/AZone" }));
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Theory]
+    [InlineData(-15)]
+    [InlineData(15)]
+    public void UpdateAppConfig_RejectsInvalidPlatformTimeOffsets(int offsetHours)
+    {
+        var directory = CreateTempDirectory();
+        try
+        {
+            var service = new ConfigurationService(directory);
+
+            Assert.Throws<InvalidOperationException>(() =>
+                service.UpdateAppConfig(new AppConfigUpdateRequest { HuaweiTimeOffsetHours = offsetHours }));
+            Assert.Throws<InvalidOperationException>(() =>
+                service.UpdateAppConfig(new AppConfigUpdateRequest { ZteTimeOffsetHours = offsetHours }));
         }
         finally
         {
@@ -488,6 +516,8 @@ public class ConfigurationServiceTests
         {
             var config = new ConfigurationService(directory).GetAppConfig();
             Assert.Equal(5, config.MaxRecordingTasks);
+            Assert.Equal(8, config.HuaweiTimeOffsetHours);
+            Assert.Equal(0, config.ZteTimeOffsetHours);
         }
         finally
         {
@@ -517,6 +547,8 @@ public class ConfigurationServiceTests
             var config = new ConfigurationService(directory).GetAppConfig();
 
             Assert.Equal("MP2T/TCP", config.RecordingTransport);
+            Assert.Equal(8, config.HuaweiTimeOffsetHours);
+            Assert.Equal(0, config.ZteTimeOffsetHours);
             Assert.True(config.WriteRecordingLog);
             Assert.Equal(10_000, config.TaskErrorLogMaxEntries);
             Assert.Equal("08:00", config.Epg.UpdateTime);

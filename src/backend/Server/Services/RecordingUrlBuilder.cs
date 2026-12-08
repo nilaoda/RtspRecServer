@@ -15,9 +15,9 @@ internal static class RecordingUrlBuilder
             return url;
         }
 
-        if (url.Contains("/PLTV/", StringComparison.OrdinalIgnoreCase))
+        if (PlaybackPlatformResolver.IsHuawei(url))
         {
-            // playseek 使用 RTSP 源所在时区的本地时间（不是服务端本地时区）。
+            // 华为 playseek 使用平台偏移后的本地时间。
             var startLocal = TimeZoneInfo.ConvertTime(task.StartTime, timeZone).ToString("yyyyMMddHHmmss");
             var separator = url.Contains('?') ? '&' : '?';
             return $"{url}{separator}playseek={startLocal}-{OpenEndedPlayseekEnd}";
@@ -28,9 +28,17 @@ internal static class RecordingUrlBuilder
             return url;
         }
 
-        var startUtc = task.StartTime.ToUniversalTime().ToString("yyyyMMddTHHmmssZ");
+        var startTime = FormatStartTime(task.StartTime, timeZone);
         var querySeparator = url.Contains('?') ? '&' : '?';
-        return $"{url}{querySeparator}starttime={startUtc}";
+        return $"{url}{querySeparator}starttime={startTime}";
+    }
+
+    private static string FormatStartTime(DateTimeOffset startTime, TimeZoneInfo sourceTimeZone)
+    {
+        var sourceLocal = TimeZoneInfo.ConvertTime(startTime, sourceTimeZone);
+        return sourceTimeZone.GetUtcOffset(startTime) == TimeSpan.Zero
+            ? sourceLocal.ToString("yyyyMMdd'T'HHmmss'Z'")
+            : sourceLocal.ToString("yyyyMMdd'T'HHmmsszzz");
     }
 
     /// <summary>
@@ -53,8 +61,8 @@ internal static class RecordingUrlBuilder
 
         if (HasQueryParameter(url, "starttime") || HasQueryParameter(url, "endtime"))
         {
-            var startUtc = task.StartTime.ToUniversalTime().ToString("yyyyMMddTHHmmssZ");
-            var updated = SetQueryParameter(url, "starttime", startUtc);
+            var startTime = FormatStartTime(task.StartTime, timeZone);
+            var updated = SetQueryParameter(url, "starttime", startTime);
             return RemoveQueryParameter(updated, "endtime");
         }
 

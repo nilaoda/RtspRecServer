@@ -43,6 +43,17 @@ public class RecordingUrlBuilderTests
     }
 
     [Fact]
+    public void Build_Tvod_AppendsOpenEndedLocalPlayseek()
+    {
+        var start = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.FromHours(8));
+        var task = CreateTask("rtsp://host/TVOD/1.smil", start);
+
+        Assert.Equal(
+            "rtsp://host/TVOD/1.smil?playseek=20260102030405-20991231235959",
+            RecordingUrlBuilder.Build(task, Tz));
+    }
+
+    [Fact]
     public void Build_Pltv_UsesAmpersandWhenQueryExists()
     {
         var start = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.FromHours(8));
@@ -75,7 +86,21 @@ public class RecordingUrlBuilderTests
 
         Assert.Equal(
             "rtsp://host/live?starttime=20260101T190405Z",
-            RecordingUrlBuilder.Build(task, Tz));
+            RecordingUrlBuilder.Build(task, TimeZoneInfo.Utc));
+    }
+
+    [Fact]
+    public void Build_Generic_UsesConfiguredPlatformOffset()
+    {
+        var start = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.FromHours(8));
+        var task = CreateTask("rtsp://host/live", start);
+        var timeZone = PlaybackPlatformResolver.ResolveTimeZone(
+            task.Url,
+            new AppConfig { ZteTimeOffsetHours = 8 });
+
+        Assert.Equal(
+            "rtsp://host/live?starttime=20260102T030405+08:00",
+            RecordingUrlBuilder.Build(task, timeZone));
     }
 
     [Fact]
@@ -87,7 +112,7 @@ public class RecordingUrlBuilderTests
 
         Assert.Equal(
             "rtsp://host/live?token=abc&starttime=20260101T190405Z",
-            RecordingUrlBuilder.Build(task, Tz));
+            RecordingUrlBuilder.Build(task, TimeZoneInfo.Utc));
     }
 
     [Fact]
@@ -109,7 +134,7 @@ public class RecordingUrlBuilderTests
 
         Assert.Equal(
             "rtsp://host/live?starttime=20260101T190405Z&token=abc",
-            RecordingUrlBuilder.Rebuild(task, Tz));
+            RecordingUrlBuilder.Rebuild(task, TimeZoneInfo.Utc));
     }
 
     [Fact]
@@ -121,6 +146,31 @@ public class RecordingUrlBuilderTests
         Assert.Equal(
             "rtsp://host/PLTV/1.smil?playseek=20260102030405-20991231235959",
             RecordingUrlBuilder.Rebuild(task, Tz));
+    }
+
+    [Fact]
+    public void Rebuild_Tvod_AppendsOpenEndedLocalPlayseek()
+    {
+        var start = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.FromHours(8));
+        var task = CreateTask("rtsp://host/TVOD/1.smil", start);
+
+        Assert.Equal(
+            "rtsp://host/TVOD/1.smil?playseek=20260102030405-20991231235959",
+            RecordingUrlBuilder.Rebuild(task, Tz));
+    }
+
+    [Fact]
+    public void Rebuild_Generic_UsesConfiguredPlatformOffset()
+    {
+        var start = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.FromHours(8));
+        var task = CreateTask("rtsp://host/live?starttime=old&endtime=old", start);
+        var timeZone = PlaybackPlatformResolver.ResolveTimeZone(
+            task.Url,
+            new AppConfig { ZteTimeOffsetHours = 8 });
+
+        Assert.Equal(
+            "rtsp://host/live?starttime=20260102T030405+08:00",
+            RecordingUrlBuilder.Rebuild(task, timeZone));
     }
 
     [Fact]

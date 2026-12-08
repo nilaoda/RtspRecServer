@@ -103,11 +103,12 @@ internal sealed class ChannelRecordingSimulation(
         {
             if (!isLive)
             {
+                var playbackTimeZone = configuration.GetPlaybackTimeZone(channel.Url);
                 task = task with
                 {
                     Url = isHls
-                        ? HlsUrlBuilder.Build(task, configuration.GetTimeZone())
-                        : RecordingUrlBuilder.Build(task, configuration.GetTimeZone())
+                        ? HlsUrlBuilder.Build(task, playbackTimeZone)
+                        : RecordingUrlBuilder.Build(task, playbackTimeZone)
                 };
             }
 

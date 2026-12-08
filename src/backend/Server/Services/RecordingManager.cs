@@ -165,14 +165,19 @@ public sealed class RecordingManager
             AutoRecProgramEnd = autoRec?.ProgramEnd
         };
 
-        var prepared = task with
+        var playbackUrl = task.Url;
+        if (isHlsCatchup)
         {
-            Url = isHlsCatchup
-                ? HlsUrlBuilder.Build(channel.Url, request.StartTime, request.EndTime, timeZone)
-                : isLive || isHls
-                    ? task.Url
-                    : RecordingUrlBuilder.Build(task, timeZone)
-        };
+            var playbackTimeZone = _configurationService.GetPlaybackTimeZone(channel.Url);
+            playbackUrl = HlsUrlBuilder.Build(channel.Url, request.StartTime, request.EndTime, playbackTimeZone);
+        }
+        else if (!isLive && !isHls)
+        {
+            var playbackTimeZone = _configurationService.GetPlaybackTimeZone(channel.Url);
+            playbackUrl = RecordingUrlBuilder.Build(task, playbackTimeZone);
+        }
+
+        var prepared = task with { Url = playbackUrl };
         RecordingTask created;
         lock (_taskTransitionLock)
         {
@@ -487,13 +492,17 @@ public sealed class RecordingManager
                     ? (markAutoOverride || current.AutoRecOverride)
                     : current.AutoRecOverride
             };
+            if (current.IsLive)
+            {
+                return next;
+            }
+
+            var playbackTimeZone = _configurationService.GetPlaybackTimeZone(current.Url);
             return next with
             {
-                Url = current.IsLive
-                    ? next.Url
-                    : current.IsHls
-                        ? HlsUrlBuilder.Build(next, timeZone)
-                        : RecordingUrlBuilder.Rebuild(next, timeZone)
+                Url = current.IsHls
+                    ? HlsUrlBuilder.Build(next, playbackTimeZone)
+                    : RecordingUrlBuilder.Rebuild(next, playbackTimeZone)
             };
         });
 
@@ -581,7 +590,6 @@ public sealed class RecordingManager
             throw new InvalidOperationException("任务正在停止，无法修改结束时间");
         }
 
-        var timeZone = _configurationService.GetTimeZone();
         var updated = _taskStore.TryUpdate(id, current =>
         {
             if (recordingOnly && (session is null || current.Status != RecordingStatus.Recording))
@@ -628,11 +636,12 @@ public sealed class RecordingManager
             // 回放任务在待录制阶段重建 URL；HLS 回放使用 starttime/endtime，RTSP 回放使用 playseek/starttime。
             if (!current.IsLive && current.Status == RecordingStatus.Pending)
             {
+                var playbackTimeZone = _configurationService.GetPlaybackTimeZone(current.Url);
                 return next with
                 {
                     Url = current.IsHls
-                        ? HlsUrlBuilder.Build(next, timeZone)
-                        : RecordingUrlBuilder.Rebuild(next, timeZone)
+                        ? HlsUrlBuilder.Build(next, playbackTimeZone)
+                        : RecordingUrlBuilder.Rebuild(next, playbackTimeZone)
                 };
             }
 

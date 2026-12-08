@@ -9,6 +9,8 @@ export type EpgConfig = {
 export type AppConfig = {
   siteName: string
   timeZone: string
+  huaweiTimeOffsetHours: number
+  zteTimeOffsetHours: number
   port: number
   recordPath: string
   host: string[]

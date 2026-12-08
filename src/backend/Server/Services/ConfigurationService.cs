@@ -84,6 +84,18 @@ public sealed class ConfigurationService
                 throw new InvalidOperationException("时区无效，请填写 IANA 时区，例如 Asia/Shanghai");
             }
 
+            var huaweiTimeOffsetHours = request.HuaweiTimeOffsetHours ?? current.HuaweiTimeOffsetHours;
+            if (huaweiTimeOffsetHours is < -14 or > 14)
+            {
+                throw new InvalidOperationException("华为平台时区偏移必须在 -14 到 +14 小时之间");
+            }
+
+            var zteTimeOffsetHours = request.ZteTimeOffsetHours ?? current.ZteTimeOffsetHours;
+            if (zteTimeOffsetHours is < -14 or > 14)
+            {
+                throw new InvalidOperationException("中兴平台时区偏移必须在 -14 到 +14 小时之间");
+            }
+
             var port = request.Port ?? current.Port;
             if (port is < 1 or > 65535)
             {
@@ -170,6 +182,8 @@ public sealed class ConfigurationService
             {
                 SiteName = siteName,
                 TimeZone = timeZone,
+                HuaweiTimeOffsetHours = huaweiTimeOffsetHours,
+                ZteTimeOffsetHours = zteTimeOffsetHours,
                 Port = port,
                 RecordPath = recordPath,
                 Host = host,
@@ -203,6 +217,8 @@ public sealed class ConfigurationService
         {
             SiteName = config.SiteName,
             TimeZone = config.TimeZone,
+            HuaweiTimeOffsetHours = config.HuaweiTimeOffsetHours,
+            ZteTimeOffsetHours = config.ZteTimeOffsetHours,
             Port = config.Port,
             RecordPath = config.RecordPath,
             Host = config.Host,
@@ -262,6 +278,9 @@ public sealed class ConfigurationService
     }
 
     public TimeZoneInfo GetTimeZone() => ResolveTimeZone(GetAppConfig().TimeZone);
+
+    public TimeZoneInfo GetPlaybackTimeZone(string sourceUrl) =>
+        PlaybackPlatformResolver.ResolveTimeZone(sourceUrl, GetAppConfig());
 
     /// <summary>解析配置的业务时区；无效或缺少 tzdata 时回退到 Asia/Shanghai/UTC+8。</summary>
     public static TimeZoneInfo ResolveTimeZone(string? id)
@@ -651,6 +670,17 @@ public sealed class ConfigurationService
         if (!TryFindTimeZone(config.TimeZone, out _))
         {
             config = config with { TimeZone = "Asia/Shanghai" };
+        }
+        // Missing numeric fields deserialize as zero; restore platform defaults for legacy configs.
+        if (!json.Contains("\"huaweiTimeOffsetHours\"", StringComparison.OrdinalIgnoreCase) ||
+            config.HuaweiTimeOffsetHours is < -14 or > 14)
+        {
+            config = config with { HuaweiTimeOffsetHours = 8 };
+        }
+        if (!json.Contains("\"zteTimeOffsetHours\"", StringComparison.OrdinalIgnoreCase) ||
+            config.ZteTimeOffsetHours is < -14 or > 14)
+        {
+            config = config with { ZteTimeOffsetHours = 0 };
         }
         var hosts = NormalizeHosts(config.Host ?? []);
         if (hosts.Length == 0)

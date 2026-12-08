@@ -4,8 +4,12 @@ public sealed record AppConfig
 {
     /// <summary>站点名称，用于区分同一局域网内的多个部署</summary>
     public string SiteName { get; init; } = "RTSP Hub";
-    /// <summary>业务时区（IANA），用于文件名、定时规则和 RTSP 回放时间计算</summary>
+    /// <summary>业务时区（IANA），用于文件名和定时规则</summary>
     public string TimeZone { get; init; } = "Asia/Shanghai";
+    /// <summary>华为平台回放源的 UTC 偏移（小时）</summary>
+    public int HuaweiTimeOffsetHours { get; init; } = 8;
+    /// <summary>中兴平台回放源的 UTC 偏移（小时）</summary>
+    public int ZteTimeOffsetHours { get; init; }
     public int Port { get; init; } = 8080;
     public string RecordPath { get; init; } = "./records";
     public string[] Host { get; init; } = ["0.0.0.0"];
@@ -40,6 +44,8 @@ public sealed record AppConfigUpdateRequest
 {
     public string? SiteName { get; init; }
     public string? TimeZone { get; init; }
+    public int? HuaweiTimeOffsetHours { get; init; }
+    public int? ZteTimeOffsetHours { get; init; }
     public int? Port { get; init; }
     public string? RecordPath { get; init; }
     public string[]? Host { get; init; }
@@ -59,6 +65,8 @@ public sealed record AppConfigView
 {
     public string SiteName { get; init; } = string.Empty;
     public string TimeZone { get; init; } = string.Empty;
+    public int HuaweiTimeOffsetHours { get; init; }
+    public int ZteTimeOffsetHours { get; init; }
     public int Port { get; init; }
     public string RecordPath { get; init; } = string.Empty;
     public string[] Host { get; init; } = [];

@@ -69,7 +69,50 @@ public class RecordingManagerTests : IDisposable
     }
 
     [Fact]
-    public async Task StartLiveTask_UsesActualStartTimeInTaskName()
+    public async Task CreateTaskAsync_ZteRtspUsesConfiguredPlatformOffset()
+    {
+        var directory = Directory.CreateTempSubdirectory("rtsp-zte-timezone-");
+        try
+        {
+            var configuration = new ConfigurationService(directory.FullName);
+            configuration.UpdateAppConfig(new AppConfigUpdateRequest { ZteTimeOffsetHours = 2 });
+            var channel = configuration.AddChannel(new ChannelConfig
+            {
+                Name = "ZTE",
+                Url = "rtsp://host/live"
+            });
+            var manager = new RecordingManager(
+                _store,
+                configuration,
+                new NoopRecordingService(),
+                _notifier,
+                new TaskErrorLogService(_notifier),
+                NullLogger<RecordingManager>.Instance);
+            var start = DateTimeOffset.UtcNow.AddHours(1);
+            var end = start.AddMinutes(30);
+            var expectedStart = start.ToOffset(TimeSpan.FromHours(2)).ToString("yyyyMMdd'T'HHmmsszzz");
+
+            var task = await manager.CreateTaskAsync(new RecordingTaskCreateRequest
+            {
+                ChannelId = channel.Id,
+                StartTime = start,
+                EndTime = end,
+                TaskName = "Playback"
+            }, CancellationToken.None);
+
+            Assert.False(task.IsLive);
+            Assert.Equal($"rtsp://host/live?starttime={expectedStart}", task.Url);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("rtp://239.1.1.1:8000")]
+    [InlineData("http://udpxy.example.com:5140/rtp/239.1.1.1:8000")]
+    public async Task StartLiveTask_UsesActualStartTimeInTaskName(string sourceUrl)
     {
         var directory = Directory.CreateTempSubdirectory("rtsp-live-start-");
         try
@@ -78,12 +121,14 @@ public class RecordingManagerTests : IDisposable
             configuration.UpdateAppConfig(new AppConfigUpdateRequest
             {
                 RecordPath = directory.FullName,
-                WriteRecordingLog = false
+                WriteRecordingLog = false,
+                HuaweiTimeOffsetHours = -7,
+                ZteTimeOffsetHours = 12
             });
             var channel = configuration.AddChannel(new ChannelConfig
             {
                 Name = "测试直播",
-                Url = "rtp://239.1.1.1:8000"
+                Url = sourceUrl
             });
             var manager = new RecordingManager(
                 _store,
@@ -102,6 +147,11 @@ public class RecordingManagerTests : IDisposable
                 TaskName = "Live"
             }, CancellationToken.None);
 
+            var scheduledStartLocal = TimeZoneInfo.ConvertTime(scheduledStart, BusinessTimeZone);
+            Assert.True(created.IsLive);
+            Assert.Equal(sourceUrl, created.Url);
+            Assert.Equal(scheduledStart, created.StartTime);
+            Assert.Equal($"Live_测试直播_{scheduledStartLocal:yyyyMMddHHmmss}", created.TaskName);
             Assert.True(await manager.TryStartTaskAsync(created, CancellationToken.None));
 
             var started = _store.GetById(created.Id);
@@ -138,8 +188,8 @@ public class RecordingManagerTests : IDisposable
                 NullLogger<RecordingManager>.Instance);
             var start = DateTimeOffset.UtcNow.AddHours(-2);
             var end = start.AddMinutes(5);
-            var startLocal = TimeZoneInfo.ConvertTime(start, BusinessTimeZone).ToString("yyyyMMddHHmmss");
-            var endLocal = TimeZoneInfo.ConvertTime(end, BusinessTimeZone).ToString("yyyyMMddHHmmss");
+            var startLocal = TimeZoneInfo.ConvertTime(start, TimeZoneInfo.Utc).ToString("yyyyMMddHHmmss");
+            var endLocal = TimeZoneInfo.ConvertTime(end, TimeZoneInfo.Utc).ToString("yyyyMMddHHmmss");
 
             var task = await manager.CreateTaskAsync(new RecordingTaskCreateRequest
             {
@@ -153,6 +203,50 @@ public class RecordingManagerTests : IDisposable
             Assert.False(task.IsLive);
             Assert.Equal(
                 $"http://host/live.m3u8?token=abc&starttime={startLocal}&endtime={endLocal}",
+                task.Url);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task CreateTaskAsync_HuaweiHlsUsesHuaweiOffset()
+    {
+        var directory = Directory.CreateTempSubdirectory("rtsp-huawei-hls-");
+        try
+        {
+            var configuration = new ConfigurationService(directory.FullName);
+            var channel = configuration.AddChannel(new ChannelConfig
+            {
+                Name = "Huawei HLS",
+                Url = "http://host/TVOD/live.m3u8?token=abc"
+            });
+            var manager = new RecordingManager(
+                _store,
+                configuration,
+                new NoopRecordingService(),
+                _notifier,
+                new TaskErrorLogService(_notifier),
+                NullLogger<RecordingManager>.Instance);
+            var start = DateTimeOffset.UtcNow.AddHours(-2);
+            var end = start.AddMinutes(5);
+            var startHuawei = start.ToOffset(TimeSpan.FromHours(8)).ToString("yyyyMMddHHmmss");
+            var endHuawei = end.ToOffset(TimeSpan.FromHours(8)).ToString("yyyyMMddHHmmss");
+
+            var task = await manager.CreateTaskAsync(new RecordingTaskCreateRequest
+            {
+                ChannelId = channel.Id,
+                StartTime = start,
+                EndTime = end,
+                TaskName = "Playback"
+            }, CancellationToken.None);
+
+            Assert.True(task.IsHls);
+            Assert.False(task.IsLive);
+            Assert.Equal(
+                $"http://host/TVOD/live.m3u8?token=abc&starttime={startHuawei}&endtime={endHuawei}",
                 task.Url);
         }
         finally
@@ -179,15 +273,15 @@ public class RecordingManagerTests : IDisposable
             Status = RecordingStatus.Pending
         });
         var newEnd = start.AddHours(2);
-        var startLocal = TimeZoneInfo.ConvertTime(start, BusinessTimeZone).ToString("yyyyMMddHHmmss");
-        var endLocal = TimeZoneInfo.ConvertTime(newEnd, BusinessTimeZone).ToString("yyyyMMddHHmmss");
+        var startUtc = TimeZoneInfo.ConvertTime(start, TimeZoneInfo.Utc).ToString("yyyyMMddHHmmss");
+        var endUtc = TimeZoneInfo.ConvertTime(newEnd, TimeZoneInfo.Utc).ToString("yyyyMMddHHmmss");
 
         var updated = await _manager.UpdateTaskEndTimeAsync(task.Id, newEnd, CancellationToken.None);
 
         Assert.NotNull(updated);
         Assert.Equal(newEnd, updated!.EndTime);
         Assert.Equal(
-            $"http://host/live.m3u8?starttime={startLocal}&endtime={endLocal}",
+            $"http://host/live.m3u8?starttime={startUtc}&endtime={endUtc}",
             updated.Url);
     }
 
@@ -209,15 +303,15 @@ public class RecordingManagerTests : IDisposable
             Status = RecordingStatus.Pending
         });
         var newEnd = start.AddMinutes(10);
-        var startLocal = TimeZoneInfo.ConvertTime(start, BusinessTimeZone).ToString("yyyyMMddHHmmss");
-        var endLocal = TimeZoneInfo.ConvertTime(newEnd, BusinessTimeZone).ToString("yyyyMMddHHmmss");
+        var startUtc = TimeZoneInfo.ConvertTime(start, TimeZoneInfo.Utc).ToString("yyyyMMddHHmmss");
+        var endUtc = TimeZoneInfo.ConvertTime(newEnd, TimeZoneInfo.Utc).ToString("yyyyMMddHHmmss");
 
         var updated = await _manager.UpdateTaskEndTimeAsync(task.Id, newEnd, CancellationToken.None);
 
         Assert.NotNull(updated);
         Assert.Equal(newEnd, updated!.EndTime);
         Assert.Equal(
-            $"http://host/live.m3u8?starttime={startLocal}&endtime={endLocal}",
+            $"http://host/live.m3u8?starttime={startUtc}&endtime={endUtc}",
             updated.Url);
     }
 
@@ -316,7 +410,7 @@ public class RecordingManagerTests : IDisposable
     }
 
     [Fact]
-    public async Task UpdateTaskTime_UpdatesPendingPlaybackUrl()
+    public async Task UpdateTaskTime_UsesTaskPlatformWhenChannelUrlChanges()
     {
         var directory = Directory.CreateTempSubdirectory("rtsp-task-time-");
         try
@@ -347,6 +441,7 @@ public class RecordingManagerTests : IDisposable
                 EndTime = start.AddHours(1),
                 Status = RecordingStatus.Pending
             });
+            configuration.UpdateChannel(channel.Id, channel with { Url = "rtsp://host/live" });
             var newStart = start.AddMinutes(15);
             var newEnd = start.AddHours(2);
 
