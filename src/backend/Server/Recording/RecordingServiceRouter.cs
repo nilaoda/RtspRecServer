@@ -5,17 +5,20 @@ namespace RtspRecServer.Server.Recording;
 internal sealed class RecordingServiceRouter : IRecordingService
 {
     private readonly RtspRecordingService _rtspRecordingService;
+    private readonly HlsRecordingService _hlsRecordingService;
     private readonly HttpLiveRecordingService _httpLiveRecordingService;
     private readonly UdpLiveRecordingService _udpLiveRecordingService;
     private readonly SharedLiveRecordingService _sharedLiveRecordingService;
 
     public RecordingServiceRouter(
         RtspRecordingService rtspRecordingService,
+        HlsRecordingService hlsRecordingService,
         HttpLiveRecordingService httpLiveRecordingService,
         UdpLiveRecordingService udpLiveRecordingService,
         SharedLiveRecordingService sharedLiveRecordingService)
     {
         _rtspRecordingService = rtspRecordingService;
+        _hlsRecordingService = hlsRecordingService;
         _httpLiveRecordingService = httpLiveRecordingService;
         _udpLiveRecordingService = udpLiveRecordingService;
         _sharedLiveRecordingService = sharedLiveRecordingService;
@@ -32,6 +35,12 @@ internal sealed class RecordingServiceRouter : IRecordingService
     {
         if (task.IsLive)
         {
+            if (LiveSourceClassifier.IsHls(task.Url))
+            {
+                return _hlsRecordingService.RecordAsync(
+                    task, outputPath, targetDuration, recordingTransport, onProgress, cancellationToken, output);
+            }
+
             // 扫描与模拟录制的调用方提供输出流，保持它们独立采样。
             if (output is null && LiveRecordingSourceKey.FromTask(task) is { } sourceKey)
             {

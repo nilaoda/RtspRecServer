@@ -4,10 +4,9 @@ export const getRecordingSourceMode = (value: string): 'live' | 'catchup' | null
   if (/^rtsps?:\/\//i.test(url)) return 'catchup'
 
   try {
-    const { protocol, pathname } = new URL(url)
-    if ((protocol === 'http:' || protocol === 'https:') && /\/(rtp|udp)\//i.test(pathname)) {
-      return 'live'
-    }
+    const { protocol } = new URL(url)
+    // HTTP(S) 中 /rtp/、/udp/ 是 udpxy 连续 TS，其余按简单 HLS 源处理。
+    if (protocol === 'http:' || protocol === 'https:') return 'live'
   } catch {
     return null
   }

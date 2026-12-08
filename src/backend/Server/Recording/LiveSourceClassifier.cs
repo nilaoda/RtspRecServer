@@ -15,15 +15,8 @@ internal static class LiveSourceClassifier
             return true;
         }
 
-        if (Uri.TryCreate(value, UriKind.Absolute, out var uri) &&
-            (uri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase) ||
-             uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase)))
-        {
-            return uri.AbsolutePath.Contains("/rtp/", StringComparison.OrdinalIgnoreCase) ||
-                   uri.AbsolutePath.Contains("/udp/", StringComparison.OrdinalIgnoreCase);
-        }
-
-        return false;
+        // HTTP(S) 统一按直播源处理：/rtp/、/udp/ 是连续 TS，其余交给 HLS 录制。
+        return IsHttpSource(value);
     }
 
     public static bool IsDirectLive(string url)
@@ -54,6 +47,10 @@ internal static class LiveSourceClassifier
         {
             return "UDP";
         }
+        if (IsHls(value))
+        {
+            return "HLS";
+        }
         if (IsHttpLive(value))
         {
             return "HTTP";
@@ -64,14 +61,37 @@ internal static class LiveSourceClassifier
 
     public static bool IsHttpLive(string url)
     {
-        if (string.IsNullOrWhiteSpace(url))
+        if (!TryGetHttpUri(url, out var uri))
         {
             return false;
         }
 
-        var value = url.Trim();
-        return IsLive(value) &&
-               (value.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
-                value.StartsWith("https://", StringComparison.OrdinalIgnoreCase));
+        return uri.AbsolutePath.Contains("/rtp/", StringComparison.OrdinalIgnoreCase) ||
+               uri.AbsolutePath.Contains("/udp/", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>非 udpxy 的 HTTP(S) 地址按简单 HLS 源处理。</summary>
+    public static bool IsHls(string url) =>
+        TryGetHttpUri(url, out _) && !IsHttpLive(url);
+
+    private static bool IsHttpSource(string url) => TryGetHttpUri(url, out _);
+
+    private static bool TryGetHttpUri(string url, out Uri uri)
+    {
+        uri = null!;
+        if (string.IsNullOrWhiteSpace(url) ||
+            !Uri.TryCreate(url.Trim(), UriKind.Absolute, out var parsed))
+        {
+            return false;
+        }
+
+        if (!parsed.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase) &&
+            !parsed.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        uri = parsed;
+        return true;
     }
 }

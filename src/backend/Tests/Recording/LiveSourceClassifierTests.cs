@@ -11,6 +11,9 @@ public class LiveSourceClassifierTests
     [InlineData("rtp://239.1.1.1:8000")]
     [InlineData("rtp://@239.1.1.1:8000")]
     [InlineData("udp://@239.1.1.1:8000")]
+    [InlineData("http://host/live.m3u8")]
+    [InlineData("http://host/608807420")]
+    [InlineData("http://host/path?next=/rtp/239.1.1.1:8000")]
     public void IsLive_ReturnsTrueForLiveSources(string url)
     {
         Assert.True(LiveSourceClassifier.IsLive(url));
@@ -18,8 +21,6 @@ public class LiveSourceClassifierTests
 
     [Theory]
     [InlineData("rtsp://host/PLTV/1.smil")]
-    [InlineData("http://host/live.m3u8")]
-    [InlineData("http://host/path?next=/rtp/239.1.1.1:8000")]
     [InlineData("")]
     public void IsLive_ReturnsFalseForNonLiveSources(string url)
     {
@@ -40,10 +41,22 @@ public class LiveSourceClassifierTests
     [InlineData("rtp://239.1.1.1:8000", "MP2T/TCP", "RTP/UDP")]
     [InlineData("udp://@239.1.1.1:8000", "MP2T/TCP", "UDP")]
     [InlineData("http://host/rtp/239.1.1.1:8000", "MP2T/TCP", "HTTP")]
+    [InlineData("http://host/live.m3u8", "MP2T/TCP", "HLS")]
     [InlineData("rtsp://host/live", "MP2T/RTP/TCP", "MP2T/RTP/TCP")]
     public void GetTransportDescription_UsesActualLiveTransport(string url, string fallback, string expected)
     {
         Assert.Equal(expected, LiveSourceClassifier.GetTransportDescription(url, fallback));
+    }
+
+    [Theory]
+    [InlineData("http://host/rtp/239.1.1.1:8000", false)]
+    [InlineData("https://host/udp/239.1.1.1:8000", false)]
+    [InlineData("http://host/live.m3u8", true)]
+    [InlineData("http://host/608807420", true)]
+    [InlineData("rtsp://host/live", false)]
+    public void IsHls_RequiresNonUdpxyHttpSource(string url, bool expected)
+    {
+        Assert.Equal(expected, LiveSourceClassifier.IsHls(url));
     }
 
     [Theory]

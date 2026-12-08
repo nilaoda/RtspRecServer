@@ -6,7 +6,7 @@ internal readonly record struct LiveRecordingSourceKey(string? HttpUrl, DirectUd
 {
     public static LiveRecordingSourceKey? FromTask(RecordingTask task)
     {
-        if (!task.IsLive)
+        if (!task.IsLive || LiveSourceClassifier.IsHls(task.Url))
         {
             return null;
         }

@@ -58,6 +58,7 @@ try
     builder.Services.AddSingleton<ConfigurationService>();
     builder.Services.AddSingleton<RecordingTaskStore>();
     builder.Services.AddSingleton<RtspRecordingService>();
+    builder.Services.AddSingleton<HlsRecordingService>();
     builder.Services.AddSingleton<HttpLiveRecordingService>();
     builder.Services.AddSingleton<UdpLiveRecordingService>();
     builder.Services.AddSingleton<SharedLiveRecordingService>();
