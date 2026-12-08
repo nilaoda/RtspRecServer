@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Net;
 using Serilog;
@@ -7,14 +8,16 @@ using RtspRecServer.Shared;
 namespace RtspRecServer.Server.Recording;
 
 /// <summary>
-/// 简单 HLS 录制：选择首个变体，按媒体序列下载 MPEG-TS 分片并原样拼接。
+/// 简单 HLS 录制：主播放列表选择码率最高的变体，按媒体序列下载 MPEG-TS 分片并原样拼接。
+/// 分片边下载边写入，不在内存中保留完整分片。
 /// 不支持加密、BYTERANGE、EXT-X-MAP/fMP4 和多音轨切换。
 /// </summary>
 public sealed class HlsRecordingService : IRecordingService
 {
     private const int MaxAttempts = 3;
+    private const int CopyBufferBytes = 64 * 1024;
     private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(1);
-    private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(120);
     private static readonly HttpClient HttpClient = CreateHttpClient();
 
     public async Task<RecordingResult> RecordAsync(
@@ -73,6 +76,13 @@ public sealed class HlsRecordingService : IRecordingService
             }
 
             var playlist = await LoadMediaPlaylistAsync(new Uri(task.Url), cancellationToken);
+            if (sink is null)
+            {
+                ownedFile = new FileStream(
+                    outputPath, FileMode.CreateNew, FileAccess.Write, FileShare.Read, 64 * 1024, FileOptions.Asynchronous);
+                sink = ownedFile;
+            }
+
             var nextSequence = playlist.MediaSequence;
             var firstSegment = true;
 
@@ -92,33 +102,22 @@ public sealed class HlsRecordingService : IRecordingService
                              .OrderBy(segment => segment.Sequence))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    var data = await DownloadSegmentWithRetryAsync(segment.Uri, cancellationToken);
-                    if (firstSegment && !MpegTsValidator.LooksLikeMpegTs(data))
+                    var copy = await CopySegmentWithRetryAsync(
+                        segment.Uri, sink!, analysis, validateTs: firstSegment, cancellationToken);
+                    bytesWritten += copy.BytesWritten;
+                    if (!copy.Success)
                     {
-                        return Finish(false, "HLS 分片不是 MPEG-TS，暂不支持该 HLS 格式");
+                        return Finish(false, copy.Error);
                     }
 
                     firstSegment = false;
-                    if (sink is null)
-                    {
-                        ownedFile = new FileStream(
-                            outputPath, FileMode.CreateNew, FileAccess.Write, FileShare.Read, 64 * 1024, FileOptions.Asynchronous);
-                        sink = ownedFile;
-                    }
-
-                    await sink.WriteAsync(data, CancellationToken.None);
-                    bytesWritten += data.Length;
-                    analysis?.Append(data);
                     nextSequence = segment.Sequence + 1;
                     ReportProgress();
                 }
 
                 if (playlist.EndList)
                 {
-                    if (sink is not null)
-                    {
-                        await sink.FlushAsync(CancellationToken.None);
-                    }
+                    await sink!.FlushAsync(CancellationToken.None);
                     ReportProgress(force: true);
                     return Finish(true, null);
                 }
@@ -146,14 +145,104 @@ public sealed class HlsRecordingService : IRecordingService
         }
     }
 
+    private static async Task<SegmentCopyResult> CopySegmentWithRetryAsync(
+        Uri uri,
+        Stream sink,
+        TsLiveAnalysisSession? analysis,
+        bool validateTs,
+        CancellationToken cancellationToken)
+    {
+        Exception? lastError = null;
+        for (var attempt = 0; attempt < MaxAttempts; attempt++)
+        {
+            long written = 0;
+            try
+            {
+                using var response = await HttpClient.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+                response.EnsureSuccessStatusCode();
+                await using var source = await response.Content.ReadAsStreamAsync(cancellationToken);
+
+                // 只预读足够判断 TS 同步的头部，其余数据边读边写。
+                var header = new byte[564];
+                var headerLength = 0;
+                while (headerLength < header.Length)
+                {
+                    var read = await source.ReadAsync(header.AsMemory(headerLength), cancellationToken);
+                    if (read == 0)
+                    {
+                        break;
+                    }
+                    headerLength += read;
+                }
+
+                if (headerLength == 0)
+                {
+                    return new SegmentCopyResult(false, "HLS 分片为空", 0);
+                }
+                if (validateTs && !MpegTsValidator.LooksLikeMpegTs(header.AsSpan(0, headerLength)))
+                {
+                    return new SegmentCopyResult(false, "HLS 分片不是 MPEG-TS，暂不支持该 HLS 格式", 0);
+                }
+
+                await sink.WriteAsync(header.AsMemory(0, headerLength), CancellationToken.None);
+                analysis?.Append(header.AsSpan(0, headerLength));
+                written += headerLength;
+
+                var buffer = ArrayPool<byte>.Shared.Rent(CopyBufferBytes);
+                try
+                {
+                    while (true)
+                    {
+                        var read = await source.ReadAsync(buffer.AsMemory(0, buffer.Length), cancellationToken);
+                        if (read == 0)
+                        {
+                            break;
+                        }
+
+                        await sink.WriteAsync(buffer.AsMemory(0, read), CancellationToken.None);
+                        analysis?.Append(buffer.AsSpan(0, read));
+                        written += read;
+                    }
+                }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(buffer);
+                }
+
+                return new SegmentCopyResult(true, null, written);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                lastError = ex;
+                // 已经写入部分分片时不能重试，否则会重复写入同一段数据。
+                if (written > 0)
+                {
+                    return new SegmentCopyResult(false, $"HLS 分片下载中断: {ex.Message}", written);
+                }
+
+                if (attempt + 1 < MaxAttempts)
+                {
+                    await Task.Delay(RetryDelay, cancellationToken);
+                }
+            }
+        }
+
+        return new SegmentCopyResult(false, $"下载 HLS 分片失败: {lastError?.Message}", 0);
+    }
+
     private static async Task<HlsPlaylist> LoadMediaPlaylistAsync(Uri uri, CancellationToken cancellationToken)
     {
         var (content, finalUri) = await FetchTextWithRetryAsync(uri, cancellationToken);
         if (IsMasterPlaylist(content))
         {
-            var variantUri = ParseVariants(content, finalUri).FirstOrDefault()
+            var variants = ParseVariants(content, finalUri);
+            var variant = SelectVariant(variants)
                 ?? throw new InvalidOperationException("HLS 主播放列表没有可用变体");
-            (content, finalUri) = await FetchTextWithRetryAsync(variantUri, cancellationToken);
+            (content, finalUri) = await FetchTextWithRetryAsync(variant.Uri, cancellationToken);
             if (IsMasterPlaylist(content))
             {
                 throw new InvalidOperationException("HLS 主播放列表嵌套层级过多");
@@ -199,41 +288,14 @@ public sealed class HlsRecordingService : IRecordingService
         throw new InvalidOperationException($"获取 HLS 播放列表失败: {lastError?.Message}", lastError);
     }
 
-    private static async Task<byte[]> DownloadSegmentWithRetryAsync(Uri uri, CancellationToken cancellationToken)
-    {
-        Exception? lastError = null;
-        for (var attempt = 0; attempt < MaxAttempts; attempt++)
-        {
-            try
-            {
-                using var response = await HttpClient.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-                response.EnsureSuccessStatusCode();
-                return await response.Content.ReadAsByteArrayAsync(cancellationToken);
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                lastError = ex;
-                if (attempt + 1 < MaxAttempts)
-                {
-                    await Task.Delay(RetryDelay, cancellationToken);
-                }
-            }
-        }
-
-        throw new InvalidOperationException($"下载 HLS 分片失败: {lastError?.Message}", lastError);
-    }
-
     private static bool IsMasterPlaylist(string content) =>
         content.Contains("#EXT-X-STREAM-INF", StringComparison.OrdinalIgnoreCase);
 
-    private static IReadOnlyList<Uri> ParseVariants(string content, Uri baseUri)
+    private static IReadOnlyList<HlsVariant> ParseVariants(string content, Uri baseUri)
     {
-        var variants = new List<Uri>();
+        var variants = new List<HlsVariant>();
         var expectVariant = false;
+        var pendingBandwidth = 0L;
         foreach (var rawLine in content.Split('\n'))
         {
             var line = rawLine.Trim();
@@ -244,6 +306,7 @@ public sealed class HlsRecordingService : IRecordingService
 
             if (line.StartsWith("#EXT-X-STREAM-INF", StringComparison.OrdinalIgnoreCase))
             {
+                pendingBandwidth = ParseBandwidth(line);
                 expectVariant = true;
                 continue;
             }
@@ -255,12 +318,54 @@ public sealed class HlsRecordingService : IRecordingService
 
             if (expectVariant)
             {
-                variants.Add(new Uri(baseUri, line));
+                variants.Add(new HlsVariant(new Uri(baseUri, line), pendingBandwidth));
                 expectVariant = false;
+                pendingBandwidth = 0;
             }
         }
 
         return variants;
+    }
+
+    private static HlsVariant? SelectVariant(IReadOnlyList<HlsVariant> variants)
+    {
+        if (variants.Count == 0)
+        {
+            return null;
+        }
+
+        // 码率缺失/解析失败或全部相等时保持首个变体；只有严格更高才替换。
+        var selected = variants[0];
+        for (var i = 1; i < variants.Count; i++)
+        {
+            if (variants[i].Bandwidth > selected.Bandwidth)
+            {
+                selected = variants[i];
+            }
+        }
+
+        return selected;
+    }
+
+    private static long ParseBandwidth(string line)
+    {
+        const string marker = "BANDWIDTH=";
+        var index = line.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+        if (index < 0)
+        {
+            return 0;
+        }
+
+        var value = line[(index + marker.Length)..];
+        var comma = value.IndexOf(',');
+        if (comma >= 0)
+        {
+            value = value[..comma];
+        }
+
+        return long.TryParse(value.Trim().Trim('"'), NumberStyles.Integer, CultureInfo.InvariantCulture, out var bandwidth)
+            ? bandwidth
+            : 0;
     }
 
     private static HlsPlaylist ParseMediaPlaylist(string content, Uri baseUri)
@@ -379,6 +484,10 @@ public sealed class HlsRecordingService : IRecordingService
             Directory.CreateDirectory(directory);
         }
     }
+
+    private sealed record SegmentCopyResult(bool Success, string? Error, long BytesWritten);
+
+    private sealed record HlsVariant(Uri Uri, long Bandwidth);
 
     private sealed record HlsPlaylist(
         Uri Uri,

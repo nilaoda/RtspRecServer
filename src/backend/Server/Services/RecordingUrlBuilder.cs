@@ -85,7 +85,7 @@ internal static class RecordingUrlBuilder
         return true;
     }
 
-    private static bool HasQueryParameter(string url, string name) =>
+    internal static bool HasQueryParameter(string url, string name) =>
         GetQueryParameterValue(url, name) is not null;
 
     private static string? GetQueryParameterValue(string url, string name)
@@ -104,7 +104,7 @@ internal static class RecordingUrlBuilder
         return null;
     }
 
-    private static string SetQueryParameter(string url, string name, string value)
+    internal static string SetQueryParameter(string url, string name, string value)
     {
         var hashIndex = url.IndexOf('#');
         var fragment = hashIndex >= 0 ? url[hashIndex..] : string.Empty;

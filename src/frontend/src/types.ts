@@ -69,6 +69,7 @@ export type RecordingTaskDto = {
   taskName: string
   displayName: string
   isLive: boolean
+  isHls: boolean
   startTime: string
   endTime: string
   status: RecordingStatus

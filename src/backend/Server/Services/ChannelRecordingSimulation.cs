@@ -83,9 +83,10 @@ internal sealed class ChannelRecordingSimulation(
     private async Task RunAsync(SimulationRun run, ChannelConfig channel, string transport)
     {
         var duration = TimeSpan.FromSeconds(run.Update.DurationSeconds);
+        var isHls = LiveSourceClassifier.IsHls(channel.Url);
         var isLive = LiveSourceClassifier.IsLive(channel.Url);
         var now = DateTimeOffset.UtcNow;
-        // RTSP 使用已经生成的回放片段，避开服务端的时移延迟。
+        // RTSP/HLS 回放使用已经生成的回放片段，避开服务端的时移延迟。
         var task = new RecordingTask
         {
             ChannelId = channel.Id,
@@ -93,6 +94,7 @@ internal sealed class ChannelRecordingSimulation(
             TaskName = $"模拟录制 · {channel.Name}",
             Url = channel.Url,
             IsLive = isLive,
+            IsHls = isHls,
             StartTime = isLive ? now : now.AddMinutes(-2) - duration,
             EndTime = isLive ? now + duration : now.AddMinutes(-2)
         };
@@ -101,7 +103,12 @@ internal sealed class ChannelRecordingSimulation(
         {
             if (!isLive)
             {
-                task = task with { Url = RecordingUrlBuilder.Build(task, configuration.GetTimeZone()) };
+                task = task with
+                {
+                    Url = isHls
+                        ? HlsUrlBuilder.Build(task, configuration.GetTimeZone())
+                        : RecordingUrlBuilder.Build(task, configuration.GetTimeZone())
+                };
             }
 
             result = await recordingService.RecordAsync(

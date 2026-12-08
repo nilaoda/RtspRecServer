@@ -270,6 +270,7 @@ public sealed class ChannelProbeService
     {
         var checkedAt = DateTimeOffset.Now;
         var startedAt = Stopwatch.StartNew();
+        var isHls = LiveSourceClassifier.IsHls(channel.Url);
         var isLive = LiveSourceClassifier.IsLive(channel.Url);
         var config = _configurationService.GetAppConfig();
         var recordingTask = new RecordingTask
@@ -280,6 +281,7 @@ public sealed class ChannelProbeService
             TaskName = $"Probe_{channel.Id}_{Guid.NewGuid():N}",
             DisplayName = channel.Name,
             IsLive = isLive,
+            IsHls = isHls,
             StartTime = DateTimeOffset.Now,
             EndTime = DateTimeOffset.Now + ProbeDuration,
             CreatedAt = DateTimeOffset.Now,

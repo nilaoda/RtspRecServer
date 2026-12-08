@@ -7,7 +7,7 @@ import { useAppContext } from '../../app/context'
 import { useNowGetter } from '../shared/now-context'
 import { formatChannelCodecSummary } from '../shared/channel-probe'
 import { toLocalIsoString } from '../shared/format'
-import { getRecordingSourceMode } from '../shared/recording-source'
+import { getRecordingSourceMode, isHlsSource } from '../shared/recording-source'
 import { ChannelProtocolBadge } from '@/components/channel-protocol-badge'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -112,6 +112,7 @@ export default function TaskFormDialog({
   const channelId = useWatch({ name: 'channelId', control: form.control })
   const selectedChannel = channels.find((channel) => String(channel.id) === channelId)
   const isLive = selectedChannel != null && getRecordingSourceMode(selectedChannel.url) === 'live'
+  const hlsSource = selectedChannel != null && isHlsSource(selectedChannel.url)
   const submitting = form.formState.isSubmitting
 
   // 仅在弹窗从关闭到打开的那次渲染重置表单。打开期间 initialValues/channels 等引用
@@ -170,7 +171,7 @@ export default function TaskFormDialog({
 
   const onSubmit = async (values: TaskFormValues) => {
     const channelId = parseInt(values.channelId)
-    if (!fromEpg && isLive && values.endTime.getTime() <= getNow().getTime()) {
+    if (!fromEpg && isLive && !hlsSource && values.endTime.getTime() <= getNow().getTime()) {
       form.setError('endTime', { message: '直播录制的结束时间必须晚于当前时间' })
       return
     }

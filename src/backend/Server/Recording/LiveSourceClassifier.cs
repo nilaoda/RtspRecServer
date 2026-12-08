@@ -15,7 +15,13 @@ internal static class LiveSourceClassifier
             return true;
         }
 
-        // HTTP(S) 统一按直播源处理：/rtp/、/udp/ 是连续 TS，其余交给 HLS 录制。
+        // 带开始/结束时间参数的 HLS 是固定回放窗口，不属于直播任务。
+        if (IsHlsCatchup(value))
+        {
+            return false;
+        }
+
+        // 其余 HTTP(S) 按直播源处理：/rtp/、/udp/ 是连续 TS，其他交给 HLS 录制。
         return IsHttpSource(value);
     }
 
@@ -73,6 +79,34 @@ internal static class LiveSourceClassifier
     /// <summary>非 udpxy 的 HTTP(S) 地址按简单 HLS 源处理。</summary>
     public static bool IsHls(string url) =>
         TryGetHttpUri(url, out _) && !IsHttpLive(url);
+
+    /// <summary>HLS URL 带固定起止时间时按回放任务处理。</summary>
+    public static bool IsHlsCatchup(string url)
+    {
+        if (!IsHls(url) || !TryGetHttpUri(url, out var uri))
+        {
+            return false;
+        }
+
+        return HasQueryParameter(uri, "starttime") ||
+               HasQueryParameter(uri, "endtime") ||
+               HasQueryParameter(uri, "playseek");
+    }
+
+    private static bool HasQueryParameter(Uri uri, string name)
+    {
+        foreach (var segment in uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var separator = segment.IndexOf('=');
+            var key = separator >= 0 ? segment[..separator] : segment;
+            if (key.Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private static bool IsHttpSource(string url) => TryGetHttpUri(url, out _);
 

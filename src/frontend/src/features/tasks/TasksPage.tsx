@@ -195,7 +195,9 @@ const getTaskDisplay = (task: RecordingTaskDto, nowMs: number): TaskDisplay => {
     progress,
     bitrateDisplay,
     showInfoActions: ['Completed', 'Failed', 'Stopped'].includes(normalizedStatus),
-    canEditEndTime: normalizedStatus === 'Pending' || normalizedStatus === 'Recording',
+    canEditEndTime:
+      normalizedStatus === 'Pending' ||
+      (normalizedStatus === 'Recording' && (!task.isHls || task.isLive)),
     canEditTaskTime: task.autoRecRuleId != null && normalizedStatus === 'Pending',
     canFollowAutoRec: task.autoRecRuleId != null && task.autoRecOverride === true && normalizedStatus === 'Pending',
     canRetry: normalizedStatus === 'Failed' || normalizedStatus === 'Stopped',
@@ -572,8 +574,13 @@ const TasksPage = () => {
       return
     }
 
-    if (editingEndTime.getTime() <= Date.now()) {
+    const task = tasks.find((item) => item.id === endTimeEditOpen.taskId)
+    if (task?.isLive && editingEndTime.getTime() <= Date.now()) {
       toast.error('结束时间必须晚于当前时间')
+      return
+    }
+    if (task && !task.isLive && editingEndTime.getTime() <= new Date(task.startTime).getTime()) {
+      toast.error('结束时间必须大于开始时间')
       return
     }
 
@@ -589,8 +596,9 @@ const TasksPage = () => {
   }
 
   const addEndTimeMinutes = (minutes: number) => {
+    const task = tasks.find((item) => item.id === endTimeEditOpen.taskId)
     setEditingEndTime((current) => {
-      const base = current && current.getTime() > Date.now() ? current : new Date()
+      const base = current && (!task?.isLive || current.getTime() > Date.now()) ? current : new Date()
       return new Date(base.getTime() + minutes * 60 * 1000)
     })
   }
@@ -1629,7 +1637,12 @@ const TasksPage = () => {
           <DialogHeader>
             <DialogTitle>修改结束时间</DialogTitle>
             <DialogDescription>
-              直播录制中延长会继续写入当前文件，缩短会按新时间停止。
+              {(() => {
+                const currentTask = tasks.find((item) => item.id === endTimeEditOpen.taskId)
+                return currentTask?.isHls && !currentTask.isLive
+                  ? 'HLS 回放任务会按新的结束时间重建播放地址；开始录制后不能再修改。'
+                  : '直播录制中延长会继续写入当前文件，缩短会按新时间停止。'
+              })()}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">

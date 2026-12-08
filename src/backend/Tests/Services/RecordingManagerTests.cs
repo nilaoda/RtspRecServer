@@ -118,6 +118,134 @@ public class RecordingManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task CreateTaskAsync_HlsCatchupBuildsTimeShiftUrl()
+    {
+        var directory = Directory.CreateTempSubdirectory("rtsp-hls-catchup-");
+        try
+        {
+            var configuration = new ConfigurationService(directory.FullName);
+            var channel = configuration.AddChannel(new ChannelConfig
+            {
+                Name = "HLS",
+                Url = "http://host/live.m3u8?token=abc"
+            });
+            var manager = new RecordingManager(
+                _store,
+                configuration,
+                new NoopRecordingService(),
+                _notifier,
+                new TaskErrorLogService(_notifier),
+                NullLogger<RecordingManager>.Instance);
+            var start = DateTimeOffset.UtcNow.AddHours(-2);
+            var end = start.AddMinutes(5);
+            var startLocal = TimeZoneInfo.ConvertTime(start, BusinessTimeZone).ToString("yyyyMMddHHmmss");
+            var endLocal = TimeZoneInfo.ConvertTime(end, BusinessTimeZone).ToString("yyyyMMddHHmmss");
+
+            var task = await manager.CreateTaskAsync(new RecordingTaskCreateRequest
+            {
+                ChannelId = channel.Id,
+                StartTime = start,
+                EndTime = end,
+                TaskName = "Playback"
+            }, CancellationToken.None);
+
+            Assert.True(task.IsHls);
+            Assert.False(task.IsLive);
+            Assert.Equal(
+                $"http://host/live.m3u8?token=abc&starttime={startLocal}&endtime={endLocal}",
+                task.Url);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task UpdateTaskEndTime_UpdatesPendingHlsCatchupUrl()
+    {
+        var start = DateTimeOffset.UtcNow.AddHours(1);
+        var task = _store.Add(new RecordingTask
+        {
+            ChannelId = 1,
+            ChannelName = "HLS",
+            Url = "http://host/live.m3u8?starttime=old&endtime=old",
+            TaskName = "task",
+            DisplayName = "task",
+            IsLive = false,
+            IsHls = true,
+            StartTime = start,
+            EndTime = start.AddHours(1),
+            Status = RecordingStatus.Pending
+        });
+        var newEnd = start.AddHours(2);
+        var startLocal = TimeZoneInfo.ConvertTime(start, BusinessTimeZone).ToString("yyyyMMddHHmmss");
+        var endLocal = TimeZoneInfo.ConvertTime(newEnd, BusinessTimeZone).ToString("yyyyMMddHHmmss");
+
+        var updated = await _manager.UpdateTaskEndTimeAsync(task.Id, newEnd, CancellationToken.None);
+
+        Assert.NotNull(updated);
+        Assert.Equal(newEnd, updated!.EndTime);
+        Assert.Equal(
+            $"http://host/live.m3u8?starttime={startLocal}&endtime={endLocal}",
+            updated.Url);
+    }
+
+    [Fact]
+    public async Task UpdateTaskEndTime_AllowsPastHlsCatchupWindow()
+    {
+        var start = DateTimeOffset.UtcNow.AddHours(-2);
+        var task = _store.Add(new RecordingTask
+        {
+            ChannelId = 1,
+            ChannelName = "HLS",
+            Url = "http://host/live.m3u8?starttime=old&endtime=old",
+            TaskName = "task",
+            DisplayName = "task",
+            IsLive = false,
+            IsHls = true,
+            StartTime = start,
+            EndTime = start.AddMinutes(5),
+            Status = RecordingStatus.Pending
+        });
+        var newEnd = start.AddMinutes(10);
+        var startLocal = TimeZoneInfo.ConvertTime(start, BusinessTimeZone).ToString("yyyyMMddHHmmss");
+        var endLocal = TimeZoneInfo.ConvertTime(newEnd, BusinessTimeZone).ToString("yyyyMMddHHmmss");
+
+        var updated = await _manager.UpdateTaskEndTimeAsync(task.Id, newEnd, CancellationToken.None);
+
+        Assert.NotNull(updated);
+        Assert.Equal(newEnd, updated!.EndTime);
+        Assert.Equal(
+            $"http://host/live.m3u8?starttime={startLocal}&endtime={endLocal}",
+            updated.Url);
+    }
+
+    [Fact]
+    public async Task UpdateTaskEndTime_RejectsRecordingHlsCatchup()
+    {
+        var start = DateTimeOffset.UtcNow.AddHours(-1);
+        var task = _store.Add(new RecordingTask
+        {
+            ChannelId = 1,
+            ChannelName = "HLS",
+            Url = "http://host/live.m3u8?starttime=old&endtime=old",
+            TaskName = "task",
+            DisplayName = "task",
+            IsLive = false,
+            IsHls = true,
+            StartTime = start,
+            EndTime = start.AddHours(1),
+            Status = RecordingStatus.Recording
+        });
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => _manager.UpdateTaskEndTimeAsync(task.Id, DateTimeOffset.UtcNow.AddHours(1), CancellationToken.None));
+
+        Assert.Contains("HLS 回放任务开始后无法修改结束时间", exception.Message);
+    }
+
+    [Fact]
     public async Task UpdateTaskEndTime_UpdatesPendingLiveTask()
     {
         var start = DateTimeOffset.UtcNow.AddHours(1);

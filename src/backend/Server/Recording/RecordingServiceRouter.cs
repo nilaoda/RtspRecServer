@@ -33,14 +33,14 @@ internal sealed class RecordingServiceRouter : IRecordingService
         CancellationToken cancellationToken,
         Stream? output = null)
     {
+        if (task.IsHls)
+        {
+            return _hlsRecordingService.RecordAsync(
+                task, outputPath, targetDuration, recordingTransport, onProgress, cancellationToken, output);
+        }
+
         if (task.IsLive)
         {
-            if (LiveSourceClassifier.IsHls(task.Url))
-            {
-                return _hlsRecordingService.RecordAsync(
-                    task, outputPath, targetDuration, recordingTransport, onProgress, cancellationToken, output);
-            }
-
             // 扫描与模拟录制的调用方提供输出流，保持它们独立采样。
             if (output is null && LiveRecordingSourceKey.FromTask(task) is { } sourceKey)
             {

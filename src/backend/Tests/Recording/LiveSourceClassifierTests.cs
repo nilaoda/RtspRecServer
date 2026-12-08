@@ -21,6 +21,7 @@ public class LiveSourceClassifierTests
 
     [Theory]
     [InlineData("rtsp://host/PLTV/1.smil")]
+    [InlineData("http://host/live.m3u8?starttime=20261207200000&endtime=20261207200500")]
     [InlineData("")]
     public void IsLive_ReturnsFalseForNonLiveSources(string url)
     {
@@ -57,6 +58,17 @@ public class LiveSourceClassifierTests
     public void IsHls_RequiresNonUdpxyHttpSource(string url, bool expected)
     {
         Assert.Equal(expected, LiveSourceClassifier.IsHls(url));
+    }
+
+    [Theory]
+    [InlineData("http://host/live.m3u8?starttime=20261207200000&endtime=20261207200500", true)]
+    [InlineData("http://host/live.m3u8?playseek=20261207200000-20261207200500", true)]
+    [InlineData("http://host/live.m3u8?endtime=20261207200500", true)]
+    [InlineData("http://host/live.m3u8", false)]
+    [InlineData("rtsp://host/live?starttime=20261207200000", false)]
+    public void IsHlsCatchup_RequiresHlsTimeRange(string url, bool expected)
+    {
+        Assert.Equal(expected, LiveSourceClassifier.IsHlsCatchup(url));
     }
 
     [Theory]

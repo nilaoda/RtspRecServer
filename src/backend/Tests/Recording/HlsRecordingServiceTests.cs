@@ -63,9 +63,93 @@ public class HlsRecordingServiceTests
     }
 
     [Fact]
+    public async Task RecordAsync_SelectsHighestBandwidthVariant()
+    {
+        var segment = CreateTsPayload(2, 0x44);
+        var outputPath = Path.Combine(Path.GetTempPath(), $"rtsp-hls-{Guid.NewGuid():N}.ts");
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+        var serverTask = ServeAsync(listener, cancellation.Token,
+            ("/master.m3u8", "application/vnd.apple.mpegurl",
+                Utf8("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nlow.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=9000\nhigh.m3u8\n")),
+            ("/high.m3u8", "application/vnd.apple.mpegurl",
+                Utf8("#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\nhigh.ts\n#EXT-X-ENDLIST\n")),
+            ("/high.ts", "video/mp2t", segment));
+
+        try
+        {
+            var result = await new HlsRecordingService().RecordAsync(
+                new RecordingTask { Url = $"http://127.0.0.1:{port}/master.m3u8", IsLive = true },
+                outputPath,
+                targetDuration: null,
+                recordingTransport: "MP2T/TCP",
+                onProgress: _ => { },
+                cancellationToken: cancellation.Token);
+
+            await serverTask;
+
+            Assert.True(result.Success, result.ErrorMessage);
+            Assert.Equal(segment, await File.ReadAllBytesAsync(outputPath));
+        }
+        finally
+        {
+            listener.Stop();
+            if (File.Exists(outputPath))
+            {
+                File.Delete(outputPath);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task RecordAsync_FallsBackToFirstVariantWhenBandwidthMissing()
+    {
+        var segment = CreateTsPayload(2, 0x55);
+        var outputPath = Path.Combine(Path.GetTempPath(), $"rtsp-hls-{Guid.NewGuid():N}.ts");
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+        var serverTask = ServeAsync(listener, cancellation.Token,
+            ("/master.m3u8", "application/vnd.apple.mpegurl",
+                Utf8("#EXTM3U\n#EXT-X-STREAM-INF:PROGRAM-ID=1\nfirst.m3u8\n#EXT-X-STREAM-INF:PROGRAM-ID=1\nsecond.m3u8\n")),
+            ("/first.m3u8", "application/vnd.apple.mpegurl",
+                Utf8("#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\nfirst.ts\n#EXT-X-ENDLIST\n")),
+            ("/first.ts", "video/mp2t", segment));
+
+        try
+        {
+            var result = await new HlsRecordingService().RecordAsync(
+                new RecordingTask { Url = $"http://127.0.0.1:{port}/master.m3u8", IsLive = true },
+                outputPath,
+                targetDuration: null,
+                recordingTransport: "MP2T/TCP",
+                onProgress: _ => { },
+                cancellationToken: cancellation.Token);
+
+            await serverTask;
+
+            Assert.True(result.Success, result.ErrorMessage);
+            Assert.Equal(segment, await File.ReadAllBytesAsync(outputPath));
+        }
+        finally
+        {
+            listener.Stop();
+            if (File.Exists(outputPath))
+            {
+                File.Delete(outputPath);
+            }
+        }
+    }
+
+    [Fact]
     public async Task RecordAsync_AcceptsDirectMediaPlaylist()
     {
-        var segment = CreateTsPayload(2, 0x33);
+        var segment = CreateTsPayload(400, 0x33);
         var outputPath = Path.Combine(Path.GetTempPath(), $"rtsp-hls-{Guid.NewGuid():N}.ts");
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();

@@ -4,11 +4,26 @@ export const getRecordingSourceMode = (value: string): 'live' | 'catchup' | null
   if (/^rtsps?:\/\//i.test(url)) return 'catchup'
 
   try {
-    const { protocol } = new URL(url)
-    // HTTP(S) 中 /rtp/、/udp/ 是 udpxy 连续 TS，其余按简单 HLS 源处理。
-    if (protocol === 'http:' || protocol === 'https:') return 'live'
+    const { protocol, searchParams } = new URL(url)
+    // HTTP(S) 中 /rtp/、/udp/ 是 udpxy 连续 TS，其余按 HLS 源处理。
+    if (protocol === 'http:' || protocol === 'https:') {
+      if (searchParams.has('starttime') || searchParams.has('endtime') || searchParams.has('playseek')) {
+        return 'catchup'
+      }
+      return 'live'
+    }
   } catch {
     return null
   }
   return null
+}
+
+/** HTTP(S) 非 udpxy 地址；这类 HLS 源通常也支持 starttime/endtime 时移。 */
+export const isHlsSource = (value: string): boolean => {
+  try {
+    const { protocol, pathname } = new URL(value.trim())
+    return (protocol === 'http:' || protocol === 'https:') && !/\/(rtp|udp)\//i.test(pathname)
+  } catch {
+    return false
+  }
 }

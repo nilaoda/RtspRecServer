@@ -9,6 +9,7 @@ public sealed record RecordingTask
     public string TaskName { get; init; } = string.Empty;
     public string DisplayName { get; init; } = string.Empty;
     public bool IsLive { get; init; }
+    public bool IsHls { get; init; }
     public DateTimeOffset StartTime { get; init; }
     public DateTimeOffset EndTime { get; init; }
     public RecordingStatus Status { get; init; } = RecordingStatus.Pending;
@@ -92,6 +93,7 @@ public sealed record RecordingTaskDto
     public string TaskName { get; init; } = string.Empty;
     public string DisplayName { get; init; } = string.Empty;
     public bool IsLive { get; init; }
+    public bool IsHls { get; init; }
     public DateTimeOffset StartTime { get; init; }
     public DateTimeOffset EndTime { get; init; }
     public RecordingStatus Status { get; init; }

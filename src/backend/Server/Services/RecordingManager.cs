@@ -130,7 +130,11 @@ public sealed class RecordingManager
             throw new InvalidOperationException("频道不存在");
         }
 
-        var isLive = LiveSourceClassifier.IsLive(channel.Url);
+        var isHls = LiveSourceClassifier.IsHls(channel.Url);
+        var isHlsCatchup = isHls &&
+            (LiveSourceClassifier.IsHlsCatchup(channel.Url) ||
+             request.StartTime < DateTimeOffset.UtcNow.AddMinutes(-1));
+        var isLive = !isHlsCatchup && LiveSourceClassifier.IsLive(channel.Url);
 
         // 文件名和播放时间统一使用配置的业务时区（默认 Asia/Shanghai），
         // 避免服务端容器为 UTC 时，文件名/playseek 与界面时间相差 8 小时。
@@ -148,6 +152,7 @@ public sealed class RecordingManager
             TaskName = taskName,
             DisplayName = baseName,
             IsLive = isLive,
+            IsHls = isHls,
             StartTime = request.StartTime,
             EndTime = request.EndTime,
             Status = RecordingStatus.Pending,
@@ -160,7 +165,14 @@ public sealed class RecordingManager
             AutoRecProgramEnd = autoRec?.ProgramEnd
         };
 
-        var prepared = task with { Url = isLive ? task.Url : RecordingUrlBuilder.Build(task, timeZone) };
+        var prepared = task with
+        {
+            Url = isHlsCatchup
+                ? HlsUrlBuilder.Build(channel.Url, request.StartTime, request.EndTime, timeZone)
+                : isLive || isHls
+                    ? task.Url
+                    : RecordingUrlBuilder.Build(task, timeZone)
+        };
         RecordingTask created;
         lock (_taskTransitionLock)
         {
@@ -477,7 +489,11 @@ public sealed class RecordingManager
             };
             return next with
             {
-                Url = current.IsLive ? next.Url : RecordingUrlBuilder.Rebuild(next, timeZone)
+                Url = current.IsLive
+                    ? next.Url
+                    : current.IsHls
+                        ? HlsUrlBuilder.Build(next, timeZone)
+                        : RecordingUrlBuilder.Rebuild(next, timeZone)
             };
         });
 
@@ -584,17 +600,22 @@ public sealed class RecordingManager
                 throw new InvalidOperationException("结束时间必须大于开始时间");
             }
 
-            if (endTime <= DateTimeOffset.UtcNow)
+            if (current.IsLive && endTime <= DateTimeOffset.UtcNow)
             {
                 throw new InvalidOperationException("结束时间必须晚于当前时间");
             }
 
+            if (current.IsHls && !current.IsLive && current.Status == RecordingStatus.Recording)
+            {
+                throw new InvalidOperationException("HLS 回放任务开始后无法修改结束时间");
+            }
+
             if (!current.IsLive &&
+                !current.IsHls &&
                 current.Status == RecordingStatus.Recording &&
-                endTime > current.EndTime &&
                 !RecordingUrlBuilder.IsOpenEnded(current.Url))
             {
-                throw new InvalidOperationException("该回放任务的 URL 仍包含固定结束时间，无法延长；请重新创建任务");
+                throw new InvalidOperationException("该回放任务使用固定结束时间，开始录制后无法修改；请重新创建任务");
             }
 
             var next = current with
@@ -604,10 +625,18 @@ public sealed class RecordingManager
                     ? (markAutoOverride || current.AutoRecOverride)
                     : current.AutoRecOverride
             };
-            // 回放任务只带开始时间，结束时间由调度器控制；待录制时同步重建 URL。
-            return !current.IsLive && current.Status == RecordingStatus.Pending
-                ? next with { Url = RecordingUrlBuilder.Rebuild(next, timeZone) }
-                : next;
+            // 回放任务在待录制阶段重建 URL；HLS 回放使用 starttime/endtime，RTSP 回放使用 playseek/starttime。
+            if (!current.IsLive && current.Status == RecordingStatus.Pending)
+            {
+                return next with
+                {
+                    Url = current.IsHls
+                        ? HlsUrlBuilder.Build(next, timeZone)
+                        : RecordingUrlBuilder.Rebuild(next, timeZone)
+                };
+            }
+
+            return next;
         });
 
         if (updated is not null)
@@ -790,7 +819,9 @@ public sealed class RecordingManager
             }
 
             started = updated;
-            session = new RecordingSession(started.Id, outputPath, started.IsLive, started.EndTime, sourceKey);
+            var sessionStopAtWallClock = ShouldStopAtWallClock(started, DateTimeOffset.UtcNow);
+            session = new RecordingSession(
+                started.Id, outputPath, started.IsLive, sessionStopAtWallClock, started.EndTime, sourceKey);
             session.Completion = sessionCompletion.Task;
             if (!_activeSessions.TryAdd(started.Id, session))
             {
@@ -824,8 +855,11 @@ public sealed class RecordingManager
             _logger.LogWarning(ex, "发送录制任务启动通知失败，任务ID: {TaskId}", started.Id);
         }
 
-        // 回放 URL 只带开始时间，结束时间由调度器控制；直播任务同样按墙钟停止。
-        var duration = (TimeSpan?)null;
+        // 直播、HLS 直播和开放式 RTSP 回放按墙钟结束；固定窗口回放按 URL 窗口/目标时长结束。
+        var stopAtWallClock = ShouldStopAtWallClock(started, DateTimeOffset.UtcNow);
+        var duration = stopAtWallClock || started.EndTime <= started.StartTime
+            ? (TimeSpan?)null
+            : started.EndTime - started.StartTime;
 
         _ = Task.Run(async () =>
         {
@@ -886,7 +920,7 @@ public sealed class RecordingManager
                 {
                     finalErrorMessage = "到达计划结束时间，未录到数据";
                 }
-                if (finalStatus == RecordingStatus.Completed && !started.IsLive)
+                if (finalStatus == RecordingStatus.Completed && !started.IsLive && !started.IsHls)
                 {
                     var finalTask = _taskStore.GetById(started.Id) ?? started;
                     var plannedDurationSeconds = (finalTask.EndTime - finalTask.StartTime).TotalSeconds;
@@ -1031,6 +1065,22 @@ public sealed class RecordingManager
             : null;
     }
 
+    private static bool ShouldStopAtWallClock(RecordingTask task, DateTimeOffset now)
+    {
+        if (task.IsLive)
+        {
+            return true;
+        }
+
+        // HLS 回放如果窗口还没结束，仍按墙钟停止；历史窗口交给 ENDLIST 自然结束。
+        if (task.IsHls)
+        {
+            return task.EndTime > now;
+        }
+
+        return RecordingUrlBuilder.IsOpenEnded(task.Url) && task.EndTime > now;
+    }
+
     private RecordingCapacity GetRecordingCapacity(AppConfig config)
     {
         var activeSessions = _activeSessions.Values;
@@ -1157,6 +1207,7 @@ public sealed class RecordingManager
             TaskName = task.TaskName,
             DisplayName = task.DisplayName,
             IsLive = task.IsLive,
+            IsHls = task.IsHls,
             StartTime = task.StartTime,
             EndTime = task.EndTime,
             Status = task.Status,
@@ -1179,11 +1230,18 @@ public sealed class RecordingManager
 
     private sealed class RecordingSession
     {
-        public RecordingSession(long taskId, string outputPath, bool isLive, DateTimeOffset endTime, LiveRecordingSourceKey? sourceKey)
+        public RecordingSession(
+            long taskId,
+            string outputPath,
+            bool isLive,
+            bool stopAtWallClock,
+            DateTimeOffset endTime,
+            LiveRecordingSourceKey? sourceKey)
         {
             TaskId = taskId;
             OutputPath = outputPath;
             IsLive = isLive;
+            StopAtWallClock = stopAtWallClock;
             SourceKey = sourceKey;
             _endTimeUtcTicks = endTime.ToUniversalTime().Ticks;
         }
@@ -1191,6 +1249,7 @@ public sealed class RecordingManager
         public long TaskId { get; }
         public string OutputPath { get; }
         public bool IsLive { get; }
+        public bool StopAtWallClock { get; }
         public LiveRecordingSourceKey? SourceKey { get; }
         public CancellationTokenSource Cancellation { get; } = new();
         public Task Completion { get; set; } = Task.CompletedTask;
@@ -1211,7 +1270,7 @@ public sealed class RecordingManager
 
         public bool IsDue(DateTimeOffset now)
         {
-            return EndTime <= now;
+            return StopAtWallClock && EndTime <= now;
         }
 
         public bool RequestManualStop()
