@@ -5,6 +5,7 @@ import type {
   AutoRecUpsertPayload,
   ChannelConfig,
   ChannelProbeResult,
+  CreateTaskPayload,
   RecordingFileDeleteResult,
   RecordingFileInfo,
   RecordingTaskDto,
@@ -39,12 +40,7 @@ export type AppContextValue = {
   reloadTimers: () => Promise<void>
   reloadAutoRecRules: () => Promise<void>
   reloadConfig: () => Promise<void>
-  createTask: (payload: {
-    channelId: number
-    startTime: string
-    endTime: string
-    taskName: string | null
-  }) => Promise<boolean>
+  createTask: (payload: CreateTaskPayload) => Promise<boolean>
   stopTask: (id: number) => Promise<void>
   stopTasks: (ids: number[]) => Promise<void>
   updateTaskEndTime: (id: number, endTime: string) => Promise<boolean>

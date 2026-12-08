@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using RtspRecServer.Shared;
 
 namespace RtspRecServer.Tests.Infrastructure;
@@ -104,6 +105,33 @@ public class JsonContractTests
         Assert.Equal(2, roundTrip!.Count);
         Assert.Equal("CCTV-1", roundTrip[0].Name);
         Assert.Equal("rtsp://host/2", roundTrip[1].Url);
+    }
+
+    [Fact]
+    public void LookbackContracts_DefaultFalseAndRoundTripTrue()
+    {
+        AssertLookbackContract(new RecordingTask { IsLookback = true },
+            RtspJsonContext.Default.RecordingTask, task => task.IsLookback);
+        AssertLookbackContract(new RecordingTaskCreateRequest { IsLookback = true },
+            RtspJsonContext.Default.RecordingTaskCreateRequest, request => request.IsLookback);
+        AssertLookbackContract(new RecordingTaskDto { IsLookback = true },
+            RtspJsonContext.Default.RecordingTaskDto, dto => dto.IsLookback);
+    }
+
+    private static void AssertLookbackContract<T>(T value, JsonTypeInfo<T> typeInfo, Func<T, bool> isLookback)
+        where T : class
+    {
+        var legacy = JsonSerializer.Deserialize("{}", typeInfo);
+        Assert.NotNull(legacy);
+        Assert.False(isLookback(legacy));
+
+        var json = JsonSerializer.Serialize(value, typeInfo);
+        using var document = JsonDocument.Parse(json);
+        Assert.True(document.RootElement.GetProperty("isLookback").GetBoolean());
+        Assert.False(document.RootElement.TryGetProperty("IsLookback", out _));
+        var roundTrip = JsonSerializer.Deserialize(json, typeInfo);
+        Assert.NotNull(roundTrip);
+        Assert.True(isLookback(roundTrip));
     }
 
     [Fact]

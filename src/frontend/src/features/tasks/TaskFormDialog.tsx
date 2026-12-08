@@ -7,7 +7,7 @@ import { useAppContext } from '../../app/context'
 import { useNowGetter } from '../shared/now-context'
 import { formatChannelCodecSummary } from '../shared/channel-probe'
 import { toLocalIsoString } from '../shared/format'
-import { getRecordingSourceMode, isHlsSource } from '../shared/recording-source'
+import { getRecordingSourceMode, isDefinitelyLiveOnlySource, isHlsSource } from '../shared/recording-source'
 import { ChannelProtocolBadge } from '@/components/channel-protocol-badge'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -78,17 +78,13 @@ export default function TaskFormDialog({
   onOpenChange: (open: boolean) => void
   initialValues?: TaskFormInitialValues
   entry?: 'channel' | 'retry'
-  /** 回看模式：频道列表只显示 RTSP 回放源（支持录制过去的时间段） */
+  /** 回看模式：排除明确仅支持直播的频道，其他源仍需用户确认支持回看。 */
   lookbackOnly?: boolean
 }) {
   const { channels, channelProfiles, createTask } = useAppContext()
   const getNow = useNowGetter()
-  // 回看模式：只列 RTSP 回放源频道（录制过去的时间段需要源支持时移/回看）
   const selectableChannels = useMemo(
-    () =>
-      lookbackOnly
-        ? channels.filter((channel) => getRecordingSourceMode(channel.url) === 'catchup')
-        : channels,
+    () => lookbackOnly ? channels.filter((channel) => !isDefinitelyLiveOnlySource(channel.url)) : channels,
     [channels, lookbackOnly],
   )
   const channelGroups = useMemo(() => {
@@ -128,7 +124,7 @@ export default function TaskFormDialog({
     useWatch({ name: 'postPaddingMinutes', control: form.control }) ?? EPG_DEFAULT_PADDING_MINUTES
   const startTimeManual = useWatch({ name: 'startTimeManual', control: form.control }) ?? false
   const endTimeManual = useWatch({ name: 'endTimeManual', control: form.control }) ?? false
-  const selectedChannel = channels.find((channel) => String(channel.id) === channelId)
+  const selectedChannel = selectableChannels.find((channel) => String(channel.id) === channelId)
   const isLive = selectedChannel != null && getRecordingSourceMode(selectedChannel.url) === 'live'
   const hlsSource = selectedChannel != null && isHlsSource(selectedChannel.url)
   const submitting = form.formState.isSubmitting
@@ -158,9 +154,12 @@ export default function TaskFormDialog({
         : end
       form.reset({
         channelId:
-          initialValues.channelId != null
+          initialValues.channelId != null &&
+          (!lookbackOnly || selectableChannels.some((channel) => channel.id === initialValues.channelId))
             ? String(initialValues.channelId)
-            : String(selectableChannels[0]?.id ?? ''),
+            : lookbackOnly
+              ? ''
+              : String(channels[0]?.id ?? ''),
         startTime: startWithPadding,
         endTime: endWithPadding,
         startTimeManual: false,
@@ -191,10 +190,11 @@ export default function TaskFormDialog({
       const d = new Date(draft.endTime)
       if (!isNaN(d.getTime()) && d > startTime) endTime = d
     }
-    const preferredChannelId =
-      draft?.channelId && selectableChannels.some((channel) => channel.id === draft.channelId)
+    const preferredChannelId = lookbackOnly
+      ? ''
+      : draft?.channelId && channels.some((channel) => channel.id === draft.channelId)
         ? String(draft.channelId)
-        : String(selectableChannels[0]?.id ?? '')
+        : String(channels[0]?.id ?? '')
     form.reset({
       channelId: preferredChannelId,
       startTime,
@@ -205,7 +205,7 @@ export default function TaskFormDialog({
       postPaddingMinutes: EPG_DEFAULT_PADDING_MINUTES,
       taskName: draft?.taskName ?? '',
     })
-  }, [open, initialValues, selectableChannels, entry, fromEpg, form])
+  }, [open, initialValues, channels, selectableChannels, entry, fromEpg, lookbackOnly, form])
 
   const updateEpgPadding = (nextPre: number, nextPost: number) => {
     if (!fromEpg) {
@@ -245,8 +245,12 @@ export default function TaskFormDialog({
   }
 
   const onSubmit = async (values: TaskFormValues) => {
+    if (lookbackOnly && !selectableChannels.some((channel) => String(channel.id) === values.channelId)) {
+      form.setError('channelId', { message: '所选频道不可用于回看，请重新选择频道' })
+      return
+    }
     const channelId = parseInt(values.channelId)
-    if (!fromEpg && isLive && !hlsSource && values.endTime.getTime() <= getNow().getTime()) {
+    if (!fromEpg && !lookbackOnly && isLive && !hlsSource && values.endTime.getTime() <= getNow().getTime()) {
       form.setError('endTime', { message: '直播录制的结束时间必须晚于当前时间' })
       return
     }
@@ -255,6 +259,7 @@ export default function TaskFormDialog({
       startTime: toLocalIsoString(values.startTime),
       endTime: toLocalIsoString(values.endTime),
       taskName: values.taskName?.trim() || null,
+      ...(lookbackOnly ? { isLookback: true } : {}),
     }
     const created = await createTask(payload)
     if (created && !initialValues) {
@@ -293,7 +298,7 @@ export default function TaskFormDialog({
           </DialogTitle>
           <DialogDescription>
             {lookbackOnly
-              ? '请选择 RTSP 回放源频道与要录制的回看时间段，源不支持时移时可能录制失败。时间为本地时区。'
+              ? '已排除明确仅支持直播的 UDP、RTP 及其 HTTP 转发源；未匹配时请手动选择。所选源仍需支持回看，否则可能录制失败或录到当前直播。时间为本地时区。'
               : fromEpg
                 ? '已按节目表预填频道和时间，默认前后各留 20 分钟；可调整冗余时长或手动修改起止时间。时间为本地时区。'
                 : entry === 'retry'
@@ -307,7 +312,7 @@ export default function TaskFormDialog({
               control={form.control}
               name="channelId"
               render={({ field }) => {
-                const selectedChannel = channels.find((channel) => String(channel.id) === field.value)
+                const selectedChannel = selectableChannels.find((channel) => String(channel.id) === field.value)
                 const selectedCodec = selectedChannel
                   ? formatChannelCodecSummary(channelProfiles[selectedChannel.id])
                   : null
@@ -320,7 +325,7 @@ export default function TaskFormDialog({
                           <Button
                             variant="outline"
                             role="combobox"
-                            className={cn('h-auto min-h-10 w-full min-w-0 justify-between py-1.5', !field.value && 'text-muted-foreground')}
+                            className={cn('h-auto min-h-10 w-full min-w-0 justify-between py-1.5', (!field.value || (lookbackOnly && !selectedChannel)) && 'text-muted-foreground')}
                           >
                             {selectedChannel ? (
                               <span className="flex w-full min-w-0 flex-col items-start gap-0.5 text-left">
@@ -367,7 +372,7 @@ export default function TaskFormDialog({
                                       key={channel.id}
                                       className="gap-2"
                                       onSelect={() => {
-                                        form.setValue('channelId', String(channel.id))
+                                        form.setValue('channelId', String(channel.id), { shouldValidate: lookbackOnly })
                                         setOpenCombobox(false)
                                       }}
                                     >

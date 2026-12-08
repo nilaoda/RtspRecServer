@@ -10,6 +10,7 @@ public sealed record RecordingTask
     public string DisplayName { get; init; } = string.Empty;
     public bool IsLive { get; init; }
     public bool IsHls { get; init; }
+    public bool IsLookback { get; init; }
     public DateTimeOffset StartTime { get; init; }
     public DateTimeOffset EndTime { get; init; }
     public RecordingStatus Status { get; init; } = RecordingStatus.Pending;
@@ -39,6 +40,7 @@ public sealed record RecordingTask
 public sealed record RecordingTaskCreateRequest
 {
     public int ChannelId { get; init; }
+    public bool IsLookback { get; init; }
     public DateTimeOffset StartTime { get; init; }
     public DateTimeOffset EndTime { get; init; }
     public string? TaskName { get; init; }
@@ -94,6 +96,7 @@ public sealed record RecordingTaskDto
     public string DisplayName { get; init; } = string.Empty;
     public bool IsLive { get; init; }
     public bool IsHls { get; init; }
+    public bool IsLookback { get; init; }
     public DateTimeOffset StartTime { get; init; }
     public DateTimeOffset EndTime { get; init; }
     public RecordingStatus Status { get; init; }

@@ -1,3 +1,15 @@
+export const isDefinitelyLiveOnlySource = (value: string): boolean => {
+  const url = value.trim()
+  if (/^(rtp|udp):\/\//i.test(url)) return true
+
+  try {
+    const { protocol, pathname } = new URL(url)
+    return (protocol === 'http:' || protocol === 'https:') && /\/(rtp|udp)\//i.test(pathname)
+  } catch {
+    return false
+  }
+}
+
 export const getRecordingSourceMode = (value: string): 'live' | 'catchup' | null => {
   const url = value.trim()
   if (/^(rtp|udp):\/\//i.test(url)) return 'live'

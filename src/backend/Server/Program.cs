@@ -941,6 +941,7 @@ static RecordingTaskDto ToDto(RecordingTask task)
         DisplayName = task.DisplayName,
         IsLive = task.IsLive,
         IsHls = task.IsHls,
+        IsLookback = task.IsLookback,
         PcrElapsedSeconds = task.PcrElapsedSeconds,
         TsCheck = task.TsCheck,
         TimerId = task.TimerId,

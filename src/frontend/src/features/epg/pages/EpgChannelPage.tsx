@@ -22,7 +22,7 @@ import { useAppContext } from '../../../app/context'
 import { useNow } from '../../shared/now-context'
 import { useEpgContext } from '../context/useEpgContext'
 import { findReservedTaskWithChannel, matchRecordingChannel } from '../lib/recording'
-import { getRecordingSourceMode } from '../../shared/recording-source'
+import { isDefinitelyLiveOnlySource } from '../../shared/recording-source'
 import { formatProgramTime, getProgramProgress } from '../lib/schedule'
 import type { EpgProgram } from '../types/epg'
 
@@ -85,12 +85,17 @@ export default function EpgChannelPage() {
     return epgChannels.filter(channel => channel.name.toLowerCase().includes(query))
   }, [epgChannels, channelQuery])
 
-  // 本页录制频道的匹配与预约状态：供每行录制按钮使用（按钮已不订阅全局 tick）
+  // 预约状态和当前/未来节目使用全频道匹配；回看先排除明确仅直播的源。
   const matchedChannel = useMemo(
     () => (selectedChannel ? matchRecordingChannel(selectedChannel.name, channels) : null),
     [selectedChannel, channels],
   )
-  const matchedIsCatchup = matchedChannel != null && getRecordingSourceMode(matchedChannel.url) === 'catchup'
+  const matchedLookbackChannel = useMemo(
+    () => selectedChannel
+      ? matchRecordingChannel(selectedChannel.name, channels.filter((channel) => !isDefinitelyLiveOnlySource(channel.url)))
+      : null,
+    [selectedChannel, channels],
+  )
 
   useEffect(() => {
     if (!selectedChannelId) return
@@ -377,13 +382,7 @@ export default function EpgChannelPage() {
                       compact
                       isPast={isPast}
                       reserved={findReservedTaskWithChannel(program, matchedChannel, selectedChannel.name, tasks) != null}
-                      prefillChannelId={
-                        matchedChannel == null
-                          ? undefined
-                          : isPast && !matchedIsCatchup
-                            ? undefined
-                            : matchedChannel.id
-                      }
+                      prefillChannelId={(isPast ? matchedLookbackChannel : matchedChannel)?.id}
                     />
                   </li>
                 )

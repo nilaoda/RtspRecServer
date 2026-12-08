@@ -151,10 +151,10 @@ const getTaskDisplay = (task: RecordingTaskDto, nowMs: number): TaskDisplay => {
   const startedAt = parseTaskTime(task.startedAt)
   const finishedAt = parseTaskTime(task.finishedAt)
   // 显示开始时间与计划时长必须使用同一个时间基准：
-  // - 已实际开始：用 startedAt
-  // - 直播任务已过预约开始但还没开始：用当前时间（实际会立即开录剩余部分）
-  // - 其余：用预约开始时间
-  const effectiveStart = task.isLive
+  // - 普通直播已实际开始：用 startedAt
+  // - 普通直播已过预约开始但还没开始：用当前时间（实际会立即开录剩余部分）
+  // - 回看及其余任务：用预约开始时间
+  const effectiveStart = task.isLive && !task.isLookback
     ? (Number.isFinite(startedAt) ? startedAt : Math.max(start, nowMs))
     : start
   const displayStart = effectiveStart
@@ -443,7 +443,7 @@ const TasksPage = () => {
   const [savingTaskTime, setSavingTaskTime] = useState(false)
 
   const openRetry = (task: RecordingTaskDto) => {
-    if (task.isLive && parseTaskTime(task.endTime) <= now.getTime()) {
+    if (task.isLive && !task.isLookback && parseTaskTime(task.endTime) <= now.getTime()) {
       setRetryTarget(null)
       setRescheduleTask(task)
     } else {
@@ -453,7 +453,7 @@ const TasksPage = () => {
 
   const confirmRetry = async () => {
     if (!retryTarget || retrySubmitting) return
-    if (retryTarget.isLive && parseTaskTime(retryTarget.endTime) <= now.getTime()) {
+    if (retryTarget.isLive && !retryTarget.isLookback && parseTaskTime(retryTarget.endTime) <= now.getTime()) {
       openRetry(retryTarget)
       return
     }
@@ -461,9 +461,15 @@ const TasksPage = () => {
     setRetrySubmitting(true)
     try {
       const task = await retryTask(retryTarget.id)
-      toast.success('已创建重试任务')
+      const failed = normalizeStatus(task.status) === 'Failed'
+      if (failed) {
+        const error = task.errorMessage?.trim()
+        toast.error(`重试任务 #${task.id} 已创建但已失败，请查看历史任务${error ? `：${error}` : ''}`)
+      } else {
+        toast.success('已创建重试任务')
+      }
       setRetryTarget(null)
-      setActiveTab('active')
+      setActiveTab(failed ? 'completed' : 'active')
       setPage(1)
       clearSelection()
       setSearchParams({ task: String(task.id) })

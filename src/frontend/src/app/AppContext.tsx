@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import type { AppConfig, AutoRecRule, AutoRecUpsertPayload, ChannelConfig, ChannelProbeResult, RecordingFileDeleteResult, RecordingFileInfo, RecordingTaskDto, RecordingTimer, SystemStatus, TaskErrorLogEntry, TaskErrorLogMessage, TimerUpsertPayload } from '../types'
+import type { AppConfig, AutoRecRule, AutoRecUpsertPayload, ChannelConfig, ChannelProbeResult, CreateTaskPayload, RecordingFileDeleteResult, RecordingFileInfo, RecordingTaskDto, RecordingTimer, SystemStatus, TaskErrorLogEntry, TaskErrorLogMessage, TimerUpsertPayload } from '../types'
 import {
   addChannel,
   clearTaskErrorLog as clearTaskErrorLogApi,
@@ -344,17 +344,23 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
   }, [wsConnectionStatus, reloadTasks, reloadTaskErrorLog])
 
   const createTaskAction = useCallback(
-    async (payload: { channelId: number; startTime: string; endTime: string; taskName: string | null }) => {
+    async (payload: CreateTaskPayload) => {
       try {
-        await createTask(payload)
-        notifySuccess('任务已创建')
+        const task = await createTask(payload)
+        if (normalizeStatus(task.status) === 'Failed') {
+          const error = task.errorMessage?.trim()
+          notifyError(`任务 #${task.id} 已创建但已失败，请查看历史任务${error ? `：${error}` : ''}`)
+        } else {
+          notifySuccess('任务已创建')
+        }
         void reloadTasks()
+        // HTTP 成功时任务记录已创建，即使状态为 Failed 也不应当作请求失败。
         return true
       } catch {
         return false
       }
     },
-    [notifySuccess, reloadTasks],
+    [notifyError, notifySuccess, reloadTasks],
   )
 
   const stopTaskAction = useCallback(

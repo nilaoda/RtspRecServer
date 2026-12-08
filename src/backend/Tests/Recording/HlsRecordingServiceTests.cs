@@ -9,6 +9,48 @@ namespace RtspRecServer.Tests.Recording;
 
 public class HlsRecordingServiceTests
 {
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)] // Cancellation during the final progress callback keeps the old result.
+    public async Task RecordAsync_EmptyEndListUsesLookbackFlag(bool isLookback, bool cancelOnFinalProgress)
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var serverStop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var output = new MemoryStream();
+        var serverTask = ServeAsync(listener, serverStop.Token,
+            ("/media.m3u8", "application/vnd.apple.mpegurl", Utf8("#EXTM3U\n#EXT-X-ENDLIST\n")));
+        long reportedBytes = -1;
+
+        try
+        {
+            var result = await new HlsRecordingService().RecordAsync(
+                new RecordingTask { Url = $"http://127.0.0.1:{port}/media.m3u8", IsHls = true, IsLookback = isLookback },
+                string.Empty, targetDuration: null, recordingTransport: "MP2T/TCP",
+                onProgress: progress =>
+                {
+                    reportedBytes = progress.BytesWritten;
+                    if (cancelOnFinalProgress) cancellation.Cancel();
+                },
+                cancellationToken: cancellation.Token, output: output);
+
+            await serverTask;
+            Assert.Equal(!isLookback || cancelOnFinalProgress, result.Success);
+            Assert.Equal(isLookback && !cancelOnFinalProgress ? "HLS 回看播放列表已结束，未录到任何媒体数据" : null,
+                result.ErrorMessage);
+            Assert.Equal(0, result.BytesWritten);
+            Assert.Equal(0, reportedBytes);
+            Assert.Empty(output.ToArray());
+        }
+        finally
+        {
+            listener.Stop();
+        }
+    }
+
     [Fact]
     public async Task RecordAsync_FollowsMasterPlaylistAndConcatenatesSegments()
     {
@@ -887,8 +929,10 @@ public class HlsRecordingServiceTests
         }
     }
 
-    [Fact]
-    public async Task RecordAsync_AcceptsDirectMediaPlaylist()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RecordAsync_AcceptsDirectMediaPlaylist(bool isLookback)
     {
         var segment = CreateTsPayload(400, 0x33);
         var outputPath = Path.Combine(Path.GetTempPath(), $"rtsp-hls-{Guid.NewGuid():N}.ts");
@@ -905,7 +949,7 @@ public class HlsRecordingServiceTests
         try
         {
             var result = await new HlsRecordingService().RecordAsync(
-                new RecordingTask { Url = $"http://127.0.0.1:{port}/live.m3u8", IsLive = true },
+                new RecordingTask { Url = $"http://127.0.0.1:{port}/live.m3u8", IsLive = !isLookback, IsLookback = isLookback },
                 outputPath,
                 targetDuration: null,
                 recordingTransport: "MP2T/TCP",

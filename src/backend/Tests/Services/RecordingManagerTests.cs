@@ -154,9 +154,13 @@ public class RecordingManagerTests : IDisposable
 
             var scheduledStartLocal = TimeZoneInfo.ConvertTime(scheduledStart, BusinessTimeZone);
             Assert.True(created.IsLive);
+            Assert.False(created.IsLookback);
+            Assert.Equal(RecordingStatus.Pending, created.Status);
             Assert.Equal(sourceUrl, created.Url);
             Assert.Equal(scheduledStart, created.StartTime);
             Assert.Equal($"Live_测试直播_{scheduledStartLocal:yyyyMMddHHmmss}", created.TaskName);
+            Assert.Contains(_notifier.Tasks, update => update.Id == created.Id && !update.IsLookback &&
+                update.Status == RecordingStatus.Pending);
             Assert.True(await manager.TryStartTaskAsync(created, CancellationToken.None));
 
             var started = _store.GetById(created.Id);
@@ -165,6 +169,134 @@ public class RecordingManagerTests : IDisposable
             var actualStartLocal = TimeZoneInfo.ConvertTime(started.StartedAt!.Value, BusinessTimeZone);
             Assert.Equal($"Live_测试直播_{actualStartLocal:yyyyMMddHHmmss}", started.TaskName);
             Assert.NotEqual(created.TaskName, started.TaskName);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("udp://239.1.1.1:8000", true)]
+    [InlineData("rtp://239.1.1.1:8000", false)]
+    [InlineData("http://udpxy.example.com:5140/udp/239.1.1.1:8000", true)]
+    [InlineData("http://udpxy.example.com:5140/rtp/239.1.1.1:8000", true)]
+    public async Task CreateTaskAsync_LookbackOnLiveSourceFailsImmediately(string sourceUrl, bool paddedEndInFuture)
+    {
+        var directory = Directory.CreateTempSubdirectory("rtsp-lookback-live-");
+        var configuration = new ConfigurationService(directory.FullName);
+        configuration.UpdateAppConfig(new AppConfigUpdateRequest { RecordPath = directory.FullName, WriteRecordingLog = false });
+        var channel = configuration.AddChannel(new ChannelConfig { Name = "直播", Url = sourceUrl });
+        var recordingService = new BlockingRecordingService();
+        var manager = CreateManager(configuration, recordingService);
+        RecordingTask? created = null;
+        try
+        {
+            var now = DateTimeOffset.UtcNow;
+            var programEnd = now.AddSeconds(-10);
+            var end = paddedEndInFuture ? programEnd.AddMinutes(5) : programEnd;
+            Assert.True(programEnd < now);
+            Assert.Equal(paddedEndInFuture, end > now);
+
+            created = await manager.CreateTaskAsync(new RecordingTaskCreateRequest
+            {
+                ChannelId = channel.Id,
+                StartTime = now.AddMinutes(-30),
+                EndTime = end,
+                IsLookback = true
+            }, CancellationToken.None);
+
+            AssertFailedLookback(created);
+            Assert.False(await manager.TryStartTaskAsync(created, CancellationToken.None));
+            Assert.False(manager.IsActive(created.Id));
+            Assert.False(recordingService.Started.Task.IsCompleted);
+            Assert.DoesNotContain(_notifier.Tasks, update => update.Id == created.Id && update.Status == RecordingStatus.Recording);
+        }
+        finally
+        {
+            if (created is not null && manager.IsActive(created.Id))
+                await manager.StopTaskAsync(created.Id, CancellationToken.None);
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("udp://239.1.1.1:8000", true)]
+    [InlineData("http://udpxy.example.com:5140/rtp/239.1.1.1:8000", false)]
+    public async Task TryStartTaskAsync_PendingLookbackOnLiveSourceFailsSafely(string sourceUrl, bool markedLive)
+    {
+        var directory = Directory.CreateTempSubdirectory("rtsp-lookback-guard-");
+        var configuration = new ConfigurationService(directory.FullName);
+        configuration.UpdateAppConfig(new AppConfigUpdateRequest { RecordPath = directory.FullName, WriteRecordingLog = false });
+        var recordingService = new BlockingRecordingService();
+        var manager = CreateManager(configuration, recordingService);
+        var now = DateTimeOffset.UtcNow;
+        var task = _store.Add(new RecordingTask
+        {
+            Url = sourceUrl,
+            TaskName = "lookback-guard",
+            IsLive = markedLive,
+            IsLookback = true,
+            StartTime = now.AddMinutes(-30),
+            EndTime = now.AddMinutes(5),
+            Status = RecordingStatus.Pending
+        });
+        try
+        {
+            Assert.False(await manager.TryStartTaskAsync(task, CancellationToken.None));
+
+            var failed = _store.GetById(task.Id);
+            Assert.NotNull(failed);
+            AssertFailedLookback(failed);
+            Assert.False(manager.IsActive(task.Id));
+            Assert.False(recordingService.Started.Task.IsCompleted);
+            Assert.DoesNotContain(_notifier.Tasks, update => update.Id == task.Id && update.Status == RecordingStatus.Recording);
+        }
+        finally
+        {
+            if (manager.IsActive(task.Id))
+                await manager.StopTaskAsync(task.Id, CancellationToken.None);
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CreateTaskAsync_NearRealTimeHlsHonorsLookbackIntent(bool isLookback)
+    {
+        var directory = Directory.CreateTempSubdirectory("rtsp-lookback-hls-");
+        try
+        {
+            var configuration = new ConfigurationService(directory.FullName);
+            configuration.UpdateAppConfig(new AppConfigUpdateRequest { ZteTimeOffsetHours = 0 });
+            const string sourceUrl = "http://host/live.m3u8?token=abc";
+            var channel = configuration.AddChannel(new ChannelConfig { Name = "HLS", Url = sourceUrl });
+            var manager = CreateManager(configuration, new NoopRecordingService());
+            var now = DateTimeOffset.UtcNow;
+            var start = now.AddSeconds(-10);
+            var end = now.AddMinutes(5);
+
+            var task = await manager.CreateTaskAsync(new RecordingTaskCreateRequest
+            {
+                ChannelId = channel.Id,
+                StartTime = start,
+                EndTime = end,
+                IsLookback = isLookback
+            }, CancellationToken.None);
+
+            Assert.Equal(RecordingStatus.Pending, task.Status);
+            Assert.Equal(isLookback, task.IsLookback);
+            Assert.True(task.IsHls);
+            Assert.Equal(!isLookback, task.IsLive);
+            Assert.Equal(start, task.StartTime);
+            Assert.Equal(end, task.EndTime);
+            var expectedUrl = isLookback
+                ? $"{sourceUrl}&starttime={start:yyyyMMddHHmmss}&endtime={end:yyyyMMddHHmmss}"
+                : sourceUrl;
+            Assert.Equal(expectedUrl, task.Url);
+            Assert.Contains(_notifier.Tasks, update => update.Id == task.Id && update.IsLookback == isLookback &&
+                update.IsLive == !isLookback && update.Status == RecordingStatus.Pending);
         }
         finally
         {
@@ -1261,6 +1393,63 @@ public class RecordingManagerTests : IDisposable
     }
 
     [Theory]
+    [InlineData("http://host/live.m3u8?token=abc", "hls")]
+    [InlineData("rtsp://host/PLTV/1.smil", "huawei")]
+    public async Task RetryTask_LookbackUsesOriginalWindowAfterChannelChanges(string retrySource, string platform)
+    {
+        var directory = Directory.CreateTempSubdirectory("rtsp-lookback-retry-");
+        var configuration = new ConfigurationService(directory.FullName);
+        configuration.UpdateAppConfig(new AppConfigUpdateRequest
+        {
+            RecordPath = directory.FullName,
+            WriteRecordingLog = false,
+            HuaweiTimeOffsetHours = 8,
+            ZteTimeOffsetHours = 0
+        });
+        var channel = configuration.AddChannel(new ChannelConfig { Name = "频道", Url = "udp://239.1.1.1:8000" });
+        var manager = CreateManager(configuration, new NoopRecordingService());
+        try
+        {
+            var now = DateTimeOffset.UtcNow;
+            var start = now.AddSeconds(-15);
+            var end = now.AddSeconds(-5);
+            var original = await manager.CreateTaskAsync(new RecordingTaskCreateRequest
+            {
+                ChannelId = channel.Id,
+                StartTime = start,
+                EndTime = end,
+                IsLookback = true
+            }, CancellationToken.None);
+            AssertFailedLookback(original);
+            Assert.NotNull(configuration.UpdateChannel(channel.Id, channel with { Url = retrySource }));
+
+            var retry = await manager.RetryTaskAsync(original.Id, CancellationToken.None);
+
+            Assert.NotNull(retry);
+            Assert.NotEqual(original.Id, retry.Id);
+            Assert.True(retry.IsLookback);
+            Assert.False(retry.IsLive);
+            Assert.Equal(platform == "hls", retry.IsHls);
+            Assert.Equal(RecordingStatus.Pending, retry.Status);
+            Assert.Equal(start, retry.StartTime);
+            Assert.Equal(end, retry.EndTime);
+            var expectedUrl = platform == "hls"
+                ? $"{retrySource}&starttime={start:yyyyMMddHHmmss}&endtime={end:yyyyMMddHHmmss}"
+                : $"{retrySource}?playseek={start.ToOffset(TimeSpan.FromHours(8)):yyyyMMddHHmmss}-20991231235959";
+            Assert.Equal(expectedUrl, retry.Url);
+            Assert.Equal(original, _store.GetById(original.Id));
+            Assert.Equal(2, _store.GetAll().Count);
+            Assert.Contains(_notifier.Tasks, update => update.Id == retry.Id && update.IsLookback &&
+                update.Status == RecordingStatus.Pending);
+
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
     [InlineData("rtsp://example.test/source", false)]
     [InlineData("rtp://239.1.1.1:8000", true)]
     [InlineData("rtsp://example.test/source", true)]
@@ -1479,6 +1668,43 @@ public class RecordingManagerTests : IDisposable
         }
     }
 
+    [Fact]
+    public void TaskStore_LegacyJsonDefaultsFalseAndPersistsLookback()
+    {
+        var directory = Directory.CreateTempSubdirectory("rtsp-lookback-store-");
+        var path = Path.Combine(directory.FullName, "tasks.json");
+        try
+        {
+            File.WriteAllText(path, """[{"id":41,"channelId":7,"taskName":"legacy","isLive":false,"isHls":true}]""");
+            using (var store = new RecordingTaskStore(NullLogger<RecordingTaskStore>.Instance, path))
+            {
+                var legacy = store.GetById(41);
+                Assert.NotNull(legacy);
+                Assert.False(legacy.IsLive);
+                Assert.True(legacy.IsHls);
+                Assert.False(legacy.IsLookback);
+                var added = store.Add(new RecordingTask { TaskName = "lookback", IsLookback = true });
+                Assert.Equal(42, added.Id);
+            }
+
+            using (var reloaded = new RecordingTaskStore(NullLogger<RecordingTaskStore>.Instance, path))
+            {
+                var legacy = reloaded.GetById(41);
+                var lookback = reloaded.GetById(42);
+                Assert.NotNull(legacy);
+                Assert.NotNull(lookback);
+                Assert.False(legacy.IsLookback);
+                Assert.True(lookback.IsLookback);
+                Assert.Equal("legacy", legacy.TaskName);
+                Assert.Equal("lookback", lookback.TaskName);
+            }
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     public void Dispose()
     {
         _store.Dispose();
@@ -1542,6 +1768,24 @@ public class RecordingManagerTests : IDisposable
         {
             await Task.Delay(20, cancellationToken);
         }
+    }
+
+    private RecordingManager CreateManager(ConfigurationService configuration, IRecordingService recordingService) =>
+        new(_store, configuration, recordingService, _notifier,
+            new TaskErrorLogService(_notifier), NullLogger<RecordingManager>.Instance);
+
+    private void AssertFailedLookback(RecordingTask task)
+    {
+        Assert.True(task.IsLookback);
+        Assert.Equal(RecordingStatus.Failed, task.Status);
+        Assert.False(string.IsNullOrWhiteSpace(task.ErrorMessage));
+        Assert.Matches(@"[\u4e00-\u9fff]", task.ErrorMessage!);
+        Assert.NotNull(task.FinishedAt);
+        Assert.Null(task.StartedAt);
+        Assert.Equal(task, _store.GetById(task.Id));
+        Assert.Contains(_notifier.Tasks, update => update.Id == task.Id && update.IsLookback &&
+            update.Status == RecordingStatus.Failed && update.ErrorMessage == task.ErrorMessage &&
+            update.FinishedAt == task.FinishedAt);
     }
 
     private RecordingTask AddTask(

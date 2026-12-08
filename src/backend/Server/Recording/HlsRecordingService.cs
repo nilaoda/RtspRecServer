@@ -131,6 +131,12 @@ public sealed class HlsRecordingService : IRecordingService
                 {
                     await sink!.FlushAsync(CancellationToken.None);
                     ReportProgress(force: true);
+                    // 不改变 flush 或最终进度回调期间收到取消时的既有结果。
+                    if (task.IsLookback && bytesWritten == 0 && !cancellationToken.IsCancellationRequested)
+                    {
+                        Log.Warning("HLS 回看播放列表已结束，未录到任何媒体数据: {Url}", task.Url);
+                        return Finish(false, "HLS 回看播放列表已结束，未录到任何媒体数据");
+                    }
                     return Finish(true, null);
                 }
 

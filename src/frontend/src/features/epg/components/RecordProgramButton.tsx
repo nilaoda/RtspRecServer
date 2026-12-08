@@ -64,7 +64,7 @@ export default function RecordProgramButton({
 
   if (isPast) {
     // 已播出的节目都可以尝试回看录制：自动匹配只作预填建议，
-    // 频道由用户在弹窗里自行选择（弹窗仅列出 RTSP 回放源频道）。
+    // 弹窗排除明确仅支持直播的频道，所选源仍需支持回看。
     return (
       <>
         {compact ? (

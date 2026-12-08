@@ -64,6 +64,14 @@ export type TsCheckSummary = {
   anomalyEventDetails?: TsCheckAnomalyEvent[]
 }
 
+export type CreateTaskPayload = {
+  channelId: number
+  startTime: string
+  endTime: string
+  taskName: string | null
+  isLookback?: boolean
+}
+
 export type RecordingTaskDto = {
   id: number
   channelId: number
@@ -72,6 +80,7 @@ export type RecordingTaskDto = {
   displayName: string
   isLive: boolean
   isHls: boolean
+  isLookback?: boolean // 旧服务端不会返回该字段
   startTime: string
   endTime: string
   status: RecordingStatus

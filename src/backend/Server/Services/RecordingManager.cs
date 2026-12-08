@@ -103,7 +103,8 @@ public sealed class RecordingManager
             ChannelId = original.ChannelId,
             StartTime = original.StartTime,
             EndTime = original.EndTime,
-            TaskName = original.DisplayName
+            TaskName = original.DisplayName,
+            IsLookback = original.IsLookback
         }, id, null, cancellationToken);
     }
 
@@ -132,7 +133,7 @@ public sealed class RecordingManager
 
         var isHls = LiveSourceClassifier.IsHls(channel.Url);
         var isHlsCatchup = isHls &&
-            (LiveSourceClassifier.IsHlsCatchup(channel.Url) ||
+            (request.IsLookback || LiveSourceClassifier.IsHlsCatchup(channel.Url) ||
              request.StartTime < DateTimeOffset.UtcNow.AddMinutes(-1));
         var isLive = !isHlsCatchup && LiveSourceClassifier.IsLive(channel.Url);
 
@@ -153,6 +154,7 @@ public sealed class RecordingManager
             DisplayName = baseName,
             IsLive = isLive,
             IsHls = isHls,
+            IsLookback = request.IsLookback,
             StartTime = request.StartTime,
             EndTime = request.EndTime,
             Status = RecordingStatus.Pending,
@@ -178,6 +180,12 @@ public sealed class RecordingManager
         }
 
         var prepared = task with { Url = playbackUrl };
+        if (IsUnsupportedLookback(prepared))
+        {
+            // 在加入存储前就设置终态，调度器永远看不到可启动的直播任务。
+            prepared = FailUnsupportedLookback(prepared, DateTimeOffset.UtcNow);
+        }
+
         RecordingTask created;
         lock (_taskTransitionLock)
         {
@@ -188,7 +196,11 @@ public sealed class RecordingManager
                 {
                     throw new InvalidOperationException("仅可重试已结束的失败或停止任务，请等待录制收尾完成");
                 }
-                if ((original.IsLive || isLive) && request.EndTime <= DateTimeOffset.UtcNow)
+                if (original.IsLookback != request.IsLookback)
+                {
+                    throw new InvalidOperationException("原任务的回看状态已变化，请重新重试");
+                }
+                if (!original.IsLookback && (original.IsLive || isLive) && request.EndTime <= DateTimeOffset.UtcNow)
                 {
                     throw new InvalidOperationException("原直播时段已结束，请选择新的录制时间");
                 }
@@ -204,12 +216,34 @@ public sealed class RecordingManager
 
             created = _taskStore.Add(prepared);
         }
-        _logger.LogInformation("录制任务创建成功，任务ID: {TaskId}, 任务名称: {TaskName}, 频道: {ChannelName}", 
-            created.Id, created.TaskName, created.ChannelName);
-        
-        await _notifier.NotifyTaskUpdateAsync(ToDto(created), cancellationToken);
+
+        await PublishCreatedTaskAsync(created, cancellationToken);
         return created;
     }
+
+    private async Task PublishCreatedTaskAsync(RecordingTask created, CancellationToken cancellationToken)
+    {
+        _logger.LogInformation("录制任务创建成功，任务ID: {TaskId}, 任务名称: {TaskName}, 频道: {ChannelName}",
+            created.Id, created.TaskName, created.ChannelName);
+        if (created.Status == RecordingStatus.Failed)
+        {
+            _errorLog.RecordTaskChange(null, created);
+            _logger.LogWarning("回看录制任务创建失败，任务ID: {TaskId}, 原因: {ErrorMessage}", created.Id, created.ErrorMessage);
+        }
+
+        await _notifier.NotifyTaskUpdateAsync(
+            ToDto(created), created.Status == RecordingStatus.Failed ? CancellationToken.None : cancellationToken);
+    }
+
+    private static bool IsUnsupportedLookback(RecordingTask task) =>
+        task.IsLookback && (LiveSourceClassifier.IsDirectLive(task.Url) || LiveSourceClassifier.IsHttpLive(task.Url));
+
+    private static RecordingTask FailUnsupportedLookback(RecordingTask task, DateTimeOffset now) => task with
+    {
+        Status = RecordingStatus.Failed,
+        ErrorMessage = "该频道不支持回看录制",
+        FinishedAt = now
+    };
 
     private bool CanRetry(RecordingTask task) =>
         (task.Status is RecordingStatus.Failed or RecordingStatus.Stopped) && !IsActive(task.Id);
@@ -680,15 +714,20 @@ public sealed class RecordingManager
         RecordingTask? previousTask = null;
         var failed = _taskStore.TryUpdate(task.Id, current =>
         {
+            if (current.Status != RecordingStatus.Pending || current.EndTime > now)
+            {
+                return null;
+            }
+
             previousTask = current;
-            return current.Status == RecordingStatus.Pending && current.EndTime <= now
-                ? current with
+            return IsUnsupportedLookback(current)
+                ? FailUnsupportedLookback(current, now)
+                : current with
                 {
                     Status = RecordingStatus.Failed,
                     ErrorMessage = "已超过计划结束时间，未启动",
                     FinishedAt = now
-                }
-                : null;
+                };
         });
 
         if (failed is null)
@@ -757,9 +796,12 @@ public sealed class RecordingManager
     public async Task<bool> TryStartTaskAsync(RecordingTask task, CancellationToken cancellationToken, AppConfig? config = null)
     {
         config ??= _configurationService.GetAppConfig();
-        RecordingTask started;
-        RecordingSession session;
-        string outputPath;
+        RecordingTask? started = null;
+        RecordingTask? unsupportedLookbackFailure = null;
+        RecordingTask? previousForUnsupportedLookback = null;
+        RecordingSession? session = null;
+        string? outputPath = null;
+        LiveRecordingSourceKey? sourceKey = null;
         var timeZone = _configurationService.GetTimeZone();
         var sessionCompletion = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -778,85 +820,131 @@ public sealed class RecordingManager
                 return false;
             }
 
-            var sourceKey = LiveRecordingSourceKey.FromTask(currentTask);
-            if (GetRecordingCapacity(config).GetWaitReason(sourceKey) is not null)
+            DateTimeOffset startedAt = default;
+            string? taskName = null;
+            if (!IsUnsupportedLookback(currentTask))
             {
-                return false;
-            }
-
-            var startedAt = DateTimeOffset.UtcNow;
-            // 直播任务可能在预约时间之后才真正启动（并发已满、手动补录等），
-            // 文件名按实际启动时间生成，确保文件名与录像内容/界面显示一致。
-            var taskName = currentTask.TaskName;
-            // 仅对正常创建流程生成的自动命名直播任务重命名；手动命名或缺少展示名的历史任务保留原名。
-            if (currentTask.IsLive &&
-                !string.IsNullOrWhiteSpace(currentTask.DisplayName) &&
-                !string.IsNullOrWhiteSpace(currentTask.ChannelName))
-            {
-                var autoNamePrefix = $"{currentTask.DisplayName}_{currentTask.ChannelName}_";
-                var autoNameSuffix = currentTask.TaskName.Length > autoNamePrefix.Length
-                    ? currentTask.TaskName[autoNamePrefix.Length..]
-                    : string.Empty;
-                if (currentTask.TaskName.StartsWith(autoNamePrefix, StringComparison.Ordinal) &&
-                    autoNameSuffix.Length == 14 &&
-                    autoNameSuffix.All(char.IsAsciiDigit))
+                sourceKey = LiveRecordingSourceKey.FromTask(currentTask);
+                if (GetRecordingCapacity(config).GetWaitReason(sourceKey) is not null)
                 {
-                    var actualStartLocal = TimeZoneInfo.ConvertTime(startedAt, timeZone);
-                    taskName = $"{autoNamePrefix}{actualStartLocal:yyyyMMddHHmmss}";
+                    return false;
                 }
+
+                startedAt = DateTimeOffset.UtcNow;
+                // 直播任务可能在预约时间之后才真正启动，文件名按实际启动时间生成。
+                taskName = currentTask.TaskName;
+                // 仅对正常创建流程生成的自动命名直播任务重命名；历史任务保留原名。
+                if (currentTask.IsLive &&
+                    !string.IsNullOrWhiteSpace(currentTask.DisplayName) &&
+                    !string.IsNullOrWhiteSpace(currentTask.ChannelName))
+                {
+                    var autoNamePrefix = $"{currentTask.DisplayName}_{currentTask.ChannelName}_";
+                    var autoNameSuffix = currentTask.TaskName.Length > autoNamePrefix.Length
+                        ? currentTask.TaskName[autoNamePrefix.Length..]
+                        : string.Empty;
+                    if (currentTask.TaskName.StartsWith(autoNamePrefix, StringComparison.Ordinal) &&
+                        autoNameSuffix.Length == 14 &&
+                        autoNameSuffix.All(char.IsAsciiDigit))
+                    {
+                        var actualStartLocal = TimeZoneInfo.ConvertTime(startedAt, timeZone);
+                        taskName = $"{autoNamePrefix}{actualStartLocal:yyyyMMddHHmmss}";
+                    }
+                }
+
+                // 文件系统可能很慢；只持有任务转换锁，不占用任务存储的状态锁。
+                outputPath = GetAvailableOutputPath(ResolveRecordPath(config.RecordPath), taskName);
             }
-
-            outputPath = GetAvailableOutputPath(ResolveRecordPath(config.RecordPath), taskName);
-
-            _logger.LogInformation("录制任务输出路径: {OutputPath}", outputPath);
 
             var updated = _taskStore.TryUpdate(task.Id, current =>
-                current.Status == RecordingStatus.Pending
-                    ? current with
-                    {
-                        TaskName = taskName,
-                        Status = RecordingStatus.Recording,
-                        StartedAt = startedAt,
-                        FilePath = outputPath
-                    }
-                    : null);
+            {
+                if (current.Status != RecordingStatus.Pending)
+                {
+                    return null;
+                }
+                if (IsUnsupportedLookback(current))
+                {
+                    previousForUnsupportedLookback = current;
+                    return FailUnsupportedLookback(current, DateTimeOffset.UtcNow);
+                }
+                // 探测路径期间若任务发生变化，丢弃旧快照并等待下次调度。
+                if (!ReferenceEquals(current, currentTask) || taskName is null || outputPath is null)
+                {
+                    return null;
+                }
+
+                return current with
+                {
+                    TaskName = taskName,
+                    Status = RecordingStatus.Recording,
+                    StartedAt = startedAt,
+                    FilePath = outputPath
+                };
+            });
 
             if (updated is null)
             {
-                _logger.LogWarning("录制任务启动失败：任务状态已变化，任务ID: {TaskId}", task.Id);
                 return false;
             }
 
-            started = updated;
-            var sessionStopAtWallClock = ShouldStopAtWallClock(started, DateTimeOffset.UtcNow);
-            var sessionStopByPlaybackDuration = !started.IsLive && !started.IsHls &&
-                !sessionStopAtWallClock && RecordingUrlBuilder.IsOpenEnded(started.Url);
-            session = new RecordingSession(
-                started.Id, outputPath, started.IsLive, sessionStopAtWallClock, sessionStopByPlaybackDuration,
-                started.StartTime, started.StartedAt ?? DateTimeOffset.UtcNow, started.EndTime, sourceKey);
-            session.Completion = sessionCompletion.Task;
-            if (!_activeSessions.TryAdd(started.Id, session))
+            if (updated.Status == RecordingStatus.Failed)
             {
-                RecordingTask? previousTask = null;
-                var conflict = _taskStore.TryUpdate(started.Id, current =>
+                unsupportedLookbackFailure = updated;
+            }
+            else
+            {
+                started = updated;
+                var sessionStopAtWallClock = ShouldStopAtWallClock(started, DateTimeOffset.UtcNow);
+                var sessionStopByPlaybackDuration = !started.IsLive && !started.IsHls &&
+                    !sessionStopAtWallClock && RecordingUrlBuilder.IsOpenEnded(started.Url);
+                session = new RecordingSession(
+                    started.Id, outputPath!, started.IsLive, sessionStopAtWallClock, sessionStopByPlaybackDuration,
+                    started.StartTime, started.StartedAt ?? DateTimeOffset.UtcNow, started.EndTime, sourceKey);
+                session.Completion = sessionCompletion.Task;
+                if (!_activeSessions.TryAdd(started.Id, session))
                 {
-                    previousTask = current;
-                    return current with
+                    RecordingTask? previousTask = null;
+                    var conflict = _taskStore.TryUpdate(started.Id, current =>
                     {
-                        Status = RecordingStatus.Failed,
-                        ErrorMessage = "任务已在运行中",
-                        FinishedAt = DateTimeOffset.UtcNow
-                    };
-                });
-                if (conflict is not null)
-                {
-                    _errorLog.RecordTaskChange(previousTask, conflict);
+                        previousTask = current;
+                        return current with
+                        {
+                            Status = RecordingStatus.Failed,
+                            ErrorMessage = "任务已在运行中",
+                            FinishedAt = DateTimeOffset.UtcNow
+                        };
+                    });
+                    if (conflict is not null)
+                    {
+                        _errorLog.RecordTaskChange(previousTask, conflict);
+                    }
+                    _logger.LogWarning("录制任务启动失败：任务已在运行中，任务ID: {TaskId}", task.Id);
+                    return false;
                 }
-                _logger.LogWarning("录制任务启动失败：任务已在运行中，任务ID: {TaskId}", task.Id);
-                return false;
             }
         }
 
+        if (unsupportedLookbackFailure is not null)
+        {
+            _errorLog.RecordTaskChange(previousForUnsupportedLookback, unsupportedLookbackFailure);
+            _logger.LogWarning("回看录制任务启动失败，任务ID: {TaskId}, 原因: {ErrorMessage}",
+                unsupportedLookbackFailure.Id, unsupportedLookbackFailure.ErrorMessage);
+            try
+            {
+                await _notifier.NotifyTaskUpdateAsync(ToDto(unsupportedLookbackFailure), CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "发送录制任务失败通知失败，任务ID: {TaskId}", unsupportedLookbackFailure.Id);
+            }
+            return false;
+        }
+
+        if (started is null || session is null || outputPath is null)
+        {
+            return false;
+        }
+
+        _logger.LogInformation("录制任务输出路径: {OutputPath}", outputPath);
         // 回放 URL 已在创建任务时构造；直播任务直接使用原始地址。
         try
         {
@@ -1236,6 +1324,7 @@ public sealed class RecordingManager
             DisplayName = task.DisplayName,
             IsLive = task.IsLive,
             IsHls = task.IsHls,
+            IsLookback = task.IsLookback,
             StartTime = task.StartTime,
             EndTime = task.EndTime,
             Status = task.Status,

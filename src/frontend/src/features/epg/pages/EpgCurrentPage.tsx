@@ -7,7 +7,7 @@ import { useCoarseNow, useNow } from '../../shared/now-context'
 import { getEpgAllPrograms } from '../../../services/api'
 import RecordProgramButton from '../components/RecordProgramButton'
 import { isActiveTask, matchRecordingChannel, namesRelated } from '../lib/recording'
-import { getRecordingSourceMode } from '../../shared/recording-source'
+import { isDefinitelyLiveOnlySource } from '../../shared/recording-source'
 import Loading from '../../shared/Loading'
 import type { EpgProgram } from '../types/epg'
 import { cn } from '@/lib/utils'
@@ -35,7 +35,10 @@ type GridColumn = {
   programs: GridProgram[]
 }
 
-type ChannelMatch = { channel: { id: number }; catchup: boolean }
+type ChannelMatch = {
+  channel: { id: number } | null
+  lookback: { id: number } | null
+}
 
 type CrossMatch = {
   channelId: string
@@ -210,12 +213,7 @@ const ChannelRow = memo(function ChannelRow({
           const isCurrent = !searching && p.start.getTime() <= now && now < p.end.getTime()
           const isPast = p.end.getTime() <= now
           const isMatch = searching && p.program.title.toLowerCase().includes(query)
-          const prefillChannelId =
-            matched == null
-              ? undefined
-              : isPast && !matched.catchup
-                ? undefined
-                : matched.channel.id
+          const prefillChannelId = (isPast ? matched?.lookback : matched?.channel)?.id
           return (
             <ProgramBlock
               key={p.program.id}
@@ -385,13 +383,15 @@ export default function EpgCurrentPage() {
   const today = dayKey(new Date(now))
   const displayDay = viewDate ?? today
 
-  // 每列的录制频道匹配结果（列名固定 → 匹配结果按数据加载缓存，供卡片预填）
+  // 预约状态及当前/未来节目使用全频道匹配；回看从非明确仅直播的源中匹配。
   const matchedByChannel = useMemo(() => {
     const map = new Map<string, ChannelMatch>()
+    const lookbackChannels = channels.filter((channel) => !isDefinitelyLiveOnlySource(channel.url))
     for (const col of columns) {
-      const matched = matchRecordingChannel(col.channelName, channels)
-      if (matched != null) {
-        map.set(col.channelId, { channel: matched, catchup: getRecordingSourceMode(matched.url) === 'catchup' })
+      const channel = matchRecordingChannel(col.channelName, channels)
+      const lookback = matchRecordingChannel(col.channelName, lookbackChannels)
+      if (channel != null || lookback != null) {
+        map.set(col.channelId, { channel, lookback })
       }
     }
     return map

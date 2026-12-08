@@ -10,6 +10,7 @@ import type {
   ChannelConfig,
   ChannelDiagnosticsSnapshot,
   ChannelProbeResult,
+  CreateTaskPayload,
   LogFileContent,
   LogFileInfo,
   RecordingFileInfo,
@@ -113,12 +114,7 @@ export const getTaskErrorLog = () => fetchJson<TaskErrorLogSnapshot>('/api/task-
 export const clearTaskErrorLog = () =>
   fetchJson<{ message: string }>('/api/task-errors', { method: 'DELETE' })
 
-export const createTask = (payload: {
-  channelId: number
-  startTime: string
-  endTime: string
-  taskName: string | null
-}) =>
+export const createTask = (payload: CreateTaskPayload) =>
   fetchJson<RecordingTaskDto>('/api/tasks', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
