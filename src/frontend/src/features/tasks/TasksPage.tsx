@@ -8,7 +8,7 @@ import { useNow } from '../shared/now-context'
 import { extendLiveTasks, getTaskLog, retryTask } from '../../services/api'
 import type { RecordingTaskDto, RecordingTaskRuntimeSnapshot } from '../../types'
 import { formatBytes, formatDateTime, toLocalIsoString } from '../shared/format'
-import { normalizeStatus, waitReasonLabel, type RecordingStatusKey } from '../shared/recording-task'
+import { getRecordedDurationMs, normalizeStatus, waitReasonLabel, type RecordingStatusKey } from '../shared/recording-task'
 import { useRecordingRuntime } from '../shared/useRecordingRuntime'
 import { ChannelProtocolBadge } from '@/components/channel-protocol-badge'
 import TaskFormDialog from './TaskFormDialog'
@@ -134,7 +134,7 @@ type TaskDisplay = {
   displayStart: number
   startedAt: number
   plannedDuration: number
-  recordedDuration: number
+  recordedDuration: number | null
   progress: number
   bitrateDisplay: string
   showInfoActions: boolean
@@ -163,17 +163,12 @@ const getTaskDisplay = (task: RecordingTaskDto, nowMs: number): TaskDisplay => {
   const plannedDuration = Number.isFinite(displayStart) && Number.isFinite(end)
     ? Math.max(0, toWholeSecond(end) - toWholeSecond(displayStart))
     : 0
-  const hasRecordedData = task.bytesWritten > 0 || (task.pcrElapsedSeconds ?? 0) > 0
-  const recordedDuration = task.pcrElapsedSeconds !== undefined && task.pcrElapsedSeconds > 0
-    ? task.pcrElapsedSeconds * 1000
-    : (hasRecordedData && Number.isFinite(startedAt)
-      ? Math.max(0, (normalizedStatus === 'Recording' ? nowMs : Number.isFinite(finishedAt) ? finishedAt : nowMs) - startedAt)
-      : 0)
+  const recordedDuration = getRecordedDurationMs(task, nowMs, startedAt, finishedAt)
   const progress = normalizedStatus === 'Pending'
     ? 0
     : normalizedStatus === 'Completed'
       ? 100
-      : (plannedDuration > 0 ? Math.min(100, Math.max(0, (recordedDuration / plannedDuration) * 100)) : 0)
+      : (plannedDuration > 0 && recordedDuration != null ? Math.min(100, Math.max(0, (recordedDuration / plannedDuration) * 100)) : 0)
 
   let bitrateDisplay = '--'
   if (task.currentBitrateKbps !== undefined && task.currentBitrateKbps > 0) {
@@ -259,14 +254,14 @@ const TaskProgress = ({
   progress,
   status,
 }: {
-  recordedDuration: number
+  recordedDuration: number | null
   plannedDuration: number
   progress: number
   status: RecordingStatusKey
 }) => (
   <div className="w-full space-y-1">
     <div className="flex justify-between gap-2 whitespace-nowrap font-mono text-xs">
-      <span>{formatDuration(recordedDuration)}</span>
+      <span>{recordedDuration == null ? '--:--:--' : formatDuration(recordedDuration)}</span>
       <span className="text-muted-foreground">/ {formatDuration(plannedDuration)}</span>
     </div>
     <Progress value={progress} className="h-1.5" indicatorClassName={cn(

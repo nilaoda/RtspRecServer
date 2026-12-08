@@ -31,6 +31,7 @@ public sealed class HlsRecordingService : IRecordingService
         Stream? output = null)
     {
         var bytesWritten = 0L;
+        var pcrClock = new TsPcrClock();
         using var analysis = onProgress is null
             ? null
             : new TsLiveAnalysisSession(task.TaskName, TsLiveAnalysisSession.StartupWarmupSeconds);
@@ -46,6 +47,7 @@ public sealed class HlsRecordingService : IRecordingService
                 ErrorMessage = error,
                 BytesWritten = bytesWritten,
                 OutputPath = outputPath,
+                PcrElapsedSeconds = pcrClock.ElapsedSeconds,
                 TsCheck = analysis?.Complete()
             };
         }
@@ -67,6 +69,7 @@ public sealed class HlsRecordingService : IRecordingService
             onProgress(new RecordingProgress
             {
                 BytesWritten = bytesWritten,
+                PcrElapsedSeconds = pcrClock.ElapsedSeconds,
                 TsCheck = analysis?.GetSummary()
             });
         }
@@ -113,10 +116,22 @@ public sealed class HlsRecordingService : IRecordingService
                                             !segment.DiscontinuityBefore &&
                                             lastCopiedDiscontinuitySequence is { } previousDiscontinuitySequence &&
                                             segment.DiscontinuitySequence == previousDiscontinuitySequence;
+                    if (lastCopiedSequence is { } previous &&
+                        (segment.Sequence != previous + 1 || segment.DiscontinuityBefore ||
+                         (lastCopiedDiscontinuitySequence is { } oldSequence &&
+                          segment.DiscontinuitySequence is { } newSequence && oldSequence != newSequence)))
+                    {
+                        pcrClock.Discontinuity();
+                    }
                     var copy = await CopySegmentWithRetryAsync(
                         segment.Uri, sink!, analysis, psiNormalizer, segment.Sequence,
                         canRepairBoundary, validateTs: firstSegment,
-                        count => bytesWritten += count, cancellationToken);
+                        data =>
+                        {
+                            bytesWritten += data.Length;
+                            pcrClock.Append(data.Span);
+                            ReportProgress();
+                        }, cancellationToken);
                     if (!copy.Success)
                     {
                         return Finish(false, copy.Error);
@@ -173,7 +188,7 @@ public sealed class HlsRecordingService : IRecordingService
         long sequence,
         bool allowBoundaryRepair,
         bool validateTs,
-        Action<int> onBytesWritten,
+        Action<ReadOnlyMemory<byte>> onBytesWritten,
         CancellationToken cancellationToken)
     {
         Exception? lastError = null;
@@ -205,14 +220,14 @@ public sealed class HlsRecordingService : IRecordingService
                     {
                         var partialLength = (int)(end - start);
                         written += partialLength;
-                        onBytesWritten(partialLength);
                         analysis?.Append(data.Span[..partialLength]);
+                        onBytesWritten(data[..partialLength]);
                     }
                     throw;
                 }
                 written += data.Length;
-                onBytesWritten(data.Length);
                 analysis?.Append(data.Span);
+                onBytesWritten(data);
             }
 
             try

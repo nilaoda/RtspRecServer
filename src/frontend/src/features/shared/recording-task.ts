@@ -15,6 +15,19 @@ export const waitReasonLabel: Record<TaskWaitReason, string> = {
   dispatch: '等待调度',
 }
 
+export const getRecordedDurationMs = (task: RecordingTaskDto, now: number, startedAt: number, finishedAt: number) => {
+  const hasRecordedData = task.bytesWritten > 0 || (task.pcrElapsedSeconds ?? 0) > 0
+  const hasHlsLookback = task.isHls && (!task.isLive || task.isLookback)
+  if (task.pcrElapsedSeconds != null &&
+      (task.pcrElapsedSeconds > 0 || (hasHlsLookback && task.pcrElapsedSeconds === 0))) {
+    return task.pcrElapsedSeconds * 1000
+  }
+  if (hasHlsLookback && hasRecordedData) return null
+  if (!hasRecordedData || !Number.isFinite(startedAt)) return 0
+  const end = normalizeStatus(task.status) === 'Recording' ? now : Number.isFinite(finishedAt) ? finishedAt : now
+  return Math.max(0, end - startedAt)
+}
+
 export const getRecordingBitrateKbps = (task: RecordingTaskDto, now: number) => {
   if (task.currentBitrateKbps && task.currentBitrateKbps > 0) return task.currentBitrateKbps
 

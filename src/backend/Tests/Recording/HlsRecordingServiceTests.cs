@@ -84,6 +84,27 @@ public class HlsRecordingServiceTests
         Assert.Equal("error", result.TsCheck.Verdict);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RecordAsync_ReportsHlsMediaDuration(bool isLookback)
+    {
+        const long second = 27_000_000;
+        var first = TsPacketBuilder.Concatenate(
+            TsPacketBuilder.WithPcr(0), TsPacketBuilder.WithPcr(60 * second), TsPacketBuilder.WithPcr(120 * second));
+        var secondSegment = TsPacketBuilder.Concatenate(
+            TsPacketBuilder.WithPcr(10 * second), TsPacketBuilder.WithPcr(27 * second));
+        RecordingProgress? latest = null;
+
+        var (result, output) = await RecordSegmentsAsync([first, secondSegment],
+            discontinuityBeforeSecond: true, isLookback: isLookback, onProgress: progress => latest = progress);
+
+        AssertRecordedBytes(result, output, first, secondSegment);
+        Assert.Equal(137d, result.PcrElapsedSeconds);
+        Assert.NotNull(latest);
+        Assert.Equal(137d, latest.PcrElapsedSeconds);
+    }
+
     [Fact]
     public async Task RecordAsync_FollowsMasterPlaylistAndConcatenatesSegments()
     {
@@ -990,6 +1011,7 @@ public class HlsRecordingServiceTests
 
             Assert.True(result.Success, result.ErrorMessage);
             Assert.Equal(segment.Length, result.BytesWritten);
+            Assert.Null(result.PcrElapsedSeconds);
             Assert.Equal(segment, await File.ReadAllBytesAsync(outputPath));
         }
         finally
@@ -1046,7 +1068,9 @@ public class HlsRecordingServiceTests
         byte[][] segments,
         bool discontinuityBeforeSecond = false,
         bool sequenceGap = false,
-        int? refreshedDiscontinuitySequence = null)
+        int? refreshedDiscontinuitySequence = null,
+        bool isLookback = false,
+        Action<RecordingProgress>? onProgress = null)
     {
         if ((sequenceGap || refreshedDiscontinuitySequence.HasValue) && segments.Length != 2)
         {
@@ -1108,11 +1132,11 @@ public class HlsRecordingServiceTests
         {
             using var output = new MemoryStream();
             var result = await new HlsRecordingService().RecordAsync(
-                new RecordingTask { Url = $"http://127.0.0.1:{port}/media.m3u8", IsLive = true },
+                new RecordingTask { Url = $"http://127.0.0.1:{port}/media.m3u8", IsLive = !isLookback, IsLookback = isLookback },
                 string.Empty,
                 targetDuration: null,
                 recordingTransport: "MP2T/TCP",
-                onProgress: _ => { },
+                onProgress: onProgress ?? (_ => { }),
                 cancellationToken: cancellation.Token,
                 output: output);
             await serverTask;
