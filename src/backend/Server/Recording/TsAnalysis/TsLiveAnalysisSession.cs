@@ -5,8 +5,8 @@ namespace RtspRecServer.Server.Recording.TsAnalysis;
 internal sealed class TsLiveAnalysisSession : IDisposable
 {
     /// <summary>
-    /// 直播录制的启动预热时长：直连组播（rtp/udp）需要加入组播组，
-    /// udpxy 等代理地址需要代理先完成加组，启动阶段丢包都不代表录制内容质量。
+    /// 录制启动阶段的检测预热时长，适用于直播和 HLS 录制。
+    /// 组播加组、代理接收及分片起始处可能存在启动异常。
     /// </summary>
     public const double StartupWarmupSeconds = 5.0;
 

@@ -4,6 +4,7 @@ using System.Text;
 using RtspRecServer.Server.Recording;
 using RtspRecServer.Server.Recording.TsAnalysis;
 using RtspRecServer.Shared;
+using RtspRecServer.Tests.TestSupport;
 
 namespace RtspRecServer.Tests.Recording;
 
@@ -49,6 +50,38 @@ public class HlsRecordingServiceTests
         {
             listener.Stop();
         }
+    }
+
+    [Fact]
+    public async Task RecordAsync_WarmupUsesMediaTimeForHlsErrors()
+    {
+        var packets = new List<byte[]>
+        {
+            CreatePsiPacket(PatPid, 0, BuildPatSection(PmtPid)),
+            CreatePsiPacket(PmtPid, 0, BuildPmtSection(VideoPid, (0x1B, VideoPid)))
+        };
+        for (var step = 0; step < 28; step++)
+        {
+            var packet = TsPacketBuilder.WithPcr(step * 22_500L * 300);
+            packet[1] = (byte)(VideoPid >> 8);
+            packet[2] = (byte)(VideoPid & 0xFF);
+            packets.Add(packet);
+            if (step is 4 or 24)
+            {
+                var damaged = CreatePayloadPacket(0x0200, 0);
+                damaged[1] |= 0x80;
+                packets.Add(damaged);
+            }
+        }
+
+        var segment = packets.SelectMany(packet => packet).ToArray();
+        var (result, output) = await RecordSegmentsAsync([segment]);
+
+        AssertRecordedBytes(result, output, segment);
+        Assert.NotNull(result.TsCheck);
+        Assert.Equal(1, result.TsCheck.StartupAnomalies);
+        Assert.Equal(1, result.TsCheck.ErrorCount);
+        Assert.Equal("error", result.TsCheck.Verdict);
     }
 
     [Fact]
@@ -121,7 +154,7 @@ public class HlsRecordingServiceTests
 
         AssertRecordedBytes(result, output, first.Bytes, second.RepairedBytes);
         Assert.NotNull(result.TsCheck);
-        Assert.Equal(0, result.TsCheck!.ErrorCount);
+        Assert.Equal(0, AnalyzeOutput(output).TotalErrorCount);
         Assert.Equal(0, result.TsCheck.ContinuityErrors);
         if (ac3Registration)
         {
@@ -154,7 +187,7 @@ public class HlsRecordingServiceTests
 
         AssertRecordedBytes(result, output, first.Bytes, second.RepairedBytes);
         Assert.NotNull(result.TsCheck);
-        Assert.Equal(0, result.TsCheck!.ErrorCount);
+        Assert.Equal(0, AnalyzeOutput(output).TotalErrorCount);
     }
 
     [Fact]
@@ -171,7 +204,7 @@ public class HlsRecordingServiceTests
 
         AssertRecordedBytes(result, output, first.Bytes, second.RepairedBytes, third.RepairedBytes);
         Assert.NotNull(result.TsCheck);
-        Assert.Equal(0, result.TsCheck!.ErrorCount);
+        Assert.Equal(0, AnalyzeOutput(output).TotalErrorCount);
     }
 
     [Fact]
@@ -195,7 +228,7 @@ public class HlsRecordingServiceTests
 
         AssertRecordedBytes(result, output, first.Bytes, second.RepairedBytes, third.Bytes);
         Assert.NotNull(result.TsCheck);
-        Assert.True(result.TsCheck!.ErrorCount > 0);
+        Assert.True(AnalyzeOutput(output).TotalErrorCount > 0);
     }
 
     [Theory]
@@ -211,7 +244,7 @@ public class HlsRecordingServiceTests
 
         AssertRecordedBytes(result, output, first.Bytes, second.Bytes);
         Assert.NotNull(result.TsCheck);
-        Assert.Equal(0, result.TsCheck!.ErrorCount);
+        Assert.Equal(0, AnalyzeOutput(output).TotalErrorCount);
     }
 
     [Theory]
@@ -228,8 +261,8 @@ public class HlsRecordingServiceTests
 
         AssertRecordedBytes(result, output, first.Bytes, second.Bytes);
         Assert.NotNull(result.TsCheck);
-        Assert.True(result.TsCheck!.ErrorCount > 0);
         var analysis = AnalyzeOutput(output);
+        Assert.True(analysis.TotalErrorCount > 0);
         Assert.True(analysis.Pids[AudioPid].ErrorCount > 0);
         Assert.Contains(analysis.Events, item => item.Pid == AudioPid && item.Severity == TsCheckSeverity.Error);
     }
@@ -245,7 +278,7 @@ public class HlsRecordingServiceTests
 
         AssertRecordedBytes(result, output, firstRecorded.Bytes);
         Assert.NotNull(result.TsCheck);
-        Assert.True(result.TsCheck!.ErrorCount > 0);
+        Assert.True(AnalyzeOutput(output).TotalErrorCount > 0);
     }
 
     [Fact]
@@ -270,8 +303,9 @@ public class HlsRecordingServiceTests
 
         AssertRecordedBytes(result, output, first, second);
         Assert.NotNull(result.TsCheck);
-        Assert.True(result.TsCheck!.ErrorCount > 0);
-        Assert.True(result.TsCheck.ContinuityErrors > 0);
+        var analysis = AnalyzeOutput(output);
+        Assert.True(analysis.TotalErrorCount > 0);
+        Assert.Contains(analysis.Pids.Values, pid => pid.ContinuityErrors > 0);
     }
 
     [Fact]
@@ -347,11 +381,11 @@ public class HlsRecordingServiceTests
 
         AssertRecordedBytes(result, output, first.Bytes, second.Bytes);
         Assert.NotNull(result.TsCheck);
-        Assert.True(result.TsCheck!.ErrorCount > 0);
+        var analysis = AnalyzeOutput(output);
+        Assert.True(analysis.TotalErrorCount > 0);
         if (scenario is "pat-crc" or "pmt-crc")
         {
-            Assert.Contains(result.TsCheck.AnomalyEvents,
-                line => line.Contains("节目表 CRC 错误", StringComparison.Ordinal));
+            Assert.Contains(analysis.Events, item => item.Type == TsCheckEventType.PsiCrcError);
         }
     }
 
@@ -369,7 +403,7 @@ public class HlsRecordingServiceTests
 
         AssertRecordedBytes(result, output, first.Bytes, second.Bytes);
         Assert.NotNull(result.TsCheck);
-        Assert.True(result.TsCheck!.ErrorCount > 0);
+        Assert.True(AnalyzeOutput(output).TotalErrorCount > 0);
     }
 
     [Theory]
@@ -390,11 +424,11 @@ public class HlsRecordingServiceTests
         Assert.NotNull(result.TsCheck);
         if (mayRepair)
         {
-            Assert.Equal(0, result.TsCheck!.ErrorCount);
+            Assert.Equal(0, AnalyzeOutput(output).TotalErrorCount);
         }
         else
         {
-            Assert.True(result.TsCheck!.ErrorCount > 0);
+            Assert.True(AnalyzeOutput(output).TotalErrorCount > 0);
         }
     }
 
@@ -411,7 +445,7 @@ public class HlsRecordingServiceTests
 
         AssertRecordedBytes(result, output, first.Bytes, middle.Bytes, last.Bytes);
         Assert.NotNull(result.TsCheck);
-        Assert.True(result.TsCheck!.ErrorCount > 0);
+        Assert.True(AnalyzeOutput(output).TotalErrorCount > 0);
     }
 
     [Theory]
@@ -446,11 +480,8 @@ public class HlsRecordingServiceTests
 
         AssertRecordedBytes(result, output, first.Bytes, second.RepairedBytes);
         Assert.NotNull(result.TsCheck);
-        Assert.True(result.TsCheck!.ErrorCount > 0);
-        var expectedEvent = scenario == "psi-gap" ? "连续计数缺口" : "冲突重复包";
-        Assert.Contains(result.TsCheck.AnomalyEvents,
-            line => line.Contains(expectedEvent, StringComparison.Ordinal));
         var analysis = AnalyzeOutput(output);
+        Assert.True(analysis.TotalErrorCount > 0);
         var affectedPid = scenario == "audio-conflict" ? AudioPid : PatPid;
         var eventType = scenario == "psi-gap" ? TsCheckEventType.ContinuityGap : TsCheckEventType.ConflictingDuplicate;
         Assert.True(analysis.Pids[affectedPid].ErrorCount > 0);
@@ -714,8 +745,7 @@ public class HlsRecordingServiceTests
             var result = await recordTask;
             await serverTask;
             AssertRecordedBytes(result, output.ToArray(), first.Bytes, second.Bytes);
-            Assert.NotNull(result.TsCheck);
-            Assert.True(result.TsCheck!.ErrorCount > 0);
+            Assert.True(AnalyzeOutput(output.ToArray()).TotalErrorCount > 0);
         }
         finally
         {

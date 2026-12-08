@@ -31,7 +31,9 @@ public sealed class HlsRecordingService : IRecordingService
         Stream? output = null)
     {
         var bytesWritten = 0L;
-        using var analysis = onProgress is null ? null : new TsLiveAnalysisSession(task.TaskName);
+        using var analysis = onProgress is null
+            ? null
+            : new TsLiveAnalysisSession(task.TaskName, TsLiveAnalysisSession.StartupWarmupSeconds);
         Stream? sink = output;
         FileStream? ownedFile = null;
         var lastProgress = DateTimeOffset.MinValue;
