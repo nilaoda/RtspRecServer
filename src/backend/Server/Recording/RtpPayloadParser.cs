@@ -8,10 +8,10 @@ internal static class RtpPayloadParser
         ref long? firstPcrTicks,
         ref long? lastPcrTicks,
         long targetTicks,
-        int packetCount,
         out int dataOffset,
         out int dataLength,
-        out bool shouldStop)
+        out bool shouldStop,
+        PcrClockState? clockState = null)
     {
         dataOffset = 0;
         dataLength = payload.Length;
@@ -30,13 +30,10 @@ internal static class RtpPayloadParser
             return false;
         }
 
-        if (targetTicks > 0 && (packetCount % 10 == 0))
+        if (PcrParser.TryUpdatePcrTicks(payload.Slice(dataOffset, dataLength), ref firstPcrTicks, ref lastPcrTicks, out var elapsedTicks, clockState) &&
+            targetTicks > 0 && elapsedTicks >= targetTicks)
         {
-            if (PcrParser.TryUpdatePcrTicks(payload.Slice(dataOffset, dataLength), ref firstPcrTicks, ref lastPcrTicks, out var elapsedTicks) &&
-                elapsedTicks >= targetTicks)
-            {
-                shouldStop = true;
-            }
+            shouldStop = true;
         }
 
         return true;

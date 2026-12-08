@@ -80,7 +80,7 @@ public class RtpPayloadParserTests
         long? last = null;
 
         var result = RtpPayloadParser.TryResolvePayloadSegment(
-            payload, useRtp: false, ref first, ref last, targetTicks: 0, packetCount: 1,
+            payload, useRtp: false, ref first, ref last, targetTicks: 0,
             out var dataOffset, out var dataLength, out var shouldStop);
 
         Assert.True(result);
@@ -98,7 +98,7 @@ public class RtpPayloadParserTests
         long? last = null;
 
         var result = RtpPayloadParser.TryResolvePayloadSegment(
-            payload, useRtp: true, ref first, ref last, targetTicks: 0, packetCount: 1,
+            payload, useRtp: true, ref first, ref last, targetTicks: 0,
             out var dataOffset, out var dataLength, out _);
 
         Assert.True(result);
@@ -114,7 +114,7 @@ public class RtpPayloadParserTests
         long? last = null;
 
         var result = RtpPayloadParser.TryResolvePayloadSegment(
-            payload, useRtp: true, ref first, ref last, targetTicks: 0, packetCount: 1,
+            payload, useRtp: true, ref first, ref last, targetTicks: 0,
             out var dataOffset, out var dataLength, out _);
 
         Assert.True(result);
@@ -131,7 +131,7 @@ public class RtpPayloadParserTests
         long? last = null;
 
         var result = RtpPayloadParser.TryResolvePayloadSegment(
-            payload, useRtp: true, ref first, ref last, targetTicks: 0, packetCount: 1,
+            payload, useRtp: true, ref first, ref last, targetTicks: 0,
             out _, out _, out _);
 
         Assert.False(result);
@@ -146,11 +146,11 @@ public class RtpPayloadParserTests
         long? last = null;
 
         var firstResult = RtpPayloadParser.TryResolvePayloadSegment(
-            firstPayload, useRtp: true, ref first, ref last, targetTicks: 27_000_000, packetCount: 10,
+            firstPayload, useRtp: true, ref first, ref last, targetTicks: 27_000_000,
             out var firstOffset, out var firstLength, out var firstStop);
 
         var secondResult = RtpPayloadParser.TryResolvePayloadSegment(
-            secondPayload, useRtp: true, ref first, ref last, targetTicks: 27_000_000, packetCount: 20,
+            secondPayload, useRtp: true, ref first, ref last, targetTicks: 27_000_000,
             out var secondOffset, out var secondLength, out var secondStop);
 
         Assert.True(firstResult);
@@ -165,8 +165,145 @@ public class RtpPayloadParserTests
         Assert.Equal(27_000_000, last);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TryResolvePayloadSegment_BackwardPcrDoesNotTriggerTarget(bool useRtp)
+    {
+        const long ticksPerSecond = 27_000_000L;
+        var reset = TsPacketBuilder.WithPcr(99 * ticksPerSecond);
+        var packets = new[]
+        {
+            TsPacketBuilder.WithPcr(100 * ticksPerSecond),
+            TsPacketBuilder.WithPcr(105 * ticksPerSecond),
+            reset,
+            TsPacketBuilder.WithPcr(100 * ticksPerSecond),
+            TsPacketBuilder.WithPcr(104 * ticksPerSecond)
+        };
+        var expectedSeconds = new[] { 0, 5, 5, 6, 10 };
+        long? first = null;
+        long? last = null;
+
+        for (var i = 0; i < packets.Length; i++)
+        {
+            var payload = useRtp ? BuildRtpPacket(0x80, 0, 0, packets[i]) : packets[i];
+            Assert.True(RtpPayloadParser.TryResolvePayloadSegment(
+                payload, useRtp, ref first, ref last, targetTicks: 10 * ticksPerSecond,
+                out _, out _, out var shouldStop));
+            Assert.Equal(i == packets.Length - 1, shouldStop);
+            Assert.NotNull(first);
+            Assert.NotNull(last);
+            Assert.Equal(expectedSeconds[i] * ticksPerSecond, PcrParser.CalculateElapsedTicks(first.Value, last.Value));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TryResolvePayloadSegment_TracksDiscontinuityAcrossDynamicTargets(bool useRtp)
+    {
+        const long ticksPerSecond = 27_000_000L;
+        var marker = TsPacketBuilder.WithoutPcr();
+        marker[5] = 0x80;
+        var packets = new[]
+        {
+            TsPacketBuilder.WithPcr(100 * ticksPerSecond),
+            TsPacketBuilder.WithPcr(105 * ticksPerSecond),
+            marker,
+            TsPacketBuilder.WithPcr(1000 * ticksPerSecond),
+            TsPacketBuilder.WithPcr(1001 * ticksPerSecond),
+            TsPacketBuilder.WithPcr(1002 * ticksPerSecond)
+        };
+        var targetSeconds = new[] { 6, 20, 0, 20, 20, 5 };
+        var expectedSeconds = new[] { 0, 5, 5, 5, 6, 7 };
+        var clockState = new PcrClockState();
+        long? first = null;
+        long? last = null;
+
+        for (var i = 0; i < packets.Length; i++)
+        {
+            var payload = useRtp ? BuildRtpPacket(0x80, 0, 0, packets[i]) : packets[i];
+            Assert.True(RtpPayloadParser.TryResolvePayloadSegment(
+                payload, useRtp, ref first, ref last, targetSeconds[i] * ticksPerSecond,
+                out var dataOffset, out var dataLength, out var shouldStop, clockState));
+            Assert.Equal(useRtp ? 12 : 0, dataOffset);
+            Assert.Equal(TsPacketBuilder.PacketSize, dataLength);
+            Assert.Equal(i == packets.Length - 1, shouldStop);
+            Assert.NotNull(first);
+            Assert.NotNull(last);
+            Assert.Equal(expectedSeconds[i] * ticksPerSecond, PcrParser.CalculateElapsedTicks(first.Value, last.Value));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TryResolvePayloadSegment_IgnoresOtherPidAndTransportError(bool useRtp)
+    {
+        const long ticksPerSecond = 27_000_000L;
+        var otherPcr = TsPacketBuilder.WithPcr(1000 * ticksPerSecond);
+        otherPcr[2] = 1;
+        otherPcr[5] |= 0x80;
+        var corruptPcr = TsPacketBuilder.WithPcr(1000 * ticksPerSecond);
+        corruptPcr[1] |= 0x80;
+        corruptPcr[5] |= 0x80;
+        var otherMarker = TsPacketBuilder.WithoutPcr();
+        otherMarker[2] = 1;
+        otherMarker[5] = 0x80;
+        var packets = new[]
+        {
+            TsPacketBuilder.WithPcr(100 * ticksPerSecond),
+            TsPacketBuilder.WithPcr(105 * ticksPerSecond),
+            otherPcr,
+            corruptPcr,
+            otherMarker,
+            TsPacketBuilder.WithPcr(106 * ticksPerSecond),
+            TsPacketBuilder.WithPcr(110 * ticksPerSecond)
+        };
+        var expectedSeconds = new[] { 0, 5, 5, 5, 5, 6, 10 };
+        var clockState = new PcrClockState();
+        long? first = null;
+        long? last = null;
+
+        for (var i = 0; i < packets.Length; i++)
+        {
+            var payload = useRtp ? BuildRtpPacket(0x80, 0, 0, packets[i]) : packets[i];
+            Assert.True(RtpPayloadParser.TryResolvePayloadSegment(
+                payload, useRtp, ref first, ref last, 10 * ticksPerSecond,
+                out _, out _, out var shouldStop, clockState));
+            Assert.Equal(i == packets.Length - 1, shouldStop);
+            Assert.NotNull(first);
+            Assert.NotNull(last);
+            Assert.Equal(expectedSeconds[i] * ticksPerSecond, PcrParser.CalculateElapsedTicks(first.Value, last.Value));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TryResolvePayloadSegment_StopsAfterTargetBeyondPcrWrap(bool useRtp)
+    {
+        var wrap = (1L << 33) * 300L;
+        var packets = new[] { 0L, wrap / 3, 2 * wrap / 3, wrap - 300, 300, 600 };
+        var clockState = new PcrClockState();
+        long? first = null;
+        long? last = null;
+
+        for (var i = 0; i < packets.Length; i++)
+        {
+            var packet = TsPacketBuilder.WithPcr(packets[i]);
+            var payload = useRtp ? BuildRtpPacket(0x80, 0, 0, packet) : packet;
+            Assert.True(RtpPayloadParser.TryResolvePayloadSegment(
+                payload, useRtp, ref first, ref last, wrap + 600,
+                out _, out _, out var shouldStop, clockState));
+            Assert.Equal(i == packets.Length - 1, shouldStop);
+        }
+        Assert.Equal(wrap + 600, clockState.ElapsedTicks);
+        Assert.Equal(600, PcrParser.CalculateElapsedTicks(first!.Value, last!.Value));
+    }
+
     [Fact]
-    public void TryResolvePayloadSegment_DoesNotStopBeforePacketCheckInterval()
+    public void TryResolvePayloadSegment_StopsBeforeTenthPacketWhenTargetIsReached()
     {
         var tsPayload = TsPacketBuilder.Concatenate(
             TsPacketBuilder.WithPcr(0),
@@ -176,11 +313,41 @@ public class RtpPayloadParserTests
         long? last = null;
 
         var result = RtpPayloadParser.TryResolvePayloadSegment(
-            payload, useRtp: true, ref first, ref last, targetTicks: 27_000_000, packetCount: 9,
+            payload, useRtp: true, ref first, ref last, targetTicks: 27_000_000,
             out _, out _, out var shouldStop);
 
         Assert.True(result);
-        Assert.False(shouldStop);
+        Assert.True(shouldStop);
+        Assert.Equal(0, first);
+        Assert.Equal(27_000_000, last);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TryResolvePayloadSegment_TracksEveryPayloadWithoutTarget(bool useRtp)
+    {
+        var firstPayload = TsPacketBuilder.WithPcr(0);
+        var secondPayload = TsPacketBuilder.WithPcr(27_000_000);
+        if (useRtp)
+        {
+            firstPayload = BuildRtpPacket(0x80, 0, 0, firstPayload);
+            secondPayload = BuildRtpPacket(0x80, 0, 0, secondPayload);
+        }
+
+        long? first = null;
+        long? last = null;
+        Assert.True(RtpPayloadParser.TryResolvePayloadSegment(
+            firstPayload, useRtp, ref first, ref last, targetTicks: 0,
+            out _, out _, out var firstStop));
+        Assert.True(RtpPayloadParser.TryResolvePayloadSegment(
+            secondPayload, useRtp, ref first, ref last, targetTicks: 0,
+            out _, out _, out var secondStop));
+
+        Assert.False(firstStop);
+        Assert.False(secondStop);
+        Assert.Equal(0, first);
+        Assert.Equal(27_000_000, last);
     }
 
     [Fact]
@@ -190,7 +357,7 @@ public class RtpPayloadParserTests
         long? last = 0;
 
         var result = RtpPayloadParser.TryResolvePayloadSegment(
-            TsPacketBuilder.WithPcr(27_000_000), useRtp: false, ref first, ref last, targetTicks: 54_000_000, packetCount: 10,
+            TsPacketBuilder.WithPcr(27_000_000), useRtp: false, ref first, ref last, targetTicks: 54_000_000,
             out _, out _, out var shouldStop);
 
         Assert.True(result);
@@ -205,11 +372,11 @@ public class RtpPayloadParserTests
         long? last = null;
 
         var firstResult = RtpPayloadParser.TryResolvePayloadSegment(
-            TsPacketBuilder.WithPcr(0), useRtp: false, ref first, ref last, targetTicks: 27_000_000, packetCount: 10,
+            TsPacketBuilder.WithPcr(0), useRtp: false, ref first, ref last, targetTicks: 27_000_000,
             out var firstOffset, out var firstLength, out var firstStop);
 
         var secondResult = RtpPayloadParser.TryResolvePayloadSegment(
-            TsPacketBuilder.WithPcr(27_000_000), useRtp: false, ref first, ref last, targetTicks: 27_000_000, packetCount: 20,
+            TsPacketBuilder.WithPcr(27_000_000), useRtp: false, ref first, ref last, targetTicks: 27_000_000,
             out var secondOffset, out var secondLength, out var secondStop);
 
         Assert.True(firstResult);

@@ -58,6 +58,7 @@ public sealed class RtspRecordingService : IRecordingService
                 ErrorMessage = ex is OperationCanceledException && cancellationToken.IsCancellationRequested ? null : ex.Message,
                 BytesWritten = recorder.BytesWritten,
                 OutputPath = outputPath,
+                PcrElapsedSeconds = recorder.PcrElapsedSeconds,
                 TsCheck = recorder.CompleteTsCheck()
             };
         }
@@ -84,7 +85,13 @@ internal sealed class RtspStreamRecorder
     private Task? _keepAliveTask;
     private int _seq = 2;
     private TsLiveAnalysisSession? _analysis;
+    private long? _firstPcrTicks;
+    private long? _lastPcrTicks;
+    private PcrClockState _pcrClockState = new();
     public long BytesWritten { get; private set; }
+    public double? PcrElapsedSeconds => _pcrClockState.HasPcr
+        ? _pcrClockState.ElapsedTicks / 27_000_000D
+        : null;
 
     public RtspStreamRecorder(string url, string outputPath, string recordingTransport, string displayName, Stream? output = null, bool live = false)
     {
@@ -112,11 +119,10 @@ internal sealed class RtspStreamRecorder
         var targetTicks = targetDuration.HasValue && targetDuration.Value > TimeSpan.Zero
             ? (long)Math.Round(targetDuration.Value.TotalSeconds * 27_000_000D)
             : 0L;
-        long? firstPcrTicks = null;
-        long? lastPcrTicks = null;
         var stoppedByPcr = false;
         
         var lastProgressTime = DateTime.UtcNow; // 记录上次进度上报时间
+        double? lastReportedPcrSeconds = null;
 
         var describe = RtspMessage.BuildDescribe(_url, _seq++);
         await SendAsync(stream, describe, cancellationToken);
@@ -142,6 +148,9 @@ internal sealed class RtspStreamRecorder
             finally
             {
                 BytesWritten = redirected.BytesWritten;
+                _firstPcrTicks = redirected._firstPcrTicks;
+                _lastPcrTicks = redirected._lastPcrTicks;
+                _pcrClockState = redirected._pcrClockState;
                 _analysis = redirected._analysis;
                 redirected._analysis = null;
                 await redirected.CloseAsync();
@@ -211,139 +220,196 @@ internal sealed class RtspStreamRecorder
         {
             EnsureOutputPath(_outputPath);
         }
+        // The explicit batch below already buffers writes. Avoid another buffered layer,
+        // which could retry unwritten data during disposal after a failed write.
         await using var ownedFile = _output is null
-            ? new FileStream(_outputPath, FileMode.CreateNew, FileAccess.Write, FileShare.Read, 64 * 1024, FileOptions.Asynchronous)
+            ? new FileStream(_outputPath, FileMode.CreateNew, FileAccess.Write, FileShare.Read, 1, FileOptions.Asynchronous)
             : null;
-        await using var buffered = ownedFile is null ? null : new BufferedStream(ownedFile, 64 * 1024);
-        var sink = _output ?? buffered!;
+        var sink = _output ?? ownedFile!;
 
         const int BatchSize = 64 * 1024;
         using var batch = _live ? null : MemoryPool<byte>.Shared.Rent(BatchSize);
         var batchBuffer = batch?.Memory ?? Memory<byte>.Empty;
         var batchOffset = 0;
-        var header = new byte[4];
-        while (!cancellationToken.IsCancellationRequested)
+
+        long? GetSinkPosition()
         {
-            if (await reader.ReadAsync(header.AsMemory(0, 1), cancellationToken) == 0)
-            {
-                Log.Warning("RTSP录制：读取头数据失败，录制停止。已录制 {BytesWritten} 字节，耗时 {Duration} 秒", 
-                    BytesWritten, (DateTime.UtcNow - startTime).TotalSeconds);
-                break;
-            }
-
-            if (header[0] == 'R')
-            {
-                // 部分 IPTV 源在 PLAY 后还会发送一段 RTSP 响应。
-                await ReceiveHeadAsync(reader, cancellationToken, header[0]);
-                continue;
-            }
-
-            if (header[0] != 0x24)
-            {
-                errorCount++;
-                continue;
-            }
-
-            if (!await TryReadExactlyAsync(reader, header.AsMemory(1), cancellationToken))
-            {
-                break;
-            }
-
-            var length = (header[2] << 8) | header[3];
-            if (length <= 0)
-            {
-                Log.Warning("RTSP录制：无效的数据包长度 {Length}", length);
-                continue;
-            }
-
-            var payload = ArrayPool<byte>.Shared.Rent(length);
             try
             {
-                if (!await TryReadExactlyAsync(reader, payload.AsMemory(0, length), cancellationToken))
+                return sink.CanSeek ? sink.Position : null;
+            }
+            catch (Exception ex) when (ex is IOException or NotSupportedException or ObjectDisposedException)
+            {
+                return null;
+            }
+        }
+
+        async ValueTask WriteToSinkAsync(ReadOnlyMemory<byte> data, CancellationToken writeCancellation)
+        {
+            var startPosition = GetSinkPosition();
+            try
+            {
+                await sink.WriteAsync(data, writeCancellation);
+            }
+            catch
+            {
+                var endPosition = GetSinkPosition();
+                if (startPosition is { } start && endPosition is { } end && end > start && end - start <= data.Length)
                 {
-                    Log.Warning("RTSP录制：读取负载数据失败，录制停止。已录制 {BytesWritten} 字节，耗时 {Duration} 秒", 
+                    var partialLength = (int)(end - start);
+                    BytesWritten += partialLength;
+                    _analysis?.Append(data.Span[..partialLength]);
+                }
+                throw;
+            }
+
+            BytesWritten += data.Length;
+            _analysis?.Append(data.Span);
+        }
+
+        async ValueTask FlushBatchAsync()
+        {
+            if (batchOffset == 0) return;
+            var count = batchOffset;
+            // Transfer ownership before writing: never retry a possibly partial failed write.
+            batchOffset = 0;
+            await WriteToSinkAsync(batchBuffer[..count], CancellationToken.None);
+        }
+
+        var header = new byte[4];
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                if (await reader.ReadAsync(header.AsMemory(0, 1), cancellationToken) == 0)
+                {
+                    Log.Warning("RTSP录制：读取头数据失败，录制停止。已录制 {BytesWritten} 字节，耗时 {Duration} 秒",
                         BytesWritten, (DateTime.UtcNow - startTime).TotalSeconds);
                     break;
                 }
 
-                if (header[1] == mediaChannel)
+                if (header[0] == 'R')
                 {
-                    packetCount++;
-                    var payloadMemory = payload.AsMemory(0, length);
-                    if (!RtpPayloadParser.TryResolvePayloadSegment(payloadMemory.Span, useRtp, ref firstPcrTicks, ref lastPcrTicks, targetTicks, packetCount, out var dataOffset, out var dataLength, out var shouldStop))
-                    {
-                        continue;
-                    }
+                    // 部分 IPTV 源在 PLAY 后还会发送一段 RTSP 响应。
+                    await ReceiveHeadAsync(reader, cancellationToken, header[0]);
+                    continue;
+                }
 
-                    if (_live || dataLength > BatchSize)
-                    {
-                        if (batchOffset > 0)
-                        {
-                            await sink.WriteAsync(batchBuffer[..batchOffset], cancellationToken);
-                            batchOffset = 0;
-                        }
-                        await sink.WriteAsync(payloadMemory.Slice(dataOffset, dataLength), cancellationToken);
-                        BytesWritten += dataLength;
-                        _analysis?.Append(payloadMemory.Span.Slice(dataOffset, dataLength));
-                    }
-                    else
-                    {
-                        if (batchOffset + dataLength > BatchSize)
-                        {
-                            await sink.WriteAsync(batchBuffer[..batchOffset], cancellationToken);
-                            batchOffset = 0;
-                        }
+                if (header[0] != 0x24)
+                {
+                    errorCount++;
+                    continue;
+                }
 
-                        payloadMemory.Span.Slice(dataOffset, dataLength).CopyTo(batchBuffer.Span[batchOffset..]);
-                        batchOffset += dataLength;
-                        BytesWritten += dataLength;
-                        _analysis?.Append(payloadMemory.Span.Slice(dataOffset, dataLength));
-                    }
-                    
-                    if (shouldStop)
+                if (!await TryReadExactlyAsync(reader, header.AsMemory(1), cancellationToken))
+                {
+                    break;
+                }
+
+                var length = (header[2] << 8) | header[3];
+                if (length <= 0)
+                {
+                    Log.Warning("RTSP录制：无效的数据包长度 {Length}", length);
+                    continue;
+                }
+
+                var payload = ArrayPool<byte>.Shared.Rent(length);
+                try
+                {
+                    if (!await TryReadExactlyAsync(reader, payload.AsMemory(0, length), cancellationToken))
                     {
-                        stoppedByPcr = true;
+                        Log.Warning("RTSP录制：读取负载数据失败，录制停止。已录制 {BytesWritten} 字节，耗时 {Duration} 秒",
+                            BytesWritten, (DateTime.UtcNow - startTime).TotalSeconds);
                         break;
                     }
-                    
-                    // 每秒进度上报：检查是否需要上报进度
-                    if (onProgress is not null && DateTime.UtcNow - lastProgressTime >= TimeSpan.FromSeconds(1))
+
+                    if (header[1] == mediaChannel)
                     {
-                        double? currentPcrElapsedSeconds = null;
-                        if (firstPcrTicks.HasValue && lastPcrTicks.HasValue)
+                        packetCount++;
+                        var payloadMemory = payload.AsMemory(0, length);
+                        if (!RtpPayloadParser.TryResolvePayloadSegment(payloadMemory.Span, useRtp, ref _firstPcrTicks, ref _lastPcrTicks, targetTicks, out var dataOffset, out var dataLength, out var shouldStop, _pcrClockState))
                         {
-                            currentPcrElapsedSeconds = PcrParser.CalculateElapsedSeconds(firstPcrTicks.Value, lastPcrTicks.Value);
+                            continue;
                         }
-                        onProgress(new RecordingProgress 
-                        { 
-                            BytesWritten = BytesWritten, 
-                            PcrElapsedSeconds = currentPcrElapsedSeconds,
-                            TsCheck = _analysis?.GetSummary()
-                        });
-                        lastProgressTime = DateTime.UtcNow;
+
+                        if (_live || dataLength > BatchSize)
+                        {
+                            await FlushBatchAsync();
+                            await WriteToSinkAsync(payloadMemory.Slice(dataOffset, dataLength), _live ? cancellationToken : CancellationToken.None);
+                        }
+                        else
+                        {
+                            if (batchOffset + dataLength > BatchSize)
+                            {
+                                await FlushBatchAsync();
+                            }
+
+                            payloadMemory.Span.Slice(dataOffset, dataLength).CopyTo(batchBuffer.Span[batchOffset..]);
+                            batchOffset += dataLength;
+                        }
+                    
+                        if (shouldStop)
+                        {
+                            stoppedByPcr = true;
+                            break;
+                        }
+                    
+                        // 快速回放时也要及时上报内容时长，避免停流后调度器仍使用旧 PCR。
+                        var pcrElapsedSeconds = PcrElapsedSeconds;
+                        var now = DateTime.UtcNow;
+                        var reportDetails = now - lastProgressTime >= TimeSpan.FromSeconds(1);
+                        var pcrAdvanced = pcrElapsedSeconds is { } pcr &&
+                                          (lastReportedPcrSeconds is null || pcr > lastReportedPcrSeconds.Value);
+                        if (onProgress is not null && (reportDetails || pcrAdvanced))
+                        {
+                            onProgress(new RecordingProgress
+                            {
+                                BytesWritten = BytesWritten + batchOffset,
+                                PcrElapsedSeconds = pcrElapsedSeconds,
+                                TsCheck = reportDetails ? _analysis?.GetSummary() : null
+                            });
+                            if (reportDetails)
+                            {
+                                lastProgressTime = now;
+                            }
+                            lastReportedPcrSeconds = pcrElapsedSeconds;
+                        }
                     }
                 }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(payload);
+                }
             }
-            finally
+        }
+        catch (OperationCanceledException) when (!_live && cancellationToken.IsCancellationRequested)
+        {
+            // 取消读取后仍写出已完整接收的数据，不能复用已取消的令牌。
+            await FlushBatchAsync();
+            await sink.FlushAsync(CancellationToken.None);
+            throw;
+        }
+        catch (Exception readError) when (!_live && batchOffset > 0)
+        {
+            // 读取、响应解析或内部超时失败时也保留已接收的媒体。
+            // FlushBatchAsync 在写入前清空偏移，写失败不会再次尝试该批次。
+            try
             {
-                ArrayPool<byte>.Shared.Return(payload);
+                await FlushBatchAsync();
+                await sink.FlushAsync(CancellationToken.None);
             }
+            catch (Exception writeError)
+            {
+                throw new AggregateException(readError, writeError);
+            }
+            throw;
         }
 
-        // 写入剩余数据
-        if (batchOffset > 0)
-        {
-            await sink.WriteAsync(batchBuffer[..batchOffset], cancellationToken);
-        }
-        
-        await sink.FlushAsync(cancellationToken);
-        
+        await FlushBatchAsync();
+        await sink.FlushAsync(_live ? cancellationToken : CancellationToken.None);
+
         // 最终进度报告
-        double? finalPcrElapsedSeconds = null;
-        if (firstPcrTicks.HasValue && lastPcrTicks.HasValue)
-        {
-            finalPcrElapsedSeconds = PcrParser.CalculateElapsedSeconds(firstPcrTicks.Value, lastPcrTicks.Value);
-        }
+        var finalPcrElapsedSeconds = PcrElapsedSeconds;
         onProgress?.Invoke(new RecordingProgress
         { 
             BytesWritten = BytesWritten, 
@@ -354,10 +420,7 @@ internal sealed class RtspStreamRecorder
         var duration = DateTime.UtcNow - startTime;
         if (stoppedByPcr)
         {
-            var elapsedSeconds = lastPcrTicks.HasValue && firstPcrTicks.HasValue
-                ? PcrParser.CalculateElapsedSeconds(firstPcrTicks.Value, lastPcrTicks.Value)
-                : 0;
-            Log.Information("RTSP录制达到PCR时长限制，已录制 {Seconds} 秒，任务目标 {TargetSeconds} 秒", elapsedSeconds, targetDuration?.TotalSeconds ?? 0);
+            Log.Information("RTSP录制达到PCR时长限制，已录制 {Seconds} 秒，任务目标 {TargetSeconds} 秒", finalPcrElapsedSeconds ?? 0, targetDuration?.TotalSeconds ?? 0);
         }
         Log.Information("RTSP录制结束：总字节数 {BytesWritten}，总数据包数 {PacketCount}，总耗时 {Duration} 秒，平均速率 {Rate} KB/s", 
             BytesWritten, packetCount, duration.TotalSeconds, 

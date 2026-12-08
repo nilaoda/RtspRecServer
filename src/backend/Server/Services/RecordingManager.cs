@@ -889,6 +889,18 @@ public sealed class RecordingManager
                     session.BytesWritten = progress.BytesWritten;
                     session.UpdateBitrate(progress.BytesWritten); // 更新实时码率
                     session.UpdatePcrElapsedSeconds(progress.PcrElapsedSeconds); // 更新PCR时长
+                    if (session.StopByPlaybackDuration && progress.PcrElapsedSeconds.HasValue)
+                    {
+                        lock (_taskTransitionLock)
+                        {
+                            if (_activeSessions.TryGetValue(started.Id, out var active) &&
+                                ReferenceEquals(active, session) && !session.ManualStopRequested &&
+                                session.IsDue(DateTimeOffset.UtcNow))
+                            {
+                                session.RequestScheduledStop();
+                            }
+                        }
+                    }
                     recordingLog?.WriteProgress(progress);
 
                     if (DateTimeOffset.UtcNow - lastUpdate > TimeSpan.FromSeconds(1) && progress.BytesWritten != lastBytes)
@@ -918,67 +930,67 @@ public sealed class RecordingManager
                     }
                 }, session.Cancellation.Token);
 
-                var finishedOnSchedule = session.ScheduledStopRequested && result.ErrorMessage is null && result.BytesWritten > 0;
-                var finalStatus = session.ManualStopRequested
-                    ? RecordingStatus.Stopped
-                    : result.Success || finishedOnSchedule
-                        ? RecordingStatus.Completed
-                        : RecordingStatus.Failed;
-
-                // 增加 PCR 时长校验逻辑：如果录制状态不是手动停止或已失败，则检查 PCR 时长
-                var finalErrorMessage = result.ErrorMessage;
                 var finalPcrElapsedSeconds = result.PcrElapsedSeconds ?? session.GetPcrElapsedSeconds();
-                if (finalStatus == RecordingStatus.Failed && session.ScheduledStopRequested && finalErrorMessage is null)
-                {
-                    finalErrorMessage = "到达计划结束时间，未录到数据";
-                }
-                if (finalStatus == RecordingStatus.Completed && !started.IsLive && !started.IsHls)
-                {
-                    var finalTask = _taskStore.GetById(started.Id) ?? started;
-                    var plannedDurationSeconds = (finalTask.EndTime - finalTask.StartTime).TotalSeconds;
-                    var actualPcrSeconds = finalPcrElapsedSeconds ?? 0;
-
-                    // 如果实际录制的 PCR 时长比预估时长少超过 60 秒（1 分钟），则标记为失败
-                    if (plannedDurationSeconds > 60 && actualPcrSeconds < (plannedDurationSeconds - 60))
-                    {
-                        finalStatus = RecordingStatus.Failed;
-                        finalErrorMessage = $"录制时长不足：预估 {plannedDurationSeconds:F1}s，实际 PCR {actualPcrSeconds:F1}s (差距 > 60s)";
-                        _logger.LogWarning("任务 {TaskId} 录制时长不足，判定为失败。预估: {Planned}s, 实际: {Actual}s", 
-                            started.Id, plannedDurationSeconds, actualPcrSeconds);
-                    }
-                }
-
-                var fileBytes = 0L;
-                if (File.Exists(outputPath))
-                {
-                    fileBytes = new FileInfo(outputPath).Length;
-                }
+                var fileBytes = File.Exists(outputPath) ? new FileInfo(outputPath).Length : 0L;
                 var finalBytesWritten = Math.Max(result.BytesWritten, fileBytes);
+                var currentBitrate = session.GetCurrentBitrateKbps();
+                RecordingTask? previousForFinal = null;
+                RecordingTask? completed;
+                RecordingStatus finalStatus;
+                string? finalErrorMessage;
 
-                _logger.LogInformation("录制任务完成，任务ID: {TaskId}, 状态: {Status}, 写入字节数: {BytesWritten}", 
+                // 与修改结束时间共用锁：先更新时使用新时长，先完成时拒绝后续更新。
+                lock (_taskTransitionLock)
+                {
+                    var finishedOnSchedule = session.ScheduledStopRequested && result.ErrorMessage is null && result.BytesWritten > 0;
+                    finalStatus = result.ErrorMessage is not null
+                        ? RecordingStatus.Failed
+                        : session.ManualStopRequested
+                            ? RecordingStatus.Stopped
+                            : result.Success || finishedOnSchedule
+                                ? RecordingStatus.Completed
+                                : RecordingStatus.Failed;
+                    finalErrorMessage = result.ErrorMessage;
+                    if (finalStatus == RecordingStatus.Failed && session.ScheduledStopRequested && finalErrorMessage is null)
+                    {
+                        finalErrorMessage = "到达计划结束时间，未录到数据";
+                    }
+
+                    completed = _taskStore.TryUpdate(started.Id, current =>
+                    {
+                        previousForFinal = current;
+                        if (finalStatus == RecordingStatus.Completed && !current.IsLive && !current.IsHls)
+                        {
+                            var plannedDurationSeconds = (current.EndTime - current.StartTime).TotalSeconds;
+                            var actualPcrSeconds = finalPcrElapsedSeconds ?? 0;
+                            // 实际 PCR 比当前目标少超过一分钟时判定失败。
+                            if (plannedDurationSeconds > 60 && actualPcrSeconds < plannedDurationSeconds - 60)
+                            {
+                                finalStatus = RecordingStatus.Failed;
+                                finalErrorMessage = $"录制时长不足：预估 {plannedDurationSeconds:F1}s，实际 PCR {actualPcrSeconds:F1}s (差距 > 60s)";
+                            }
+                        }
+
+                        return current with
+                        {
+                            Status = finalStatus,
+                            BytesWritten = finalBytesWritten,
+                            ErrorMessage = finalErrorMessage ?? (finalStatus == RecordingStatus.Failed ? "录制异常停止" : null),
+                            FinishedAt = DateTimeOffset.UtcNow,
+                            PcrElapsedSeconds = finalPcrElapsedSeconds,
+                            TsCheck = result.TsCheck ?? current.TsCheck
+                        };
+                    });
+                }
+
+                _logger.LogInformation("录制任务完成，任务ID: {TaskId}, 状态: {Status}, 写入字节数: {BytesWritten}",
                     started.Id, finalStatus, finalBytesWritten);
 
                 if (finalStatus == RecordingStatus.Failed)
                 {
-                    _logger.LogError("录制任务 {TaskId} 失败。频道: {ChannelName}, URL: {Url}, 输出路径: {OutputPath}, 具体原因: {ErrorMessage}", 
+                    _logger.LogError("录制任务 {TaskId} 失败。频道: {ChannelName}, URL: {Url}, 输出路径: {OutputPath}, 具体原因: {ErrorMessage}",
                         started.Id, started.ChannelName, started.Url, outputPath, finalErrorMessage ?? "未知错误");
                 }
-
-                var currentBitrate = session.GetCurrentBitrateKbps();
-                RecordingTask? previousForFinal = null;
-                var completed = _taskStore.TryUpdate(started.Id, current =>
-                {
-                    previousForFinal = current;
-                    return current with
-                    {
-                        Status = finalStatus,
-                        BytesWritten = finalBytesWritten,
-                        ErrorMessage = finalErrorMessage ?? (finalStatus == RecordingStatus.Failed ? "录制异常停止" : null),
-                        FinishedAt = DateTimeOffset.UtcNow,
-                        PcrElapsedSeconds = finalPcrElapsedSeconds,
-                        TsCheck = result.TsCheck ?? current.TsCheck
-                    };
-                });
 
                 if (completed is not null)
                 {
@@ -1002,16 +1014,20 @@ public sealed class RecordingManager
                     started.Id, started.ChannelName, started.Url, ex.StackTrace);
                 var currentBitrate = session.GetCurrentBitrateKbps();
                 RecordingTask? previousForFailure = null;
-                var failed = _taskStore.TryUpdate(started.Id, current =>
+                RecordingTask? failed;
+                lock (_taskTransitionLock)
                 {
-                    previousForFailure = current;
-                    return current with
+                    failed = _taskStore.TryUpdate(started.Id, current =>
                     {
-                        Status = RecordingStatus.Failed,
-                        ErrorMessage = $"{ex.Message} (Stack: {ex.StackTrace?.Split('\n').FirstOrDefault()?.Trim()})",
-                        FinishedAt = DateTimeOffset.UtcNow
-                    };
-                });
+                        previousForFailure = current;
+                        return current with
+                        {
+                            Status = RecordingStatus.Failed,
+                            ErrorMessage = $"{ex.Message} (Stack: {ex.StackTrace?.Split('\n').FirstOrDefault()?.Trim()})",
+                            FinishedAt = DateTimeOffset.UtcNow
+                        };
+                    });
+                }
 
                 var failedFileBytes = File.Exists(outputPath) ? new FileInfo(outputPath).Length : session.BytesWritten;
                 recordingLog?.WriteFinal(RecordingStatus.Failed, failedFileBytes, null, ex.Message, failed?.TsCheck);
@@ -1338,16 +1354,26 @@ public sealed class RecordingManager
         private double _currentBitrateKbps = 0;
         private readonly object _bitrateLock = new();
         
-        // PCR时长相关字段
+        // PCR进度由录制线程更新，调度线程会并发读取。
+        private readonly object _pcrLock = new();
         private double? _pcrElapsedSeconds = null;
-        
-        public double? GetPcrElapsedSeconds() => _pcrElapsedSeconds;
-        
+
+        public double? GetPcrElapsedSeconds()
+        {
+            lock (_pcrLock)
+            {
+                return _pcrElapsedSeconds;
+            }
+        }
+
         public void UpdatePcrElapsedSeconds(double? seconds)
         {
             if (seconds.HasValue)
             {
-                _pcrElapsedSeconds = seconds;
+                lock (_pcrLock)
+                {
+                    _pcrElapsedSeconds = seconds;
+                }
             }
         }
         

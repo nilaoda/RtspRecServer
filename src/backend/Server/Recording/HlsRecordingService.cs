@@ -8,8 +8,8 @@ using RtspRecServer.Shared;
 namespace RtspRecServer.Server.Recording;
 
 /// <summary>
-/// 简单 HLS 录制：主播放列表选择码率最高的变体，按媒体序列下载 MPEG-TS 分片并原样拼接。
-/// 分片边下载边写入，不在内存中保留完整分片。
+/// 简单 HLS 录制：主播放列表选择码率最高的变体，按媒体序列下载 MPEG-TS 分片。
+/// 仅在确认相邻分片片头重复旧 PAT/PMT 时规范其连续计数器；分片余下部分边读边写。
 /// 不支持加密、BYTERANGE、EXT-X-MAP/fMP4 和多音轨切换。
 /// </summary>
 public sealed class HlsRecordingService : IRecordingService
@@ -18,6 +18,7 @@ public sealed class HlsRecordingService : IRecordingService
     private const int CopyBufferBytes = 64 * 1024;
     private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(120);
+    private static readonly TimeSpan PreambleDecisionTimeout = TimeSpan.FromSeconds(2);
     private static readonly HttpClient HttpClient = CreateHttpClient();
 
     public async Task<RecordingResult> RecordAsync(
@@ -85,6 +86,9 @@ public sealed class HlsRecordingService : IRecordingService
 
             var nextSequence = playlist.MediaSequence;
             var firstSegment = true;
+            long? lastCopiedSequence = null;
+            long? lastCopiedDiscontinuitySequence = null;
+            var psiNormalizer = new HlsPsiPrefixNormalizer();
 
             while (true)
             {
@@ -102,15 +106,23 @@ public sealed class HlsRecordingService : IRecordingService
                              .OrderBy(segment => segment.Sequence))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    var canRepairBoundary = lastCopiedSequence is { } previousSequence &&
+                                            segment.Sequence == previousSequence + 1 &&
+                                            !segment.DiscontinuityBefore &&
+                                            lastCopiedDiscontinuitySequence is { } previousDiscontinuitySequence &&
+                                            segment.DiscontinuitySequence == previousDiscontinuitySequence;
                     var copy = await CopySegmentWithRetryAsync(
-                        segment.Uri, sink!, analysis, validateTs: firstSegment, cancellationToken);
-                    bytesWritten += copy.BytesWritten;
+                        segment.Uri, sink!, analysis, psiNormalizer, segment.Sequence,
+                        canRepairBoundary, validateTs: firstSegment,
+                        count => bytesWritten += count, cancellationToken);
                     if (!copy.Success)
                     {
                         return Finish(false, copy.Error);
                     }
 
                     firstSegment = false;
+                    lastCopiedSequence = segment.Sequence;
+                    lastCopiedDiscontinuitySequence = segment.DiscontinuitySequence;
                     nextSequence = segment.Sequence + 1;
                     ReportProgress();
                 }
@@ -149,49 +161,196 @@ public sealed class HlsRecordingService : IRecordingService
         Uri uri,
         Stream sink,
         TsLiveAnalysisSession? analysis,
+        HlsPsiPrefixNormalizer psiNormalizer,
+        long sequence,
+        bool allowBoundaryRepair,
         bool validateTs,
+        Action<int> onBytesWritten,
         CancellationToken cancellationToken)
     {
         Exception? lastError = null;
         for (var attempt = 0; attempt < MaxAttempts; attempt++)
         {
             long written = 0;
+            long sourceBytes = 0;
+            var repairerStarted = false;
+            var writeAttempted = false;
+
+            async ValueTask WriteAsync(ReadOnlyMemory<byte> data)
+            {
+                if (data.IsEmpty)
+                {
+                    return;
+                }
+
+                // 任意 sink 抛错前也可能写入部分数据，开始写入后不能安全重试。
+                writeAttempted = true;
+                var startPosition = TryGetPosition(sink);
+                try
+                {
+                    await sink.WriteAsync(data, CancellationToken.None);
+                }
+                catch
+                {
+                    var endPosition = TryGetPosition(sink);
+                    if (startPosition is { } start && endPosition is { } end && end > start && end - start <= data.Length)
+                    {
+                        var partialLength = (int)(end - start);
+                        written += partialLength;
+                        onBytesWritten(partialLength);
+                        analysis?.Append(data.Span[..partialLength]);
+                    }
+                    throw;
+                }
+                written += data.Length;
+                onBytesWritten(data.Length);
+                analysis?.Append(data.Span);
+            }
+
             try
             {
                 using var response = await HttpClient.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
                 response.EnsureSuccessStatusCode();
                 await using var source = await response.Content.ReadAsStreamAsync(cancellationToken);
+                psiNormalizer.BeginSegment(sequence, allowBoundaryRepair);
+                repairerStarted = true;
 
-                // 只预读足够判断 TS 同步的头部，其余数据边读边写。
-                var header = new byte[564];
-                var headerLength = 0;
-                while (headerLength < header.Length)
+                var canRepair = psiNormalizer.CanNormalizePrefix;
+                var preamble = new byte[HlsPsiPrefixNormalizer.InitialPreamblePacketCount * HlsPsiPrefixNormalizer.PacketSize];
+                var preambleLength = 0;
+                var sourceEnded = false;
+                Task<int>? pendingRead = null;
+                var deadline = canRepair ? Task.Delay(PreambleDecisionTimeout, cancellationToken) : null;
+
+                bool CanWritePreamble() => preambleLength > 0 &&
+                    (!validateTs || MpegTsValidator.LooksLikeMpegTs(preamble.AsSpan(0, Math.Min(564, preambleLength))));
+
+                // 只对疑似旧表副本等待主链，超时后保留同一个在途读取并原样写出前导。
+                try
                 {
-                    var read = await source.ReadAsync(header.AsMemory(headerLength), cancellationToken);
-                    if (read == 0)
+                    while (preambleLength < preamble.Length)
                     {
-                        break;
+                        var remaining = canRepair && preambleLength < 2 * HlsPsiPrefixNormalizer.PacketSize
+                            ? 2 * HlsPsiPrefixNormalizer.PacketSize - preambleLength
+                            : preamble.Length - preambleLength;
+                        pendingRead = source.ReadAsync(preamble.AsMemory(preambleLength, remaining), cancellationToken).AsTask();
+                        if (deadline is not null && await Task.WhenAny(pendingRead, deadline) == deadline)
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            canRepair = false;
+                            if (preambleLength == 0)
+                            {
+                                var firstRead = await pendingRead;
+                                pendingRead = null;
+                                sourceEnded = firstRead == 0;
+                                preambleLength += firstRead;
+                            }
+                            break;
+                        }
+
+                        var read = await pendingRead;
+                        pendingRead = null;
+                        if (read == 0)
+                        {
+                            sourceEnded = true;
+                            break;
+                        }
+                        preambleLength += read;
+                        if (canRepair && preambleLength >= 2 * HlsPsiPrefixNormalizer.PacketSize &&
+                            preamble.Length < HlsPsiPrefixNormalizer.PreambleBufferBytes)
+                        {
+                            if (!psiNormalizer.MayMatchPrefix(preamble.AsSpan(0, preambleLength)))
+                            {
+                                canRepair = false;
+                                break;
+                            }
+
+                            // 只有确需观察主链的旧表副本才分配较大的判定缓冲。
+                            Array.Resize(ref preamble, HlsPsiPrefixNormalizer.PreambleBufferBytes);
+                        }
                     }
-                    headerLength += read;
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    Exception? readError = null;
+                    if (pendingRead is not null)
+                    {
+                        try
+                        {
+                            preambleLength += await pendingRead;
+                        }
+                        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                        {
+                        }
+                        catch (Exception ex)
+                        {
+                            readError = ex;
+                        }
+                    }
+                    if (CanWritePreamble())
+                    {
+                        await WriteAsync(preamble.AsMemory(0, preambleLength));
+                    }
+                    if (readError is not null)
+                    {
+                        throw new IOException("HLS 分片读取中断", readError);
+                    }
+                    throw;
+                }
+                catch
+                {
+                    if (CanWritePreamble())
+                    {
+                        await WriteAsync(preamble.AsMemory(0, preambleLength));
+                    }
+                    throw;
                 }
 
-                if (headerLength == 0)
+                if (preambleLength == 0)
                 {
+                    psiNormalizer.AbortSegment();
+                    repairerStarted = false;
                     return new SegmentCopyResult(false, "HLS 分片为空", 0);
                 }
-                if (validateTs && !MpegTsValidator.LooksLikeMpegTs(header.AsSpan(0, headerLength)))
+                var validationLength = Math.Min(564, preambleLength);
+                if (validateTs && !MpegTsValidator.LooksLikeMpegTs(preamble.AsSpan(0, validationLength)))
                 {
+                    psiNormalizer.AbortSegment();
+                    repairerStarted = false;
                     return new SegmentCopyResult(false, "HLS 分片不是 MPEG-TS，暂不支持该 HLS 格式", 0);
                 }
 
-                await sink.WriteAsync(header.AsMemory(0, headerLength), CancellationToken.None);
-                analysis?.Append(header.AsSpan(0, headerLength));
-                written += headerLength;
+                var transformed = psiNormalizer.ProcessPreamble(preamble.AsSpan(0, preambleLength), canRepair);
+                await WriteAsync(transformed.Bytes);
+                sourceBytes += preambleLength;
+
+                foreach (var change in transformed.Changes)
+                {
+                    Log.Warning(
+                        "HLS 分片片头重复 PSI 的 CC 已规范: 序号={Sequence}, PID=0x{Pid:X4}, 原值={ActualCc}, 修正={PreviousCc}",
+                        sequence, change.Pid, change.ActualCc, change.PreviousCc);
+                }
+
+                if (pendingRead is not null)
+                {
+                    var read = await pendingRead;
+                    if (read == 0)
+                    {
+                        sourceEnded = true;
+                    }
+                    else
+                    {
+                        var data = preamble.AsMemory(preambleLength, read);
+                        psiNormalizer.ProcessRemainder(data.Span);
+                        await WriteAsync(data);
+                        sourceBytes += read;
+                    }
+                }
 
                 var buffer = ArrayPool<byte>.Shared.Rent(CopyBufferBytes);
                 try
                 {
-                    while (true)
+                    while (!sourceEnded)
                     {
                         var read = await source.ReadAsync(buffer.AsMemory(0, buffer.Length), cancellationToken);
                         if (read == 0)
@@ -199,9 +358,9 @@ public sealed class HlsRecordingService : IRecordingService
                             break;
                         }
 
-                        await sink.WriteAsync(buffer.AsMemory(0, read), CancellationToken.None);
-                        analysis?.Append(buffer.AsSpan(0, read));
-                        written += read;
+                        psiNormalizer.ProcessRemainder(buffer.AsSpan(0, read));
+                        await WriteAsync(buffer.AsMemory(0, read));
+                        sourceBytes += read;
                     }
                 }
                 finally
@@ -209,17 +368,26 @@ public sealed class HlsRecordingService : IRecordingService
                     ArrayPool<byte>.Shared.Return(buffer);
                 }
 
+                psiNormalizer.CompleteSegment(sourceBytes);
+                repairerStarted = false;
                 return new SegmentCopyResult(true, null, written);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
+                if (repairerStarted)
+                {
+                    psiNormalizer.AbortSegment();
+                }
                 throw;
             }
             catch (Exception ex)
             {
+                if (repairerStarted)
+                {
+                    psiNormalizer.AbortSegment();
+                }
                 lastError = ex;
-                // 已经写入部分分片时不能重试，否则会重复写入同一段数据。
-                if (written > 0)
+                if (writeAttempted)
                 {
                     return new SegmentCopyResult(false, $"HLS 分片下载中断: {ex.Message}", written);
                 }
@@ -232,6 +400,18 @@ public sealed class HlsRecordingService : IRecordingService
         }
 
         return new SegmentCopyResult(false, $"下载 HLS 分片失败: {lastError?.Message}", 0);
+    }
+
+    private static long? TryGetPosition(Stream stream)
+    {
+        try
+        {
+            return stream.CanSeek ? stream.Position : null;
+        }
+        catch (Exception ex) when (ex is IOException or NotSupportedException or ObjectDisposedException)
+        {
+            return null;
+        }
     }
 
     private static async Task<HlsPlaylist> LoadMediaPlaylistAsync(Uri uri, CancellationToken cancellationToken)
@@ -377,9 +557,13 @@ public sealed class HlsRecordingService : IRecordingService
         }
 
         long mediaSequence = 0;
+        long? discontinuitySequence = 0;
+        var seenDiscontinuitySequence = false;
+        var invalidDiscontinuitySequence = false;
         double targetDuration = 6;
         var endList = false;
         double? pendingDuration = null;
+        var discontinuityBeforeNextSegment = false;
         var segments = new List<HlsSegment>();
 
         foreach (var rawLine in content.Split('\n'))
@@ -393,6 +577,23 @@ public sealed class HlsRecordingService : IRecordingService
             if (line.StartsWith("#EXT-X-MEDIA-SEQUENCE:", StringComparison.OrdinalIgnoreCase))
             {
                 long.TryParse(line[(line.IndexOf(':') + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out mediaSequence);
+                continue;
+            }
+
+            if (line.StartsWith("#EXT-X-DISCONTINUITY-SEQUENCE:", StringComparison.OrdinalIgnoreCase))
+            {
+                if (seenDiscontinuitySequence || segments.Count > 0 || pendingDuration is not null || discontinuityBeforeNextSegment ||
+                    !long.TryParse(line[(line.IndexOf(':') + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ||
+                    value < 0)
+                {
+                    invalidDiscontinuitySequence = true;
+                    discontinuitySequence = null;
+                }
+                else
+                {
+                    discontinuitySequence = value;
+                }
+                seenDiscontinuitySequence = true;
                 continue;
             }
 
@@ -427,6 +628,15 @@ public sealed class HlsRecordingService : IRecordingService
                 throw new InvalidOperationException("HLS BYTERANGE 暂不支持");
             }
 
+            if (line.Equals("#EXT-X-DISCONTINUITY", StringComparison.OrdinalIgnoreCase))
+            {
+                discontinuityBeforeNextSegment = true;
+                discontinuitySequence = discontinuitySequence is { } current && current < long.MaxValue
+                    ? current + 1
+                    : null;
+                continue;
+            }
+
             if (line.StartsWith("#EXTINF:", StringComparison.OrdinalIgnoreCase))
             {
                 var value = line[(line.IndexOf(':') + 1)..];
@@ -447,8 +657,19 @@ public sealed class HlsRecordingService : IRecordingService
 
             if (pendingDuration is not null)
             {
-                segments.Add(new HlsSegment(new Uri(baseUri, line), mediaSequence + segments.Count));
+                segments.Add(new HlsSegment(
+                    new Uri(baseUri, line), mediaSequence + segments.Count,
+                    discontinuityBeforeNextSegment, discontinuitySequence));
+                discontinuityBeforeNextSegment = false;
                 pendingDuration = null;
+            }
+        }
+
+        if (invalidDiscontinuitySequence)
+        {
+            for (var i = 0; i < segments.Count; i++)
+            {
+                segments[i] = segments[i] with { DiscontinuitySequence = null };
             }
         }
 
@@ -500,5 +721,5 @@ public sealed class HlsRecordingService : IRecordingService
             TimeSpan.FromSeconds(Math.Clamp(TargetDuration / 2, 1, 10));
     }
 
-    private sealed record HlsSegment(Uri Uri, long Sequence);
+    private sealed record HlsSegment(Uri Uri, long Sequence, bool DiscontinuityBefore, long? DiscontinuitySequence);
 }

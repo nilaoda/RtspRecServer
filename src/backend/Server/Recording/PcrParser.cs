@@ -3,9 +3,25 @@ using System.Runtime.InteropServices;
 
 namespace RtspRecServer.Server.Recording;
 
+// 与一组 first/last 时钟基准一起按录制会话保存，勿跨会话复用。
+internal sealed class PcrClockState
+{
+    internal int? PcrPid { get; set; }
+    internal bool DiscontinuityPending { get; set; }
+    internal bool HasPcr { get; set; }
+    internal long ElapsedTicks { get; set; }
+}
+
 internal static class PcrParser
 {
-    public static bool TryUpdatePcrTicks(ReadOnlySpan<byte> payload, ref long? first, ref long? last, out long elapsedTicks)
+    private const long PcrWrapTicks = (1L << 33) * 300L;
+
+    public static bool TryUpdatePcrTicks(
+        ReadOnlySpan<byte> payload,
+        ref long? first,
+        ref long? last,
+        out long elapsedTicks,
+        PcrClockState? clockState = null)
     {
         elapsedTicks = 0;
         if (payload.Length < 188)
@@ -15,6 +31,7 @@ internal static class PcrParser
 
         ref byte payloadRef = ref MemoryMarshal.GetReference(payload);
         var offset = 0;
+        var found = false;
 
         while (offset + 188 <= payload.Length)
         {
@@ -24,21 +41,74 @@ internal static class PcrParser
                 continue;
             }
 
-            if (TryGetPcrTicks(payload.Slice(offset, 188), out var pcrTicks))
+            var packet = payload.Slice(offset, 188);
+            var pid = ((packet[1] & 0x1F) << 8) | packet[2];
+            if (clockState is not null)
             {
+                // 损坏包和其他 PID 的标记、PCR 都不能影响当前时钟。
+                if ((packet[1] & 0x80) != 0 ||
+                    (clockState.PcrPid is { } trackedPid && pid != trackedPid))
+                {
+                    offset += 188;
+                    continue;
+                }
+
+                if (clockState.PcrPid.HasValue && (packet[3] & 0x20) != 0 &&
+                    packet[4] >= 1 && packet[4] <= 183 && (packet[5] & 0x80) != 0)
+                {
+                    // discontinuity 可能不与 PCR 同包，需保留到下一个有效 PCR。
+                    clockState.DiscontinuityPending = true;
+                }
+            }
+
+            if (TryGetPcrTicks(packet, out var pcrTicks))
+            {
+                if (clockState is not null)
+                {
+                    clockState.PcrPid ??= pid;
+                }
+
+                if (first is { } firstTicks && last is { } lastTicks)
+                {
+                    var discontinuity = (packet[5] & 0x80) != 0 || clockState?.DiscontinuityPending == true ||
+                                        (pcrTicks < lastTicks && lastTicks - pcrTicks < PcrWrapTicks / 2);
+                    if (clockState is not null)
+                    {
+                        if (!clockState.HasPcr)
+                        {
+                            clockState.ElapsedTicks = CalculateElapsedTicks(firstTicks, lastTicks);
+                        }
+                        if (!discontinuity)
+                        {
+                            // 相邻 PCR 差值使累计时长可以跨越多个回绕周期。
+                            clockState.ElapsedTicks += CalculateElapsedTicks(lastTicks, pcrTicks);
+                        }
+                    }
+                    if (discontinuity)
+                    {
+                        // 时钟重置并非 PCR 回绕；保留已累计的播放时长，避免误判为约 26 小时。
+                        var elapsed = CalculateElapsedTicks(firstTicks, lastTicks);
+                        first = (pcrTicks - elapsed + PcrWrapTicks) % PcrWrapTicks;
+                    }
+                }
                 first ??= pcrTicks;
                 last = pcrTicks;
-                if (first.HasValue && last.HasValue)
+                if (clockState is not null)
                 {
-                    elapsedTicks = CalculateElapsedTicks(first.Value, last.Value);
-                    return true;
+                    clockState.HasPcr = true;
+                    clockState.DiscontinuityPending = false;
                 }
+                found = true;
             }
 
             offset += 188;
         }
 
-        return false;
+        if (found)
+        {
+            elapsedTicks = clockState?.ElapsedTicks ?? CalculateElapsedTicks(first!.Value, last!.Value);
+        }
+        return found;
     }
 
     public static bool TryGetPcrTicks(ReadOnlySpan<byte> packet, out long ticks)
@@ -80,8 +150,7 @@ internal static class PcrParser
 
     public static long CalculateElapsedTicks(long firstTicks, long lastTicks)
     {
-        var wrap = (1L << 33) * 300L;
-        return lastTicks >= firstTicks ? lastTicks - firstTicks : lastTicks + wrap - firstTicks;
+        return lastTicks >= firstTicks ? lastTicks - firstTicks : lastTicks + PcrWrapTicks - firstTicks;
     }
 
     public static double CalculateElapsedSeconds(long firstTicks, long lastTicks)
