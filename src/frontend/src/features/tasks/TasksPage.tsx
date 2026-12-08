@@ -772,7 +772,7 @@ const TasksPage = () => {
           </Button>
           
           <div className="flex items-center gap-2 text-sm bg-card p-2 px-4 rounded-full border shadow-sm">
-            <span className="text-muted-foreground">实时码率</span>
+            <span className="text-muted-foreground">实时写入速率</span>
             <span className={cn("font-mono font-bold", totalBitrateKbps > 0 ? "text-green-500" : "text-muted-foreground")}>
                 {totalBitrateKbps > 0 ? `${totalBitrateKbps.toFixed(1)} kbps` : '无录制任务'}
             </span>
@@ -915,7 +915,7 @@ const TasksPage = () => {
                         <TableHead className="w-[12%]">频道</TableHead>
                         <TableHead className="w-[12%]">时间</TableHead>
                         <TableHead className="w-[13%]">时长 / 进度</TableHead>
-                        <TableHead className="w-[10%]">码率 / 大小</TableHead>
+                        <TableHead className="w-[10%]">写入速率 / 大小</TableHead>
                         <TableHead className="w-[14%]">TS 检测</TableHead>
                         <TableHead className="w-[14%] text-right">操作</TableHead>
                     </TableRow>
@@ -1339,7 +1339,7 @@ const TasksPage = () => {
                           <div className="whitespace-nowrap text-muted-foreground">{formatDateTime(new Date(task.endTime))}</div>
                         </div>
                         <div className="space-y-1">
-                          <div className="text-muted-foreground">码率 / 大小</div>
+                          <div className="text-muted-foreground">写入速率 / 大小</div>
                           <div className="whitespace-nowrap font-mono">{display.bitrateDisplay}</div>
                           <div className="whitespace-nowrap text-muted-foreground">{formatBytes(task.bytesWritten)}</div>
                         </div>
