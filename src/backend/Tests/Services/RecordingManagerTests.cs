@@ -387,6 +387,111 @@ public class RecordingManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task UpdateTaskEndTime_StopsLateStartedPlaybackAtUpdatedPcrDuration()
+    {
+        var directory = Directory.CreateTempSubdirectory("rtsp-playback-endtime-");
+        var configuration = new ConfigurationService(directory.FullName);
+        configuration.UpdateAppConfig(new AppConfigUpdateRequest { RecordPath = directory.FullName, WriteRecordingLog = false });
+        var recordingService = new ProgressBlockingRecordingService();
+        var manager = new RecordingManager(_store, configuration, recordingService, _notifier,
+            new TaskErrorLogService(_notifier), NullLogger<RecordingManager>.Instance);
+        var start = DateTimeOffset.UtcNow.AddHours(-4);
+        var task = _store.Add(new RecordingTask
+        {
+            ChannelId = 1,
+            ChannelName = "CCTV-1",
+            Url = $"rtsp://host/PLTV/1.smil?playseek={start.UtcDateTime:yyyyMMddHHmmss}-20991231235959",
+            TaskName = "late-playback",
+            DisplayName = "late-playback",
+            IsLive = false,
+            StartTime = start,
+            EndTime = start.AddHours(2)
+        });
+
+        try
+        {
+            Assert.True(await manager.TryStartTaskAsync(task, CancellationToken.None));
+            await recordingService.Started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.Null(recordingService.TargetDuration);
+
+            recordingService.ReportProgress(30, 1_000);
+            var newEnd = start.AddMinutes(3);
+            var updated = await manager.UpdateTaskEndTimeAsync(task.Id, newEnd, CancellationToken.None);
+
+            Assert.NotNull(updated);
+            Assert.Equal(newEnd, updated!.EndTime);
+            manager.StopSessionsDue(DateTimeOffset.UtcNow);
+            Assert.False(recordingService.Stopping.Task.IsCompleted);
+
+            recordingService.ReportProgress(180, 6_000);
+            manager.StopSessionsDue(DateTimeOffset.UtcNow);
+
+            await recordingService.Stopping.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.True(SpinWait.SpinUntil(
+                () => manager.GetTask(task.Id)?.Status == RecordingStatus.Completed,
+                TimeSpan.FromSeconds(2)));
+            Assert.True(SpinWait.SpinUntil(() => !manager.IsActive(task.Id), TimeSpan.FromSeconds(2)));
+            Assert.Equal(180d, manager.GetTask(task.Id)!.PcrElapsedSeconds);
+        }
+        finally
+        {
+            await manager.StopTaskAsync(task.Id, CancellationToken.None);
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task UpdateTaskEndTime_StopsLateStartedPlaybackWhenPcrStopsAdvancing()
+    {
+        var directory = Directory.CreateTempSubdirectory("rtsp-playback-no-pcr-");
+        var configuration = new ConfigurationService(directory.FullName);
+        configuration.UpdateAppConfig(new AppConfigUpdateRequest { RecordPath = directory.FullName, WriteRecordingLog = false });
+        var recordingService = new ProgressBlockingRecordingService();
+        var manager = new RecordingManager(_store, configuration, recordingService, _notifier,
+            new TaskErrorLogService(_notifier), NullLogger<RecordingManager>.Instance);
+        var start = DateTimeOffset.UtcNow.AddHours(-4);
+        var task = _store.Add(new RecordingTask
+        {
+            ChannelId = 1,
+            ChannelName = "CCTV-1",
+            Url = $"rtsp://host/PLTV/1.smil?playseek={start.UtcDateTime:yyyyMMddHHmmss}-20991231235959",
+            TaskName = "late-playback-no-pcr",
+            DisplayName = "late-playback-no-pcr",
+            IsLive = false,
+            StartTime = start,
+            EndTime = start.AddHours(2)
+        });
+
+        try
+        {
+            Assert.True(await manager.TryStartTaskAsync(task, CancellationToken.None));
+            await recordingService.Started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            var startedAt = manager.GetTask(task.Id)!.StartedAt!.Value;
+            recordingService.ReportProgress(30, 1_000);
+            recordingService.ReportProgress(null, 1_000);
+
+            var newEnd = start.AddMinutes(3);
+            var updated = await manager.UpdateTaskEndTimeAsync(task.Id, newEnd, CancellationToken.None);
+            Assert.NotNull(updated);
+
+            manager.StopSessionsDue(startedAt.AddSeconds(30));
+            Assert.False(recordingService.Stopping.Task.IsCompleted);
+            manager.StopSessionsDue(startedAt.AddMinutes(3));
+
+            await recordingService.Stopping.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.True(SpinWait.SpinUntil(
+                () => manager.GetTask(task.Id)?.Status == RecordingStatus.Failed,
+                TimeSpan.FromSeconds(2)));
+            Assert.True(SpinWait.SpinUntil(() => !manager.IsActive(task.Id), TimeSpan.FromSeconds(2)));
+        }
+        finally
+        {
+            await manager.StopTaskAsync(task.Id, CancellationToken.None);
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task UpdateTaskEndTime_RejectsExtendingRecordingPlaybackWithFixedEnd()
     {
         var start = DateTimeOffset.UtcNow.AddHours(-1);
@@ -1004,6 +1109,55 @@ public class RecordingManagerTests : IDisposable
                 Success = true,
                 OutputPath = outputPath
             };
+        }
+    }
+
+    private sealed class ProgressBlockingRecordingService : IRecordingService
+    {
+        private Action<RecordingProgress>? _onProgress;
+        private long _bytesWritten;
+
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Stopping { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TimeSpan? TargetDuration { get; private set; }
+
+        public async Task<RecordingResult> RecordAsync(
+            RecordingTask task,
+            string outputPath,
+            TimeSpan? targetDuration,
+            string recordingTransport,
+            Action<RecordingProgress> onProgress,
+            CancellationToken cancellationToken,
+            Stream? output = null)
+        {
+            TargetDuration = targetDuration;
+            _onProgress = onProgress;
+            Started.TrySetResult();
+            try
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                Stopping.TrySetResult();
+            }
+
+            return new RecordingResult
+            {
+                Success = false,
+                BytesWritten = Interlocked.Read(ref _bytesWritten),
+                OutputPath = outputPath
+            };
+        }
+
+        public void ReportProgress(double? pcrElapsedSeconds, long bytesWritten)
+        {
+            Interlocked.Exchange(ref _bytesWritten, bytesWritten);
+            _onProgress?.Invoke(new RecordingProgress
+            {
+                BytesWritten = bytesWritten,
+                PcrElapsedSeconds = pcrElapsedSeconds
+            });
         }
     }
 

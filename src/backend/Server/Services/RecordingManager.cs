@@ -829,8 +829,11 @@ public sealed class RecordingManager
 
             started = updated;
             var sessionStopAtWallClock = ShouldStopAtWallClock(started, DateTimeOffset.UtcNow);
+            var sessionStopByPlaybackDuration = !started.IsLive && !started.IsHls &&
+                !sessionStopAtWallClock && RecordingUrlBuilder.IsOpenEnded(started.Url);
             session = new RecordingSession(
-                started.Id, outputPath, started.IsLive, sessionStopAtWallClock, started.EndTime, sourceKey);
+                started.Id, outputPath, started.IsLive, sessionStopAtWallClock, sessionStopByPlaybackDuration,
+                started.StartTime, started.StartedAt ?? DateTimeOffset.UtcNow, started.EndTime, sourceKey);
             session.Completion = sessionCompletion.Task;
             if (!_activeSessions.TryAdd(started.Id, session))
             {
@@ -864,11 +867,10 @@ public sealed class RecordingManager
             _logger.LogWarning(ex, "发送录制任务启动通知失败，任务ID: {TaskId}", started.Id);
         }
 
-        // 直播、HLS 直播和开放式 RTSP 回放按墙钟结束；固定窗口回放按 URL 窗口/目标时长结束。
-        var stopAtWallClock = ShouldStopAtWallClock(started, DateTimeOffset.UtcNow);
-        var duration = stopAtWallClock || started.EndTime <= started.StartTime
+        // 直播及未过期的开放式回放按墙钟结束；迟启动的开放式 RTSP 回放按播放时长结束。
+        var duration = session.StopAtWallClock || session.StopByPlaybackDuration || session.EndTime <= started.StartTime
             ? (TimeSpan?)null
-            : started.EndTime - started.StartTime;
+            : session.EndTime - started.StartTime;
 
         _ = Task.Run(async () =>
         {
@@ -925,6 +927,7 @@ public sealed class RecordingManager
 
                 // 增加 PCR 时长校验逻辑：如果录制状态不是手动停止或已失败，则检查 PCR 时长
                 var finalErrorMessage = result.ErrorMessage;
+                var finalPcrElapsedSeconds = result.PcrElapsedSeconds ?? session.GetPcrElapsedSeconds();
                 if (finalStatus == RecordingStatus.Failed && session.ScheduledStopRequested && finalErrorMessage is null)
                 {
                     finalErrorMessage = "到达计划结束时间，未录到数据";
@@ -933,7 +936,7 @@ public sealed class RecordingManager
                 {
                     var finalTask = _taskStore.GetById(started.Id) ?? started;
                     var plannedDurationSeconds = (finalTask.EndTime - finalTask.StartTime).TotalSeconds;
-                    var actualPcrSeconds = result.PcrElapsedSeconds ?? 0;
+                    var actualPcrSeconds = finalPcrElapsedSeconds ?? 0;
 
                     // 如果实际录制的 PCR 时长比预估时长少超过 60 秒（1 分钟），则标记为失败
                     if (plannedDurationSeconds > 60 && actualPcrSeconds < (plannedDurationSeconds - 60))
@@ -972,7 +975,7 @@ public sealed class RecordingManager
                         BytesWritten = finalBytesWritten,
                         ErrorMessage = finalErrorMessage ?? (finalStatus == RecordingStatus.Failed ? "录制异常停止" : null),
                         FinishedAt = DateTimeOffset.UtcNow,
-                        PcrElapsedSeconds = result.PcrElapsedSeconds,
+                        PcrElapsedSeconds = finalPcrElapsedSeconds,
                         TsCheck = result.TsCheck ?? current.TsCheck
                     };
                 });
@@ -981,14 +984,14 @@ public sealed class RecordingManager
                 {
                     _errorLog.RecordTaskChange(previousForFinal, completed);
                     await _notifier.NotifyTaskUpdateAsync(
-                        ToDto(completed) with { CurrentBitrateKbps = currentBitrate, PcrElapsedSeconds = result.PcrElapsedSeconds },
+                        ToDto(completed) with { CurrentBitrateKbps = currentBitrate, PcrElapsedSeconds = finalPcrElapsedSeconds },
                         CancellationToken.None);
                 }
 
                 recordingLog?.WriteFinal(
                     finalStatus,
                     finalBytesWritten,
-                    result.PcrElapsedSeconds,
+                    finalPcrElapsedSeconds,
                     finalErrorMessage,
                     completed?.TsCheck ?? result.TsCheck);
             }
@@ -1244,6 +1247,9 @@ public sealed class RecordingManager
             string outputPath,
             bool isLive,
             bool stopAtWallClock,
+            bool stopByPlaybackDuration,
+            DateTimeOffset startTime,
+            DateTimeOffset startedAt,
             DateTimeOffset endTime,
             LiveRecordingSourceKey? sourceKey)
         {
@@ -1251,6 +1257,9 @@ public sealed class RecordingManager
             OutputPath = outputPath;
             IsLive = isLive;
             StopAtWallClock = stopAtWallClock;
+            StopByPlaybackDuration = stopByPlaybackDuration;
+            StartTime = startTime;
+            StartedAt = startedAt;
             SourceKey = sourceKey;
             _endTimeUtcTicks = endTime.ToUniversalTime().Ticks;
         }
@@ -1259,6 +1268,9 @@ public sealed class RecordingManager
         public string OutputPath { get; }
         public bool IsLive { get; }
         public bool StopAtWallClock { get; }
+        public bool StopByPlaybackDuration { get; }
+        public DateTimeOffset StartTime { get; }
+        public DateTimeOffset StartedAt { get; }
         public LiveRecordingSourceKey? SourceKey { get; }
         public CancellationTokenSource Cancellation { get; } = new();
         public Task Completion { get; set; } = Task.CompletedTask;
@@ -1279,7 +1291,22 @@ public sealed class RecordingManager
 
         public bool IsDue(DateTimeOffset now)
         {
-            return StopAtWallClock && EndTime <= now;
+            if (StopAtWallClock && EndTime <= now)
+            {
+                return true;
+            }
+
+            if (!StopByPlaybackDuration)
+            {
+                return false;
+            }
+
+            // PCR 可用时按内容时长提前结束，墙钟时长作硬上限以防 PCR 停滞。
+            var playbackDurationSeconds = (EndTime - StartTime).TotalSeconds;
+            var pcrElapsedSeconds = GetPcrElapsedSeconds();
+            var wallClockElapsedSeconds = (now - StartedAt).TotalSeconds;
+            return (pcrElapsedSeconds.HasValue && pcrElapsedSeconds.Value >= playbackDurationSeconds) ||
+                   wallClockElapsedSeconds >= playbackDurationSeconds;
         }
 
         public bool RequestManualStop()
