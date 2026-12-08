@@ -303,7 +303,21 @@ const ChannelsPage = () => {
     })
   }, [channels, groupFilter, channelSearch])
 
-  // 移动端卡片列表虚拟化：只渲染可视区附近的卡片，避免 100+ 张卡片全量挂载
+  const tableRef = useRef<HTMLTableElement>(null)
+  const tableVirtualizer = useVirtualizer({
+    count: filteredChannels.length,
+    getScrollElement: () => tableRef.current?.parentElement ?? null,
+    estimateSize: () => 56,
+    overscan: 5,
+    getItemKey: (index) => filteredChannels[index]?.id ?? index,
+  })
+  const tableItems = tableVirtualizer.getVirtualItems()
+  const tablePaddingTop = tableItems[0]?.start ?? 0
+  const tablePaddingBottom = tableItems.length > 0
+    ? tableVirtualizer.getTotalSize() - tableItems[tableItems.length - 1].end
+    : 0
+
+  // 移动端卡片列表虚拟化：只渲染可视区附近的卡片
   const cardScrollRef = useRef<HTMLDivElement>(null)
   const cardVirtualizer = useVirtualizer({
     count: filteredChannels.length,
@@ -314,6 +328,7 @@ const ChannelsPage = () => {
   })
 
   useEffect(() => {
+    tableRef.current?.parentElement?.scrollTo({ top: 0 })
     cardScrollRef.current?.scrollTo({ top: 0 })
   }, [groupFilter, channelSearch])
 
@@ -1132,7 +1147,17 @@ const ChannelsPage = () => {
                 </div>
             )}
             <div className="hidden min-h-0 rounded-md lg:block lg:flex-1">
-                <Table className="min-w-[1120px]" containerClassName="max-h-[60vh] overscroll-contain lg:max-h-none lg:h-full">
+                <Table ref={tableRef} className="min-w-[1256px] table-fixed" containerClassName="max-h-[60vh] overscroll-contain lg:max-h-none lg:h-full">
+                    <colgroup>
+                        <col className="w-[40px]" />
+                        <col className="w-[64px]" />
+                        <col className="w-[230px]" />
+                        <col className="w-[130px]" />
+                        <col className="w-[72px]" />
+                        <col className="w-[260px]" />
+                        <col className="w-[230px]" />
+                        <col className="w-[230px]" />
+                    </colgroup>
                     <TableHeader className="[&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:border-b [&_th]:bg-background">
                         <TableRow>
                             <TableHead className="w-[40px]">
@@ -1164,7 +1189,13 @@ const ChannelsPage = () => {
                                 </TableCell>
                             </TableRow>
                         ) : (
-                            filteredChannels.map((channel) => {
+                            <>
+                            {tablePaddingTop > 0 && (
+                                <tr aria-hidden="true"><td colSpan={8} style={{ height: tablePaddingTop, padding: 0 }} /></tr>
+                            )}
+                            {tableItems.map((virtualItem) => {
+                                const channel = filteredChannels[virtualItem.index]
+                                if (!channel) return null
                                 const draft = drafts[channel.id] ?? {
                                     name: channel.name,
                                     url: channel.url,
@@ -1181,7 +1212,7 @@ const ChannelsPage = () => {
                                 const selected = selectedChannelIds.has(channel.id)
                                 
                                 return (
-                                    <TableRow key={channel.id} className={selected ? 'bg-primary/5' : undefined}>
+                                    <TableRow key={channel.id} data-index={virtualItem.index} ref={tableVirtualizer.measureElement} className={selected ? 'bg-primary/5' : undefined}>
                                         <TableCell className="py-2">
                                             <input
                                                 type="checkbox"
@@ -1258,7 +1289,11 @@ const ChannelsPage = () => {
                                         </TableCell>
                                     </TableRow>
                                 )
-                            })
+                            })}
+                            {tablePaddingBottom > 0 && (
+                                <tr aria-hidden="true"><td colSpan={8} style={{ height: tablePaddingBottom, padding: 0 }} /></tr>
+                            )}
+                            </>
                         )}
                     </TableBody>
                 </Table>
