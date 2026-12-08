@@ -45,12 +45,18 @@ const taskSchema = z
     channelId: z.string().min(1, '请选择频道'),
     startTime: z.date({ message: '请选择开始时间' }),
     endTime: z.date({ message: '请选择结束时间' }),
+    startTimeManual: z.boolean(),
+    endTimeManual: z.boolean(),
+    prePaddingMinutes: z.number().min(0),
+    postPaddingMinutes: z.number().min(0),
     taskName: z.string().optional(),
   })
   .refine((data) => data.endTime > data.startTime, {
     message: '结束时间必须大于开始时间',
     path: ['endTime'],
   })
+
+const EPG_DEFAULT_PADDING_MINUTES = 20
 
 type TaskFormValues = z.infer<typeof taskSchema>
 
@@ -107,9 +113,21 @@ export default function TaskFormDialog({
 
   const form = useForm<TaskFormValues>({
     resolver: zodResolver(taskSchema),
-    defaultValues: { taskName: '' },
+    defaultValues: {
+      taskName: '',
+      startTimeManual: false,
+      endTimeManual: false,
+      prePaddingMinutes: EPG_DEFAULT_PADDING_MINUTES,
+      postPaddingMinutes: EPG_DEFAULT_PADDING_MINUTES,
+    },
   })
   const channelId = useWatch({ name: 'channelId', control: form.control })
+  const prePaddingMinutes =
+    useWatch({ name: 'prePaddingMinutes', control: form.control }) ?? EPG_DEFAULT_PADDING_MINUTES
+  const postPaddingMinutes =
+    useWatch({ name: 'postPaddingMinutes', control: form.control }) ?? EPG_DEFAULT_PADDING_MINUTES
+  const startTimeManual = useWatch({ name: 'startTimeManual', control: form.control }) ?? false
+  const endTimeManual = useWatch({ name: 'endTimeManual', control: form.control }) ?? false
   const selectedChannel = channels.find((channel) => String(channel.id) === channelId)
   const isLive = selectedChannel != null && getRecordingSourceMode(selectedChannel.url) === 'live'
   const hlsSource = selectedChannel != null && isHlsSource(selectedChannel.url)
@@ -131,13 +149,24 @@ export default function TaskFormDialog({
 
     if (initialValues) {
       const start = initialValues.startTime ?? new Date()
+      const end = initialValues.endTime ?? new Date(start.getTime() + 30 * 60 * 1000)
+      const startWithPadding = fromEpg
+        ? new Date(start.getTime() - EPG_DEFAULT_PADDING_MINUTES * 60 * 1000)
+        : start
+      const endWithPadding = fromEpg
+        ? new Date(end.getTime() + EPG_DEFAULT_PADDING_MINUTES * 60 * 1000)
+        : end
       form.reset({
         channelId:
           initialValues.channelId != null
             ? String(initialValues.channelId)
             : String(selectableChannels[0]?.id ?? ''),
-        startTime: start,
-        endTime: initialValues.endTime ?? new Date(start.getTime() + 30 * 60 * 1000),
+        startTime: startWithPadding,
+        endTime: endWithPadding,
+        startTimeManual: false,
+        endTimeManual: false,
+        prePaddingMinutes: EPG_DEFAULT_PADDING_MINUTES,
+        postPaddingMinutes: EPG_DEFAULT_PADDING_MINUTES,
         taskName: initialValues.taskName ?? '',
       })
       return
@@ -166,8 +195,54 @@ export default function TaskFormDialog({
       draft?.channelId && selectableChannels.some((channel) => channel.id === draft.channelId)
         ? String(draft.channelId)
         : String(selectableChannels[0]?.id ?? '')
-    form.reset({ channelId: preferredChannelId, startTime, endTime, taskName: draft?.taskName ?? '' })
-  }, [open, initialValues, selectableChannels, entry, form])
+    form.reset({
+      channelId: preferredChannelId,
+      startTime,
+      endTime,
+      startTimeManual: false,
+      endTimeManual: false,
+      prePaddingMinutes: EPG_DEFAULT_PADDING_MINUTES,
+      postPaddingMinutes: EPG_DEFAULT_PADDING_MINUTES,
+      taskName: draft?.taskName ?? '',
+    })
+  }, [open, initialValues, selectableChannels, entry, fromEpg, form])
+
+  const updateEpgPadding = (nextPre: number, nextPost: number) => {
+    if (!fromEpg) {
+      return
+    }
+
+    const start = form.getValues('startTime')
+    const end = form.getValues('endTime')
+    const preDelta = nextPre - prePaddingMinutes
+    const postDelta = nextPost - postPaddingMinutes
+    form.setValue('prePaddingMinutes', nextPre, { shouldDirty: true })
+    form.setValue('postPaddingMinutes', nextPost, { shouldDirty: true })
+    if (start && !form.getValues('startTimeManual')) {
+      form.setValue('startTime', new Date(start.getTime() - preDelta * 60 * 1000), {
+        shouldDirty: true,
+        shouldValidate: true,
+      })
+    }
+    if (end && !form.getValues('endTimeManual')) {
+      form.setValue('endTime', new Date(end.getTime() + postDelta * 60 * 1000), {
+        shouldDirty: true,
+        shouldValidate: true,
+      })
+    }
+  }
+
+  const onPaddingInput = (part: 'pre' | 'post', raw: string) => {
+    const parsed = Number(raw)
+    if (!Number.isFinite(parsed)) {
+      return
+    }
+    const value = Math.max(0, Math.round(parsed))
+    updateEpgPadding(
+      part === 'pre' ? value : prePaddingMinutes,
+      part === 'post' ? value : postPaddingMinutes,
+    )
+  }
 
   const onSubmit = async (values: TaskFormValues) => {
     const channelId = parseInt(values.channelId)
@@ -220,7 +295,7 @@ export default function TaskFormDialog({
             {lookbackOnly
               ? '请选择 RTSP 回放源频道与要录制的回看时间段，源不支持时移时可能录制失败。时间为本地时区。'
               : fromEpg
-                ? '已按节目表预填频道和时间，节目表仅供参考，可自行修改。时间为本地时区。'
+                ? '已按节目表预填频道和时间，默认前后各留 20 分钟；可调整冗余时长或手动修改起止时间。时间为本地时区。'
                 : entry === 'retry'
                   ? '原直播时段已结束，请选择新的录制时间。原任务记录会保留。'
                   : '请设置录制频道和时间段。时间为本地时区。'}
@@ -325,6 +400,49 @@ export default function TaskFormDialog({
                 )
               }}
             />
+            {fromEpg && (
+              <div className="grid grid-cols-2 gap-3 rounded-md border bg-muted/20 p-3">
+                <div className="space-y-1.5">
+                  <label htmlFor="epg-pre-padding" className="text-xs font-medium text-muted-foreground">
+                    前冗余（分钟）
+                  </label>
+                  <Input
+                    id="epg-pre-padding"
+                    type="number"
+                    min={0}
+                    step={1}
+                    inputMode="numeric"
+                    value={startTimeManual ? '' : prePaddingMinutes}
+                    placeholder={startTimeManual ? '已手动' : undefined}
+                    disabled={startTimeManual}
+                    title={startTimeManual ? '开始时间已手动调整，前冗余不再自动应用' : undefined}
+                    onChange={(event) => onPaddingInput('pre', event.target.value)}
+                    className="h-9"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label htmlFor="epg-post-padding" className="text-xs font-medium text-muted-foreground">
+                    后冗余（分钟）
+                  </label>
+                  <Input
+                    id="epg-post-padding"
+                    type="number"
+                    min={0}
+                    step={1}
+                    inputMode="numeric"
+                    value={endTimeManual ? '' : postPaddingMinutes}
+                    placeholder={endTimeManual ? '已手动' : undefined}
+                    disabled={endTimeManual}
+                    title={endTimeManual ? '结束时间已手动调整，后冗余不再自动应用' : undefined}
+                    onChange={(event) => onPaddingInput('post', event.target.value)}
+                    className="h-9"
+                  />
+                </div>
+                <p className="col-span-2 text-[11px] text-muted-foreground">
+                  默认前后各 {EPG_DEFAULT_PADDING_MINUTES} 分钟；手动修改过的时间不再自动应用冗余。
+                </p>
+              </div>
+            )}
             {entry === 'channel' && isLive && (
               <div className="flex flex-wrap gap-2">
                 <Button type="button" variant="outline" size="sm" disabled={submitting} onClick={() => recordNow(30)}>现在录 30 分钟</Button>
@@ -338,7 +456,13 @@ export default function TaskFormDialog({
                 render={({ field }) => (
                   <FormItem className="flex flex-col">
                     <FormLabel>开始时间</FormLabel>
-                    <DateTimePicker date={field.value} setDate={field.onChange} />
+                    <DateTimePicker
+                      date={field.value}
+                      setDate={(date) => {
+                        field.onChange(date)
+                        form.setValue('startTimeManual', true, { shouldDirty: true })
+                      }}
+                    />
                     <FormMessage />
                   </FormItem>
                 )}
@@ -349,7 +473,13 @@ export default function TaskFormDialog({
                 render={({ field }) => (
                   <FormItem className="flex flex-col">
                     <FormLabel>结束时间</FormLabel>
-                    <DateTimePicker date={field.value} setDate={field.onChange} />
+                    <DateTimePicker
+                      date={field.value}
+                      setDate={(date) => {
+                        field.onChange(date)
+                        form.setValue('endTimeManual', true, { shouldDirty: true })
+                      }}
+                    />
                     <FormMessage />
                   </FormItem>
                 )}
