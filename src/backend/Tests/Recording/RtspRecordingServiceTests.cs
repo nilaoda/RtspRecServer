@@ -10,9 +10,10 @@ namespace RtspRecServer.Tests.Recording;
 public class RtspRecordingServiceTests
 {
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task RecordAsync_KeepsMediaCoalescedWithPlayResponse(bool extraResponse)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task RecordAsync_KeepsMediaCoalescedWithPlayResponse(bool extraResponse, bool live)
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -20,7 +21,7 @@ public class RtspRecordingServiceTests
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         using var output = new MemoryStream();
         var recording = new RtspRecordingService().RecordAsync(
-            new RecordingTask { Url = $"rtsp://127.0.0.1:{port}/test" },
+            new RecordingTask { Url = $"rtsp://127.0.0.1:{port}/test", IsLive = live },
             string.Empty, null, "MP2T/TCP", _ => { }, deadline.Token, output);
 
         using var client = await listener.AcceptTcpClientAsync(deadline.Token);
@@ -35,6 +36,10 @@ public class RtspRecordingServiceTests
             {
                 line = await requests.ReadLineAsync(deadline.Token);
                 Assert.NotNull(line);
+                if (method == "PLAY" && live)
+                {
+                    Assert.False(line.StartsWith("Range:", StringComparison.OrdinalIgnoreCase));
+                }
             } while (line.Length > 0);
 
             if (method != "PLAY")

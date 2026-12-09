@@ -4,13 +4,13 @@ namespace RtspRecServer.Server.Services;
 
 internal static class RecordingUrlBuilder
 {
-    // 回放源只需要指定开始时间；用远期结束时间保持流持续到调度器停止。
+    // 允许延长时使用远期结束时间，否则使用任务实际结束时间。
     private const string OpenEndedPlayseekEnd = "20991231235959";
 
-    public static string Build(RecordingTask task, TimeZoneInfo timeZone)
+    public static string Build(RecordingTask task, TimeZoneInfo timeZone, bool allowExtension = true)
     {
         var url = task.Url;
-        if (url.Contains("playseek=", StringComparison.OrdinalIgnoreCase))
+        if (HasPlaybackParameters(url))
         {
             return url;
         }
@@ -19,18 +19,11 @@ internal static class RecordingUrlBuilder
         {
             // 华为 playseek 使用平台偏移后的本地时间。
             var startLocal = TimeZoneInfo.ConvertTime(task.StartTime, timeZone).ToString("yyyyMMddHHmmss");
-            var separator = url.Contains('?') ? '&' : '?';
-            return $"{url}{separator}playseek={startLocal}-{OpenEndedPlayseekEnd}";
+            var endLocal = allowExtension ? OpenEndedPlayseekEnd : TimeZoneInfo.ConvertTime(task.EndTime, timeZone).ToString("yyyyMMddHHmmss");
+            return SetQueryParameter(url, "playseek", $"{startLocal}-{endLocal}");
         }
 
-        if (url.Contains("starttime=", StringComparison.OrdinalIgnoreCase))
-        {
-            return url;
-        }
-
-        var startTime = FormatStartTime(task.StartTime, timeZone);
-        var querySeparator = url.Contains('?') ? '&' : '?';
-        return $"{url}{querySeparator}starttime={startTime}";
+        return SetQueryParameter(url, "starttime", FormatStartTime(task.StartTime, timeZone));
     }
 
     private static string FormatStartTime(DateTimeOffset startTime, TimeZoneInfo sourceTimeZone)
@@ -45,7 +38,7 @@ internal static class RecordingUrlBuilder
     /// 按任务的新起止时间重建回放 URL。与 Build 不同，已有 playseek/starttime
     /// 会被替换而不是原样保留，用于用户调整回放任务的时间。
     /// </summary>
-    public static string Rebuild(RecordingTask task, TimeZoneInfo timeZone)
+    public static string Rebuild(RecordingTask task, TimeZoneInfo timeZone, bool allowExtension = true)
     {
         var url = task.Url;
         if (string.IsNullOrWhiteSpace(url))
@@ -56,7 +49,8 @@ internal static class RecordingUrlBuilder
         if (HasQueryParameter(url, "playseek"))
         {
             var startLocal = TimeZoneInfo.ConvertTime(task.StartTime, timeZone).ToString("yyyyMMddHHmmss");
-            return SetQueryParameter(url, "playseek", $"{startLocal}-{OpenEndedPlayseekEnd}");
+            var endLocal = allowExtension ? OpenEndedPlayseekEnd : TimeZoneInfo.ConvertTime(task.EndTime, timeZone).ToString("yyyyMMddHHmmss");
+            return SetQueryParameter(url, "playseek", $"{startLocal}-{endLocal}");
         }
 
         if (HasQueryParameter(url, "starttime") || HasQueryParameter(url, "endtime"))
@@ -66,8 +60,11 @@ internal static class RecordingUrlBuilder
             return RemoveQueryParameter(updated, "endtime");
         }
 
-        return Build(task, timeZone);
+        return Build(task, timeZone, allowExtension);
     }
+
+    internal static bool HasPlaybackParameters(string url) =>
+        HasQueryParameter(url, "playseek") || HasQueryParameter(url, "starttime") || HasQueryParameter(url, "endtime");
 
     /// <summary>回放 URL 是否只带开始时间，结束时间可随任务调整。</summary>
     public static bool IsOpenEnded(string url)

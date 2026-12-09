@@ -25,6 +25,9 @@ internal static class LiveSourceClassifier
         return IsHttpSource(value);
     }
 
+    public static bool IsRtsp(string url) =>
+        !string.IsNullOrWhiteSpace(url) && url.TrimStart().StartsWith("rtsp://", StringComparison.OrdinalIgnoreCase);
+
     public static bool IsDirectLive(string url)
     {
         if (string.IsNullOrWhiteSpace(url))

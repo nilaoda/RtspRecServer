@@ -11,6 +11,9 @@ public sealed record RecordingTask
     public bool IsLive { get; init; }
     public bool IsHls { get; init; }
     public bool IsLookback { get; init; }
+    public string? RtspSourceUrl { get; init; }
+    public bool? PreferRtspLiveRecording { get; init; }
+    public bool? AllowRtspPlaybackExtension { get; init; }
     public DateTimeOffset StartTime { get; init; }
     public DateTimeOffset EndTime { get; init; }
     public RecordingStatus Status { get; init; } = RecordingStatus.Pending;
@@ -41,6 +44,9 @@ public sealed record RecordingTaskCreateRequest
 {
     public int ChannelId { get; init; }
     public bool IsLookback { get; init; }
+    public bool StartImmediately { get; init; }
+    public bool? PreferRtspLiveRecording { get; init; }
+    public bool? AllowRtspPlaybackExtension { get; init; }
     public DateTimeOffset StartTime { get; init; }
     public DateTimeOffset EndTime { get; init; }
     public string? TaskName { get; init; }
@@ -89,6 +95,9 @@ public sealed record RecordingTaskBulkResult
 
 public sealed record RecordingTaskDto
 {
+    public bool? PreferRtspLiveRecording { get; init; }
+    public bool? AllowRtspPlaybackExtension { get; init; }
+    public bool? CanExtendRtspPlayback { get; init; }
     public long Id { get; init; }
     public int ChannelId { get; init; }
     public string ChannelName { get; init; } = string.Empty;

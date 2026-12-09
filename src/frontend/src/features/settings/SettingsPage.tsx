@@ -53,6 +53,8 @@ const settingsSchema = z
     maxRecordingTasks: z.coerce.number().int('必须是整数').min(1, '最大并发收流数必须大于 0'),
     maxRecordingWriters: z.coerce.number().int('必须是整数').min(0, '最大同时写盘任务数不能小于 0'),
     recordingTransport: z.enum(['MP2T/TCP', 'MP2T/RTP/TCP']),
+    allowRtspPlaybackExtension: z.boolean(),
+    preferRtspLiveRecording: z.boolean(),
     writeRecordingLog: z.boolean(),
     taskErrorLogMaxEntries: z.coerce
       .number()
@@ -103,6 +105,8 @@ const SettingsPage = () => {
     maxRecordingTasks: appConfig?.maxRecordingTasks ?? 5,
     maxRecordingWriters: appConfig?.maxRecordingWriters ?? 0,
     recordingTransport: appConfig?.recordingTransport ?? 'MP2T/TCP',
+    allowRtspPlaybackExtension: appConfig?.allowRtspPlaybackExtension ?? true,
+    preferRtspLiveRecording: appConfig?.preferRtspLiveRecording ?? true,
     writeRecordingLog: appConfig?.writeRecordingLog ?? true,
     taskErrorLogMaxEntries: appConfig?.taskErrorLogMaxEntries ?? 10_000,
     epgUrl: appConfig?.epg?.url ?? '',
@@ -142,6 +146,8 @@ const SettingsPage = () => {
         maxRecordingTasks: values.maxRecordingTasks,
         maxRecordingWriters: values.maxRecordingWriters,
         recordingTransport: values.recordingTransport,
+        allowRtspPlaybackExtension: values.allowRtspPlaybackExtension,
+        preferRtspLiveRecording: values.preferRtspLiveRecording,
         writeRecordingLog: values.writeRecordingLog,
         taskErrorLogMaxEntries: values.taskErrorLogMaxEntries,
         epg: {
@@ -421,12 +427,38 @@ const SettingsPage = () => {
                           <SelectItem value="MP2T/RTP/TCP">MP2T/RTP/TCP</SelectItem>
                         </SelectContent>
                       </Select>
-                      <FormDescription>仅对 RTSP 回放录制生效；直播源不使用该设置。</FormDescription>
+                      <FormDescription>适用于 RTSP 直播和回放录制；其他直播源不使用该设置。</FormDescription>
                       <FormMessage />
                     </FormItem>
                   )}
                 />
               </div>
+              <FormField
+                control={form.control}
+                name="preferRtspLiveRecording"
+                render={({ field }) => (
+                  <FormItem className="flex flex-row items-center justify-between gap-4 rounded-lg border p-3">
+                    <div className="space-y-0.5">
+                      <FormLabel>优先直接录制 RTSP 直播</FormLabel>
+                      <FormDescription>当前或未来的 RTSP 直播任务直接录制；开始时间已过去时仍使用回放补录。</FormDescription>
+                    </div>
+                    <FormControl><Switch checked={field.value} onCheckedChange={field.onChange} /></FormControl>
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name="allowRtspPlaybackExtension"
+                render={({ field }) => (
+                  <FormItem className="flex flex-row items-center justify-between gap-4 rounded-lg border p-3">
+                    <div className="space-y-0.5">
+                      <FormLabel>允许延长录制中的 RTSP 回放</FormLabel>
+                      <FormDescription>开启时华为回放使用 2099 年结束时间；若平台返回 403，可关闭。关闭后回放只能缩短，不能延长。</FormDescription>
+                    </div>
+                    <FormControl><Switch checked={field.value} onCheckedChange={field.onChange} /></FormControl>
+                  </FormItem>
+                )}
+              />
               <FormField
                 control={form.control}
                 name="writeRecordingLog"

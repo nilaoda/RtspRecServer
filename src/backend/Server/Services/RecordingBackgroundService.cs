@@ -91,8 +91,13 @@ public sealed class RecordingBackgroundService : BackgroundService
                     .OrderBy(t => t.StartTime)
                     .ToList();
 
-                foreach (var task in pending)
+                foreach (var pendingTask in pending)
                 {
+                    var task = await _manager.PreparePendingRtspTaskAsync(pendingTask.Id, now, stoppingToken);
+                    if (task is null || task.Status != RecordingStatus.Pending)
+                    {
+                        continue;
+                    }
                     if (task.IsLive && task.EndTime <= now)
                     {
                         await _manager.FailMissedTaskAsync(task, stoppingToken);

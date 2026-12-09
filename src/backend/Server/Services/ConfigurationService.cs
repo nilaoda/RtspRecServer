@@ -193,6 +193,8 @@ public sealed class ConfigurationService
                 MaxRecordingTasks = maxRecordingTasks,
                 MaxRecordingWriters = maxRecordingWriters,
                 RecordingTransport = transport,
+                AllowRtspPlaybackExtension = request.AllowRtspPlaybackExtension ?? current.AllowRtspPlaybackExtension,
+                PreferRtspLiveRecording = request.PreferRtspLiveRecording ?? current.PreferRtspLiveRecording,
                 WriteRecordingLog = request.WriteRecordingLog ?? current.WriteRecordingLog,
                 TaskErrorLogMaxEntries = taskErrorLogMaxEntries,
                 Epg = epg
@@ -228,6 +230,8 @@ public sealed class ConfigurationService
             MaxRecordingTasks = config.MaxRecordingTasks,
             MaxRecordingWriters = config.MaxRecordingWriters,
             RecordingTransport = config.RecordingTransport,
+            AllowRtspPlaybackExtension = config.AllowRtspPlaybackExtension,
+            PreferRtspLiveRecording = config.PreferRtspLiveRecording,
             WriteRecordingLog = config.WriteRecordingLog,
             TaskErrorLogMaxEntries = config.TaskErrorLogMaxEntries,
             Epg = config.Epg,
@@ -652,6 +656,15 @@ public sealed class ConfigurationService
         if (!json.Contains("\"writeRecordingLog\"", StringComparison.OrdinalIgnoreCase))
         {
             config = config with { WriteRecordingLog = true };
+        }
+
+        if (!json.Contains("\"allowRtspPlaybackExtension\"", StringComparison.OrdinalIgnoreCase))
+        {
+            config = config with { AllowRtspPlaybackExtension = true };
+        }
+        if (!json.Contains("\"preferRtspLiveRecording\"", StringComparison.OrdinalIgnoreCase))
+        {
+            config = config with { PreferRtspLiveRecording = true };
         }
 
         // 兼容旧配置缺失或为空的字段，避免运行期拿到 null/0

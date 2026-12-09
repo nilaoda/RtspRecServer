@@ -102,11 +102,89 @@ public class RecordingManagerTests : IDisposable
                 ChannelId = channel.Id,
                 StartTime = start,
                 EndTime = end,
-                TaskName = "Playback"
+                TaskName = "Playback",
+                PreferRtspLiveRecording = false
             }, CancellationToken.None);
 
             Assert.False(task.IsLive);
             Assert.Equal($"rtsp://host/live?starttime={expectedStart}", task.Url);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task CreateTaskAsync_RtspLiveAndPlaybackRespectTaskOptions()
+    {
+        var directory = Directory.CreateTempSubdirectory("rtsp-task-options-");
+        try
+        {
+            var configuration = new ConfigurationService(directory.FullName);
+            var channel = configuration.AddChannel(new ChannelConfig { Name = "Huawei", Url = "rtsp://host/PLTV/1" });
+            var manager = new RecordingManager(_store, configuration, new NoopRecordingService(), _notifier,
+                new TaskErrorLogService(_notifier), NullLogger<RecordingManager>.Instance);
+            var now = DateTimeOffset.UtcNow;
+            var live = await manager.CreateTaskAsync(new RecordingTaskCreateRequest
+            {
+                ChannelId = channel.Id, StartTime = now.AddMinutes(5), EndTime = now.AddMinutes(30)
+            }, CancellationToken.None);
+            var playback = await manager.CreateTaskAsync(new RecordingTaskCreateRequest
+            {
+                ChannelId = channel.Id, StartTime = now.AddSeconds(-2), EndTime = now.AddMinutes(30),
+                AllowRtspPlaybackExtension = false
+            }, CancellationToken.None);
+
+            Assert.True(live.IsLive);
+            Assert.Equal(channel.Url, live.Url);
+            var delayed = await manager.PreparePendingRtspTaskAsync(live.Id, live.StartTime.AddSeconds(2), CancellationToken.None);
+            Assert.NotNull(delayed);
+            Assert.False(delayed.IsLive);
+            Assert.Contains("playseek=", delayed.Url);
+            Assert.False(playback.IsLive);
+            Assert.Contains("playseek=", playback.Url);
+            Assert.DoesNotContain("20991231235959", playback.Url);
+            Assert.False(RecordingManager.CanExtendRtspPlayback(playback));
+            Assert.True(configuration.GetAppConfig().AllowRtspPlaybackExtension);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task RetryTask_PreservesRtspOptionsAfterConfigChangesAndReload()
+    {
+        var directory = Directory.CreateTempSubdirectory("rtsp-options-retry-");
+        try
+        {
+            var configuration = new ConfigurationService(directory.FullName);
+            var channel = configuration.AddChannel(new ChannelConfig { Name = "Huawei", Url = "rtsp://host/PLTV/1" });
+            var start = DateTimeOffset.UtcNow.AddHours(-2);
+            var tasksPath = Path.Combine(directory.FullName, "tasks.json");
+            RecordingTask original;
+            using (var store = new RecordingTaskStore(NullLogger<RecordingTaskStore>.Instance, tasksPath))
+            {
+                original = store.Add(new RecordingTask
+                {
+                    ChannelId = channel.Id, ChannelName = channel.Name, Url = channel.Url,
+                    StartTime = start, EndTime = start.AddHours(1), Status = RecordingStatus.Failed,
+                    PreferRtspLiveRecording = false, AllowRtspPlaybackExtension = false
+                });
+            }
+            using var reloadedStore = new RecordingTaskStore(NullLogger<RecordingTaskStore>.Instance, tasksPath);
+            var manager = new RecordingManager(reloadedStore, configuration, new NoopRecordingService(), _notifier,
+                new TaskErrorLogService(_notifier), NullLogger<RecordingManager>.Instance);
+
+            var retry = await manager.RetryTaskAsync(original.Id, CancellationToken.None);
+
+            Assert.NotNull(retry);
+            Assert.False(retry.PreferRtspLiveRecording);
+            Assert.False(retry.AllowRtspPlaybackExtension);
+            Assert.DoesNotContain("20991231235959", retry.Url);
+            Assert.True(configuration.GetAppConfig().AllowRtspPlaybackExtension);
         }
         finally
         {
@@ -629,11 +707,12 @@ public class RecordingManagerTests : IDisposable
     }
 
     [Theory]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    public async Task UpdateTaskEndTime_RealRtspPlaybackStopsAtUpdatedPcrDuration(bool extend, bool useRtp)
+    [InlineData(true, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, true)]
+    public async Task UpdateTaskEndTime_RealRtspPlaybackStopsAtUpdatedPcrDuration(bool extend, bool useRtp, bool fixedEnd)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         using var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -656,9 +735,10 @@ public class RecordingManagerTests : IDisposable
         var task = _store.Add(new RecordingTask
         {
             ChannelId = 1, ChannelName = "Loopback",
-            Url = $"rtsp://127.0.0.1:{port}/PLTV/1.smil?playseek={start.UtcDateTime:yyyyMMddHHmmss}-20991231235959",
+            Url = $"rtsp://127.0.0.1:{port}/PLTV/1.smil?playseek={start.UtcDateTime:yyyyMMddHHmmss}-{(fixedEnd ? start.AddSeconds(oldDuration).ToString("yyyyMMddHHmmss") : "20991231235959")}",
             TaskName = "loopback-playback", DisplayName = "loopback-playback",
-            IsLive = false, StartTime = start, EndTime = start.AddSeconds(oldDuration)
+            IsLive = false, StartTime = start, EndTime = start.AddSeconds(oldDuration),
+            AllowRtspPlaybackExtension = !fixedEnd
         });
         var sentPayloads = new List<byte[]>();
 
@@ -688,6 +768,11 @@ public class RecordingManagerTests : IDisposable
 
             await SendLoopbackPcrAndWaitAsync(stream, manager, task.Id, sentPayloads, 0, useRtp, deadline.Token);
             await SendLoopbackPcrAndWaitAsync(stream, manager, task.Id, sentPayloads, 90, useRtp, deadline.Token);
+            if (fixedEnd)
+            {
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    manager.UpdateTaskEndTimeAsync(task.Id, start.AddSeconds(oldDuration + 1), deadline.Token));
+            }
             var updated = await manager.UpdateTaskEndTimeAsync(task.Id, newEnd, deadline.Token);
             Assert.NotNull(updated);
             Assert.Equal(newEnd, updated.EndTime);
@@ -882,8 +967,11 @@ public class RecordingManagerTests : IDisposable
         }
     }
 
-    [Fact]
-    public async Task UpdateTaskEndTime_ExtensionBeforeCompletionIsUsedForFinalValidation()
+    [Theory]
+    [InlineData(60, 180, 30, RecordingStatus.Failed)]
+    [InlineData(43200, 150, 148.9, RecordingStatus.Completed)]
+    public async Task UpdateTaskEndTime_LatestEndIsUsedForFinalValidation(
+        int originalSeconds, int updatedSeconds, double pcrSeconds, RecordingStatus expectedStatus)
     {
         var directory = Directory.CreateTempSubdirectory("rtsp-finalize-updated-");
         var configuration = new ConfigurationService(directory.FullName);
@@ -896,23 +984,26 @@ public class RecordingManagerTests : IDisposable
         {
             ChannelId = 1, ChannelName = "Loopback", Url = "rtsp://host/play?starttime=old",
             TaskName = "finalize-updated", DisplayName = "finalize-updated", IsLive = false,
-            StartTime = start, EndTime = start.AddSeconds(60)
+            StartTime = start, EndTime = start.AddSeconds(originalSeconds)
         });
 
         try
         {
             Assert.True(await manager.TryStartTaskAsync(task, CancellationToken.None));
             await recordingService.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            var updated = await manager.UpdateTaskEndTimeAsync(task.Id, start.AddSeconds(180), CancellationToken.None);
+            var updated = await manager.UpdateTaskEndTimeAsync(task.Id, start.AddSeconds(updatedSeconds), CancellationToken.None);
             Assert.NotNull(updated);
-            recordingService.Result.TrySetResult(new RecordingResult { Success = true, BytesWritten = 188, PcrElapsedSeconds = 30 });
+            recordingService.Result.TrySetResult(new RecordingResult { Success = true, BytesWritten = 188, PcrElapsedSeconds = pcrSeconds });
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             await WaitForConditionAsync(() => !manager.IsActive(task.Id), deadline.Token);
 
             var finished = manager.GetTask(task.Id)!;
-            Assert.Equal(start.AddSeconds(180), finished.EndTime);
-            Assert.Equal(RecordingStatus.Failed, finished.Status);
-            Assert.Contains("录制时长不足", finished.ErrorMessage);
+            Assert.Equal(start.AddSeconds(updatedSeconds), finished.EndTime);
+            Assert.Equal(expectedStatus, finished.Status);
+            if (expectedStatus == RecordingStatus.Failed)
+                Assert.Contains("录制时长不足", finished.ErrorMessage);
+            else
+                Assert.Null(finished.ErrorMessage);
         }
         finally
         {

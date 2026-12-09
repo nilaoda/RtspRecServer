@@ -584,6 +584,11 @@ const TasksPage = () => {
       toast.error('结束时间必须大于开始时间')
       return
     }
+    if (task && normalizeStatus(task.status) === 'Recording' && task.canExtendRtspPlayback === false &&
+        editingEndTime.getTime() > new Date(task.endTime).getTime()) {
+      toast.error('该 RTSP 回放任务录制中只能缩短，不能延长')
+      return
+    }
 
     setSavingEndTime(true)
     try {
@@ -1642,7 +1647,9 @@ const TasksPage = () => {
                 const currentTask = tasks.find((item) => item.id === endTimeEditOpen.taskId)
                 return currentTask?.isHls && !currentTask.isLive
                   ? 'HLS 回放任务会按新的结束时间重建播放地址；开始录制后不能再修改。'
-                  : '直播录制中延长会继续写入当前文件，缩短会按新时间停止。'
+                  : currentTask && normalizeStatus(currentTask.status) === 'Recording' && currentTask.canExtendRtspPlayback === false
+                    ? '该 RTSP 回放任务录制中只能缩短结束时间，不能延长。'
+                    : '录制中延长会继续写入当前文件，缩短会按新时间停止。'
               })()}
             </DialogDescription>
           </DialogHeader>
@@ -1663,7 +1670,8 @@ const TasksPage = () => {
                     type="button"
                     variant="outline"
                     size="sm"
-                    disabled={savingEndTime}
+                    disabled={savingEndTime || tasks.some((task) => task.id === endTimeEditOpen.taskId &&
+                      normalizeStatus(task.status) === 'Recording' && task.canExtendRtspPlayback === false)}
                     onClick={() => addEndTimeMinutes(minutes)}
                   >
                     +{minutes < 60 ? `${minutes} 分钟` : `${minutes / 60} 小时`}

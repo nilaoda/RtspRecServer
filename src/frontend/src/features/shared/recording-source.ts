@@ -1,3 +1,6 @@
+export const isHuaweiRtspSource = (value: string): boolean =>
+  /^rtsp:\/\//i.test(value.trim()) && /\/(pltv|tvod)\//i.test(value)
+
 export const isDefinitelyLiveOnlySource = (value: string): boolean => {
   const url = value.trim()
   if (/^(rtp|udp):\/\//i.test(url)) return true

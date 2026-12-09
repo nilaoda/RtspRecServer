@@ -326,6 +326,8 @@ export type UpdateConfigPayload = {
   maxRecordingTasks?: number
   maxRecordingWriters?: number
   recordingTransport?: AppConfig['recordingTransport']
+  allowRtspPlaybackExtension?: boolean
+  preferRtspLiveRecording?: boolean
   writeRecordingLog?: boolean
   taskErrorLogMaxEntries?: number
   epg?: {

@@ -7,7 +7,7 @@ import { useAppContext } from '../../app/context'
 import { useNowGetter } from '../shared/now-context'
 import { formatChannelCodecSummary } from '../shared/channel-probe'
 import { toLocalIsoString } from '../shared/format'
-import { getRecordingSourceMode, isDefinitelyLiveOnlySource, isHlsSource } from '../shared/recording-source'
+import { getRecordingSourceMode, isDefinitelyLiveOnlySource, isHlsSource, isHuaweiRtspSource } from '../shared/recording-source'
 import { ChannelProtocolBadge } from '@/components/channel-protocol-badge'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -39,6 +39,7 @@ import {
 } from '@/components/ui/command'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { DateTimePicker } from '@/components/ui/date-time-picker'
+import { Switch } from '@/components/ui/switch'
 
 const taskSchema = z
   .object({
@@ -81,7 +82,7 @@ export default function TaskFormDialog({
   /** 回看模式：排除明确仅支持直播的频道，其他源仍需用户确认支持回看。 */
   lookbackOnly?: boolean
 }) {
-  const { channels, channelProfiles, createTask } = useAppContext()
+  const { channels, channelProfiles, createTask, appConfig } = useAppContext()
   const getNow = useNowGetter()
   const selectableChannels = useMemo(
     () => lookbackOnly ? channels.filter((channel) => !isDefinitelyLiveOnlySource(channel.url)) : channels,
@@ -105,6 +106,10 @@ export default function TaskFormDialog({
     })
   }, [selectableChannels])
   const [openCombobox, setOpenCombobox] = useState(false)
+  const [preferRtspLive, setPreferRtspLive] = useState(true)
+  const [allowRtspExtension, setAllowRtspExtension] = useState(true)
+  const defaultStartIsNow = useRef(false)
+  const optionsInitialized = useRef(false)
   const fromEpg = initialValues != null && entry == null
 
   const form = useForm<TaskFormValues>({
@@ -127,6 +132,10 @@ export default function TaskFormDialog({
   const selectedChannel = selectableChannels.find((channel) => String(channel.id) === channelId)
   const isLive = selectedChannel != null && getRecordingSourceMode(selectedChannel.url) === 'live'
   const hlsSource = selectedChannel != null && isHlsSource(selectedChannel.url)
+  const huaweiRtsp = selectedChannel != null && isHuaweiRtspSource(selectedChannel.url)
+  const rtspLiveOption = selectedChannel != null && /^rtsp:\/\//i.test(selectedChannel.url.trim()) &&
+    !/[?&](?:playseek|starttime|endtime)=/i.test(selectedChannel.url) &&
+    (huaweiRtsp ? preferRtspLive : appConfig?.preferRtspLiveRecording ?? true)
   const submitting = form.formState.isSubmitting
 
   // 仅在弹窗从关闭到打开的那次渲染重置表单。打开期间 initialValues/channels 等引用
@@ -142,8 +151,15 @@ export default function TaskFormDialog({
       return
     }
     wasOpenRef.current = true
+    optionsInitialized.current = appConfig != null
+    // 与表单 reset 同步，在每次打开时读取当时的全局默认值。
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setPreferRtspLive(appConfig?.preferRtspLiveRecording ?? true)
+    setAllowRtspExtension(appConfig?.allowRtspPlaybackExtension ?? true)
+    defaultStartIsNow.current = false
 
     if (initialValues) {
+      defaultStartIsNow.current = !fromEpg && initialValues.startTime == null
       const start = initialValues.startTime ?? new Date()
       const end = initialValues.endTime ?? new Date(start.getTime() + 30 * 60 * 1000)
       const startWithPadding = fromEpg
@@ -178,6 +194,7 @@ export default function TaskFormDialog({
     } catch {
       // 浏览器禁用存储或旧草稿损坏时，继续使用新任务默认值。
     }
+    defaultStartIsNow.current = !draft?.startTime
     const defaultStart = new Date()
     const defaultEnd = new Date(defaultStart.getTime() + 30 * 60 * 1000)
     let startTime = defaultStart
@@ -205,7 +222,17 @@ export default function TaskFormDialog({
       postPaddingMinutes: EPG_DEFAULT_PADDING_MINUTES,
       taskName: draft?.taskName ?? '',
     })
-  }, [open, initialValues, channels, selectableChannels, entry, fromEpg, lookbackOnly, form])
+  }, [open, initialValues, channels, selectableChannels, entry, fromEpg, lookbackOnly, form, appConfig])
+
+  useEffect(() => {
+    if (open && appConfig && !optionsInitialized.current) {
+      optionsInitialized.current = true
+      // 首次异步载入配置时初始化尚未可编辑的选项。
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setPreferRtspLive(appConfig.preferRtspLiveRecording)
+      setAllowRtspExtension(appConfig.allowRtspPlaybackExtension)
+    }
+  }, [open, appConfig])
 
   const updateEpgPadding = (nextPre: number, nextPost: number) => {
     if (!fromEpg) {
@@ -244,7 +271,7 @@ export default function TaskFormDialog({
     )
   }
 
-  const onSubmit = async (values: TaskFormValues) => {
+  const onSubmit = async (values: TaskFormValues, recordImmediately = false) => {
     if (lookbackOnly && !selectableChannels.some((channel) => String(channel.id) === values.channelId)) {
       form.setError('channelId', { message: '所选频道不可用于回看，请重新选择频道' })
       return
@@ -260,6 +287,9 @@ export default function TaskFormDialog({
       endTime: toLocalIsoString(values.endTime),
       taskName: values.taskName?.trim() || null,
       ...(lookbackOnly ? { isLookback: true } : {}),
+      ...(!lookbackOnly && (recordImmediately || (defaultStartIsNow.current && !values.startTimeManual))
+        ? { startImmediately: true } : {}),
+      ...(huaweiRtsp && appConfig ? { preferRtspLiveRecording: preferRtspLive, allowRtspPlaybackExtension: allowRtspExtension } : {}),
     }
     const created = await createTask(payload)
     if (created && !initialValues) {
@@ -278,7 +308,7 @@ export default function TaskFormDialog({
     const now = getNow()
     form.setValue('startTime', now, { shouldDirty: true })
     form.setValue('endTime', new Date(now.getTime() + minutes * 60 * 1000), { shouldDirty: true })
-    void form.handleSubmit(onSubmit)()
+    void form.handleSubmit((values) => onSubmit(values, true))()
   }
 
   return (
@@ -307,7 +337,7 @@ export default function TaskFormDialog({
           </DialogDescription>
         </DialogHeader>
         <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
+          <form onSubmit={(event) => void form.handleSubmit((values) => onSubmit(values))(event)} className="space-y-4">
             <FormField
               control={form.control}
               name="channelId"
@@ -405,6 +435,24 @@ export default function TaskFormDialog({
                 )
               }}
             />
+            {huaweiRtsp && (
+              <div className="space-y-3 rounded-md border p-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <label htmlFor="task-rtsp-live" className="text-sm font-medium">优先直接录制 RTSP 直播</label>
+                    <p className="text-xs text-muted-foreground">过去的开始时间仍使用回放；仅影响当前任务。</p>
+                  </div>
+                  <Switch id="task-rtsp-live" checked={preferRtspLive} disabled={!appConfig} onCheckedChange={setPreferRtspLive} />
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <label htmlFor="task-rtsp-extension" className="text-sm font-medium">允许延长录制中的 RTSP 回放</label>
+                    <p className="text-xs text-muted-foreground">开启会使用 2099 年结束时间；关闭后只能缩短。</p>
+                  </div>
+                  <Switch id="task-rtsp-extension" checked={allowRtspExtension} disabled={!appConfig} onCheckedChange={setAllowRtspExtension} />
+                </div>
+              </div>
+            )}
             {fromEpg && (
               <div className="grid grid-cols-2 gap-3 rounded-md border bg-muted/20 p-3">
                 <div className="space-y-1.5">
@@ -448,7 +496,7 @@ export default function TaskFormDialog({
                 </p>
               </div>
             )}
-            {entry === 'channel' && isLive && (
+            {entry === 'channel' && !lookbackOnly && (isLive || rtspLiveOption) && (
               <div className="flex flex-wrap gap-2">
                 <Button type="button" variant="outline" size="sm" disabled={submitting} onClick={() => recordNow(30)}>现在录 30 分钟</Button>
                 <Button type="button" variant="outline" size="sm" disabled={submitting} onClick={() => recordNow(60)}>现在录 1 小时</Button>

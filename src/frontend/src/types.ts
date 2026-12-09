@@ -20,6 +20,8 @@ export type AppConfig = {
   maxRecordingTasks: number
   maxRecordingWriters: number
   recordingTransport: 'MP2T/TCP' | 'MP2T/RTP/TCP'
+  allowRtspPlaybackExtension: boolean
+  preferRtspLiveRecording: boolean
   writeRecordingLog: boolean
   taskErrorLogMaxEntries: number
   epg: EpgConfig
@@ -70,6 +72,9 @@ export type CreateTaskPayload = {
   endTime: string
   taskName: string | null
   isLookback?: boolean
+  startImmediately?: boolean
+  preferRtspLiveRecording?: boolean
+  allowRtspPlaybackExtension?: boolean
 }
 
 export type RecordingTaskDto = {
@@ -81,6 +86,9 @@ export type RecordingTaskDto = {
   isLive: boolean
   isHls: boolean
   isLookback?: boolean // 旧服务端不会返回该字段
+  preferRtspLiveRecording?: boolean | null
+  allowRtspPlaybackExtension?: boolean | null
+  canExtendRtspPlayback?: boolean | null
   startTime: string
   endTime: string
   status: RecordingStatus

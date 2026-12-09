@@ -43,6 +43,18 @@ public class RecordingUrlBuilderTests
     }
 
     [Fact]
+    public void Build_HuaweiFixedEnd_UsesPlatformTimeAndPreservesFragment()
+    {
+        var start = new DateTimeOffset(2026, 1, 1, 19, 4, 5, TimeSpan.Zero);
+        var task = CreateTask("rtsp://host/PLTV/1.smil?token=abc#fragment", start, start.AddMinutes(30));
+
+        Assert.Equal("rtsp://host/PLTV/1.smil?token=abc&playseek=20260102030405-20260102033405#fragment",
+            RecordingUrlBuilder.Build(task, Tz, allowExtension: false));
+        Assert.Equal("rtsp://host/PLTV/1.smil?endtime=custom",
+            RecordingUrlBuilder.Build(CreateTask("rtsp://host/PLTV/1.smil?endtime=custom"), Tz, false));
+    }
+
+    [Fact]
     public void Build_Tvod_AppendsOpenEndedLocalPlayseek()
     {
         var start = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.FromHours(8));

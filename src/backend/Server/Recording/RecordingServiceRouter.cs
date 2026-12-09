@@ -59,6 +59,12 @@ internal sealed class RecordingServiceRouter : IRecordingService
                     task, outputPath, targetDuration, recordingTransport, onProgress, cancellationToken, output);
             }
 
+            if (LiveSourceClassifier.IsRtsp(task.Url))
+            {
+                return _rtspRecordingService.RecordAsync(
+                    task, outputPath, targetDuration, recordingTransport, onProgress, cancellationToken, output);
+            }
+
             return Task.FromResult(new RecordingResult
             {
                 Success = false,

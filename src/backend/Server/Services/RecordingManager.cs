@@ -104,7 +104,9 @@ public sealed class RecordingManager
             StartTime = original.StartTime,
             EndTime = original.EndTime,
             TaskName = original.DisplayName,
-            IsLookback = original.IsLookback
+            IsLookback = original.IsLookback,
+            PreferRtspLiveRecording = original.PreferRtspLiveRecording,
+            AllowRtspPlaybackExtension = original.AllowRtspPlaybackExtension
         }, id, null, cancellationToken);
     }
 
@@ -131,11 +133,23 @@ public sealed class RecordingManager
             throw new InvalidOperationException("频道不存在");
         }
 
+        var now = DateTimeOffset.UtcNow;
+        var config = _configurationService.GetAppConfig();
+        var isRtsp = LiveSourceClassifier.IsRtsp(channel.Url);
+        var rtspSourceUrl = isRtsp && !RecordingUrlBuilder.HasPlaybackParameters(channel.Url) ? channel.Url : null;
+        var preferRtspLive = request.PreferRtspLiveRecording ?? config.PreferRtspLiveRecording;
+        var allowRtspExtension = request.AllowRtspPlaybackExtension ?? config.AllowRtspPlaybackExtension;
+        if (request.StartImmediately && rtspSourceUrl is not null && !request.IsLookback)
+        {
+            var duration = request.EndTime - request.StartTime;
+            request = request with { StartTime = now, EndTime = now + duration };
+        }
         var isHls = LiveSourceClassifier.IsHls(channel.Url);
         var isHlsCatchup = isHls &&
             (request.IsLookback || LiveSourceClassifier.IsHlsCatchup(channel.Url) ||
-             request.StartTime < DateTimeOffset.UtcNow.AddMinutes(-1));
-        var isLive = !isHlsCatchup && LiveSourceClassifier.IsLive(channel.Url);
+             request.StartTime < now.AddMinutes(-1));
+        var rtspLive = rtspSourceUrl is not null && preferRtspLive && !request.IsLookback && request.StartTime >= now;
+        var isLive = rtspLive || (!isHlsCatchup && LiveSourceClassifier.IsLive(channel.Url));
 
         // 文件名和播放时间统一使用配置的业务时区（默认 Asia/Shanghai），
         // 避免服务端容器为 UTC 时，文件名/playseek 与界面时间相差 8 小时。
@@ -155,6 +169,9 @@ public sealed class RecordingManager
             IsLive = isLive,
             IsHls = isHls,
             IsLookback = request.IsLookback,
+            RtspSourceUrl = rtspSourceUrl,
+            PreferRtspLiveRecording = isRtsp ? preferRtspLive : null,
+            AllowRtspPlaybackExtension = isRtsp ? allowRtspExtension : null,
             StartTime = request.StartTime,
             EndTime = request.EndTime,
             Status = RecordingStatus.Pending,
@@ -176,7 +193,7 @@ public sealed class RecordingManager
         else if (!isLive && !isHls)
         {
             var playbackTimeZone = _configurationService.GetPlaybackTimeZone(channel.Url);
-            playbackUrl = RecordingUrlBuilder.Build(task, playbackTimeZone);
+            playbackUrl = RecordingUrlBuilder.Build(task, playbackTimeZone, allowRtspExtension);
         }
 
         var prepared = task with { Url = playbackUrl };
@@ -200,7 +217,9 @@ public sealed class RecordingManager
                 {
                     throw new InvalidOperationException("原任务的回看状态已变化，请重新重试");
                 }
-                if (!original.IsLookback && (original.IsLive || isLive) && request.EndTime <= DateTimeOffset.UtcNow)
+                if (!original.IsLookback &&
+                    ((original.IsLive && !LiveSourceClassifier.IsRtsp(original.Url)) || isLive) &&
+                    request.EndTime <= DateTimeOffset.UtcNow)
                 {
                     throw new InvalidOperationException("原直播时段已结束，请选择新的录制时间");
                 }
@@ -481,6 +500,24 @@ public sealed class RecordingManager
         return updated;
     }
 
+    private RecordingTask RebuildPendingRtspTask(RecordingTask task, DateTimeOffset now)
+    {
+        var source = task.RtspSourceUrl!;
+        var isLive = task.PreferRtspLiveRecording == true && !task.IsLookback && task.StartTime >= now;
+        var name = string.IsNullOrWhiteSpace(task.DisplayName) ? (isLive ? "Live" : "Playback") : task.DisplayName;
+        var updated = task with
+        {
+            IsLive = isLive,
+            Url = source,
+            TaskName = BuildTaskName(name, task.ChannelName, isLive, task.StartTime, task.EndTime, _configurationService.GetTimeZone())
+        };
+        return isLive ? updated : updated with
+        {
+            Url = RecordingUrlBuilder.Build(updated, _configurationService.GetPlaybackTimeZone(source),
+                task.AllowRtspPlaybackExtension != false)
+        };
+    }
+
     private (RecordingTask? Task, RecordingSession? Session) ChangeTaskTime(
         long id,
         DateTimeOffset startTime,
@@ -526,6 +563,10 @@ public sealed class RecordingManager
                     ? (markAutoOverride || current.AutoRecOverride)
                     : current.AutoRecOverride
             };
+            if (current.RtspSourceUrl is not null)
+            {
+                return RebuildPendingRtspTask(next, DateTimeOffset.UtcNow);
+            }
             if (current.IsLive)
             {
                 return next;
@@ -536,7 +577,7 @@ public sealed class RecordingManager
             {
                 Url = current.IsHls
                     ? HlsUrlBuilder.Build(next, playbackTimeZone)
-                    : RecordingUrlBuilder.Rebuild(next, playbackTimeZone)
+                    : RecordingUrlBuilder.Rebuild(next, playbackTimeZone, next.AllowRtspPlaybackExtension != false)
             };
         });
 
@@ -652,12 +693,10 @@ public sealed class RecordingManager
                 throw new InvalidOperationException("HLS 回放任务开始后无法修改结束时间");
             }
 
-            if (!current.IsLive &&
-                !current.IsHls &&
-                current.Status == RecordingStatus.Recording &&
-                !RecordingUrlBuilder.IsOpenEnded(current.Url))
+            if (!current.IsLive && !current.IsHls && current.Status == RecordingStatus.Recording &&
+                endTime > current.EndTime && CanExtendRtspPlayback(current) == false)
             {
-                throw new InvalidOperationException("该回放任务使用固定结束时间，开始录制后无法修改；请重新创建任务");
+                throw new InvalidOperationException("该 RTSP 回放任务未允许延长或使用固定结束时间，录制中只能缩短");
             }
 
             var next = current with
@@ -667,6 +706,10 @@ public sealed class RecordingManager
                     ? (markAutoOverride || current.AutoRecOverride)
                     : current.AutoRecOverride
             };
+            if (current.Status == RecordingStatus.Pending && current.RtspSourceUrl is not null)
+            {
+                return RebuildPendingRtspTask(next, DateTimeOffset.UtcNow);
+            }
             // 回放任务在待录制阶段重建 URL；HLS 回放使用 starttime/endtime，RTSP 回放使用 playseek/starttime。
             if (!current.IsLive && current.Status == RecordingStatus.Pending)
             {
@@ -675,7 +718,7 @@ public sealed class RecordingManager
                 {
                     Url = current.IsHls
                         ? HlsUrlBuilder.Build(next, playbackTimeZone)
-                        : RecordingUrlBuilder.Rebuild(next, playbackTimeZone)
+                        : RecordingUrlBuilder.Rebuild(next, playbackTimeZone, next.AllowRtspPlaybackExtension != false)
                 };
             }
 
@@ -793,8 +836,37 @@ public sealed class RecordingManager
         }
     }
 
+    internal async Task<RecordingTask?> PreparePendingRtspTaskAsync(long id, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        RecordingTask? current;
+        RecordingTask? updated = null;
+        lock (_taskTransitionLock)
+        {
+            current = _taskStore.GetById(id);
+            if (current is { Status: RecordingStatus.Pending, IsLive: true, RtspSourceUrl: not null } &&
+                now > current.StartTime.AddSeconds(1))
+            {
+                updated = _taskStore.TryUpdate(id, task => task.Status == RecordingStatus.Pending && task.IsLive
+                    ? RebuildPendingRtspTask(task, now)
+                    : null);
+                current = updated ?? _taskStore.GetById(id);
+            }
+        }
+        if (updated is not null)
+        {
+            await _notifier.NotifyTaskUpdateAsync(ToDto(updated), cancellationToken);
+        }
+        return current;
+    }
+
     public async Task<bool> TryStartTaskAsync(RecordingTask task, CancellationToken cancellationToken, AppConfig? config = null)
     {
+        var prepared = await PreparePendingRtspTaskAsync(task.Id, DateTimeOffset.UtcNow, cancellationToken);
+        if (prepared is null || (task.IsLive && !prepared.IsLive && GetTimeWaitReason(prepared, DateTimeOffset.UtcNow) is not null))
+        {
+            return false;
+        }
+        task = prepared;
         config ??= _configurationService.GetAppConfig();
         RecordingTask? started = null;
         RecordingTask? unsupportedLookbackFailure = null;
@@ -895,7 +967,7 @@ public sealed class RecordingManager
                 started = updated;
                 var sessionStopAtWallClock = ShouldStopAtWallClock(started, DateTimeOffset.UtcNow);
                 var sessionStopByPlaybackDuration = !started.IsLive && !started.IsHls &&
-                    !sessionStopAtWallClock && RecordingUrlBuilder.IsOpenEnded(started.Url);
+                    !sessionStopAtWallClock;
                 session = new RecordingSession(
                     started.Id, outputPath!, started.IsLive, sessionStopAtWallClock, sessionStopByPlaybackDuration,
                     started.StartTime, started.StartedAt ?? DateTimeOffset.UtcNow, started.EndTime, sourceKey);
@@ -1181,6 +1253,11 @@ public sealed class RecordingManager
             : null;
     }
 
+    internal static bool? CanExtendRtspPlayback(RecordingTask task) =>
+        !task.IsLive && !task.IsHls && LiveSourceClassifier.IsRtsp(task.Url)
+            ? task.AllowRtspPlaybackExtension != false && RecordingUrlBuilder.IsOpenEnded(task.Url)
+            : null;
+
     private static bool ShouldStopAtWallClock(RecordingTask task, DateTimeOffset now)
     {
         if (task.IsLive)
@@ -1325,6 +1402,9 @@ public sealed class RecordingManager
             IsLive = task.IsLive,
             IsHls = task.IsHls,
             IsLookback = task.IsLookback,
+            PreferRtspLiveRecording = task.PreferRtspLiveRecording,
+            AllowRtspPlaybackExtension = task.AllowRtspPlaybackExtension,
+            CanExtendRtspPlayback = CanExtendRtspPlayback(task),
             StartTime = task.StartTime,
             EndTime = task.EndTime,
             Status = task.Status,

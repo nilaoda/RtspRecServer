@@ -207,6 +207,30 @@ public class ConfigurationServiceTests
     }
 
     [Fact]
+    public void RtspOptions_DefaultForLegacyConfigAndPersistFalse()
+    {
+        var directory = CreateTempDirectory();
+        try
+        {
+            File.WriteAllText(Path.Combine(directory, "recsettings.json"), "{\"maxRecordingTasks\":2}");
+            var service = new ConfigurationService(directory);
+            Assert.True(service.GetAppConfig().PreferRtspLiveRecording);
+            Assert.True(service.GetAppConfig().AllowRtspPlaybackExtension);
+            service.UpdateAppConfig(new AppConfigUpdateRequest
+            {
+                PreferRtspLiveRecording = false, AllowRtspPlaybackExtension = false
+            });
+            var reloaded = new ConfigurationService(directory);
+            Assert.False(reloaded.GetAppConfigView().PreferRtspLiveRecording);
+            Assert.False(reloaded.GetAppConfigView().AllowRtspPlaybackExtension);
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
     public void UpdateAppConfig_PersistsRecordingLogSwitch()
     {
         var directory = CreateTempDirectory();

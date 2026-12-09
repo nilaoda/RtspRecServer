@@ -28,7 +28,7 @@ public sealed class RtspRecordingService : IRecordingService
         string recordingTransport,
         Action<RecordingProgress> onProgress,
         CancellationToken cancellationToken,
-        Stream? output = null) => RunAsync(task, outputPath, targetDuration, recordingTransport, onProgress, cancellationToken, output, live: false);
+        Stream? output = null) => RunAsync(task, outputPath, targetDuration, recordingTransport, onProgress, cancellationToken, output, live: task.IsLive);
 
     internal Task<RecordingResult> ForwardAsync(RecordingTask task, string transport, Stream output, CancellationToken cancellationToken) =>
         RunAsync(task, string.Empty, null, transport, null, cancellationToken, output, live: true);

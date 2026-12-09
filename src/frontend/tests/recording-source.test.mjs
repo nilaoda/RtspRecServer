@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { matchRecordingChannel } from '../src/features/epg/lib/recording.ts'
-import { isDefinitelyLiveOnlySource } from '../src/features/shared/recording-source.ts'
+import { isDefinitelyLiveOnlySource, isHuaweiRtspSource } from '../src/features/shared/recording-source.ts'
 
 const liveOnlySources = [
   ' \tRtP://239.1.1.1:1234 \n',
@@ -27,6 +27,14 @@ const otherSources = [
   'not a url',
   '',
 ]
+
+test('task RTSP options apply only to Huawei RTSP sources', () => {
+  assert.equal(isHuaweiRtspSource(' RTSP://host/pLtV/channel '), true)
+  assert.equal(isHuaweiRtspSource('rtsp://host/TVOD/channel'), true)
+  for (const source of ['rtsp://host/live', 'https://host/PLTV/channel.m3u8', 'udp://host/PLTV/channel', 'rtp://host/TVOD/channel']) {
+    assert.equal(isHuaweiRtspSource(source), false, source)
+  }
+})
 
 test('only definite live sources are excluded from catch-up', () => {
   for (const [expected, sources] of [[true, liveOnlySources], [false, otherSources]]) {
