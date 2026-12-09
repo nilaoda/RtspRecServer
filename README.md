@@ -87,6 +87,7 @@
     "recordPath": "./records", // 录像保存路径
     "maxRecordingTasks": 5,    // 最大并发收流数，默认 5，同源直播共用一条连接
     "maxRecordingWriters": 0,  // 最大同时写盘任务数，0 自动取 2 和收流上限中的较大值
+    "hlsPlaybackConcurrency": 2, // 每个 HLS 回放任务的分片并发数，范围 1-8
     "recordingTransport": "MP2T/TCP", // RTSP 录制封装方式
     "preferRtspLiveRecording": true, // 优先直接录制 RTSP 直播
     "allowRtspPlaybackExtension": true, // 允许延长录制中的 RTSP 回放
@@ -105,6 +106,8 @@
 `timeZone` 使用 IANA 名称（如 `Asia/Shanghai`），用于文件名和定时规则窗口；请与使用地区/浏览器时区保持一致。
 
 `huaweiTimeOffsetHours` 和 `zteTimeOffsetHours` 用于 HLS/RTSP 回放 URL 的时间参数，单位为小时，默认分别为 `+8` 和 `0`（UTC）。路径含 `/PLTV/` 或 `/TVOD/` 的源按华为处理，其余 HLS/RTSP 源按中兴处理。该偏移不影响直播任务、任务调度或录像文件名。
+
+`hlsPlaybackConcurrency` 控制每个 HLS 回放任务同时下载的分片数，默认 2，设为 1 使用顺序下载；直播不受影响。多个回放任务的连接数会累加，实际速度取决于服务端限制。每个预取分片最多占用 64 MiB 临时空间，临时文件位于录像目录。
 
 认证相关字段（`useAuth`、`username`、`password`）建议在设置页修改；密码不会回显。`epg` 用于配置 XMLTV 地址、每日更新时间和频道缓存时长。
 

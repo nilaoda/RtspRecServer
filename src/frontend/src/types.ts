@@ -19,6 +19,7 @@ export type AppConfig = {
   hasPassword: boolean
   maxRecordingTasks: number
   maxRecordingWriters: number
+  hlsPlaybackConcurrency: number
   recordingTransport: 'MP2T/TCP' | 'MP2T/RTP/TCP'
   allowRtspPlaybackExtension: boolean
   preferRtspLiveRecording: boolean

@@ -52,6 +52,7 @@ const settingsSchema = z
     password: z.string(),
     maxRecordingTasks: z.coerce.number().int('必须是整数').min(1, '最大并发收流数必须大于 0'),
     maxRecordingWriters: z.coerce.number().int('必须是整数').min(0, '最大同时写盘任务数不能小于 0'),
+    hlsPlaybackConcurrency: z.coerce.number().int('必须是整数').min(1, '范围 1-8').max(8, '范围 1-8'),
     recordingTransport: z.enum(['MP2T/TCP', 'MP2T/RTP/TCP']),
     allowRtspPlaybackExtension: z.boolean(),
     preferRtspLiveRecording: z.boolean(),
@@ -104,6 +105,7 @@ const SettingsPage = () => {
     password: '',
     maxRecordingTasks: appConfig?.maxRecordingTasks ?? 5,
     maxRecordingWriters: appConfig?.maxRecordingWriters ?? 0,
+    hlsPlaybackConcurrency: appConfig?.hlsPlaybackConcurrency ?? 2,
     recordingTransport: appConfig?.recordingTransport ?? 'MP2T/TCP',
     allowRtspPlaybackExtension: appConfig?.allowRtspPlaybackExtension ?? true,
     preferRtspLiveRecording: appConfig?.preferRtspLiveRecording ?? true,
@@ -145,6 +147,7 @@ const SettingsPage = () => {
         password: values.password ? values.password : null,
         maxRecordingTasks: values.maxRecordingTasks,
         maxRecordingWriters: values.maxRecordingWriters,
+        hlsPlaybackConcurrency: values.hlsPlaybackConcurrency,
         recordingTransport: values.recordingTransport,
         allowRtspPlaybackExtension: values.allowRtspPlaybackExtension,
         preferRtspLiveRecording: values.preferRtspLiveRecording,
@@ -406,6 +409,20 @@ const SettingsPage = () => {
                         <Input type="number" min={0} {...field} />
                       </FormControl>
                       <FormDescription>填 0 自动取 2 和收流上限两者中的较大值。</FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name="hlsPlaybackConcurrency"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>HLS 回放分片并发数</FormLabel>
+                      <FormControl>
+                        <Input type="number" min={1} max={8} {...field} />
+                      </FormControl>
+                      <FormDescription>每个回放任务同时下载的分片数；设为 1 时顺序下载。</FormDescription>
                       <FormMessage />
                     </FormItem>
                   )}

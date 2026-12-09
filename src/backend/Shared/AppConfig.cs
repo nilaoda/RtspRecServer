@@ -18,6 +18,7 @@ public sealed record AppConfig
     public string Password { get; init; } = "admin";
     public int MaxRecordingTasks { get; init; } = 5;
     public int MaxRecordingWriters { get; init; }
+    public int HlsPlaybackConcurrency { get; init; } = 2;
     public string RecordingTransport { get; init; } = "MP2T/TCP";
     public bool AllowRtspPlaybackExtension { get; init; } = true;
     public bool PreferRtspLiveRecording { get; init; } = true;
@@ -56,6 +57,7 @@ public sealed record AppConfigUpdateRequest
     public string? Password { get; init; }
     public int? MaxRecordingTasks { get; init; }
     public int? MaxRecordingWriters { get; init; }
+    public int? HlsPlaybackConcurrency { get; init; }
     public string? RecordingTransport { get; init; }
     public bool? AllowRtspPlaybackExtension { get; init; }
     public bool? PreferRtspLiveRecording { get; init; }
@@ -79,6 +81,7 @@ public sealed record AppConfigView
     public bool HasPassword { get; init; }
     public int MaxRecordingTasks { get; init; }
     public int MaxRecordingWriters { get; init; }
+    public int HlsPlaybackConcurrency { get; init; }
     public string RecordingTransport { get; init; } = string.Empty;
     public bool AllowRtspPlaybackExtension { get; init; }
     public bool PreferRtspLiveRecording { get; init; }

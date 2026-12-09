@@ -1,8 +1,10 @@
 using System.Buffers;
 using System.Globalization;
 using System.Net;
+using System.Threading.Channels;
 using Serilog;
 using RtspRecServer.Server.Recording.TsAnalysis;
+using RtspRecServer.Server.Services;
 using RtspRecServer.Shared;
 
 namespace RtspRecServer.Server.Recording;
@@ -20,6 +22,12 @@ public sealed class HlsRecordingService : IRecordingService
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(120);
     private static readonly TimeSpan PreambleDecisionTimeout = TimeSpan.FromSeconds(2);
     private static readonly HttpClient HttpClient = CreateHttpClient();
+    private readonly ConfigurationService? _configurationService;
+
+    public HlsRecordingService(ConfigurationService? configurationService = null)
+    {
+        _configurationService = configurationService;
+    }
 
     public async Task<RecordingResult> RecordAsync(
         RecordingTask task,
@@ -94,6 +102,13 @@ public sealed class HlsRecordingService : IRecordingService
             long? lastCopiedSequence = null;
             long? lastCopiedDiscontinuitySequence = null;
             var psiNormalizer = new HlsPsiPrefixNormalizer();
+            var concurrency = task.IsLive ? 1 : _configurationService?.GetAppConfig().HlsPlaybackConcurrency ?? 2;
+            var prefetchDirectory = Path.GetDirectoryName(outputPath);
+            if (string.IsNullOrEmpty(prefetchDirectory) || !Directory.Exists(prefetchDirectory))
+            {
+                prefetchDirectory = Path.GetTempPath();
+            }
+            await using var prefetcher = new SegmentPrefetcher(prefetchDirectory, cancellationToken);
 
             while (true)
             {
@@ -106,11 +121,19 @@ public sealed class HlsRecordingService : IRecordingService
                     nextSequence = playlist.MediaSequence;
                 }
 
-                foreach (var segment in playlist.Segments
-                             .Where(segment => segment.Sequence >= nextSequence)
-                             .OrderBy(segment => segment.Sequence))
+                var segments = playlist.Segments
+                    .Where(segment => segment.Sequence >= nextSequence)
+                    .OrderBy(segment => segment.Sequence)
+                    .ToArray();
+                for (var index = 0; index < segments.Length; index++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    var segment = segments[index];
+                    for (var ahead = index + 1; ahead < Math.Min(segments.Length, index + concurrency); ahead++)
+                    {
+                        prefetcher.Start(segments[ahead]);
+                    }
+                    var prefetchedSource = prefetcher.Take(segment.Sequence);
                     var canRepairBoundary = lastCopiedSequence is { } previousSequence &&
                                             segment.Sequence == previousSequence + 1 &&
                                             !segment.DiscontinuityBefore &&
@@ -125,7 +148,7 @@ public sealed class HlsRecordingService : IRecordingService
                     }
                     var copy = await CopySegmentWithRetryAsync(
                         segment.Uri, sink!, analysis, psiNormalizer, segment.Sequence,
-                        canRepairBoundary, validateTs: firstSegment,
+                        canRepairBoundary, validateTs: firstSegment, prefetchedSource,
                         data =>
                         {
                             bytesWritten += data.Length;
@@ -188,6 +211,7 @@ public sealed class HlsRecordingService : IRecordingService
         long sequence,
         bool allowBoundaryRepair,
         bool validateTs,
+        Stream? prefetchedSource,
         Action<ReadOnlyMemory<byte>> onBytesWritten,
         CancellationToken cancellationToken)
     {
@@ -232,9 +256,11 @@ public sealed class HlsRecordingService : IRecordingService
 
             try
             {
-                using var response = await HttpClient.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-                response.EnsureSuccessStatusCode();
-                await using var source = await response.Content.ReadAsStreamAsync(cancellationToken);
+                using var response = prefetchedSource is null
+                    ? await HttpClient.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                    : null;
+                response?.EnsureSuccessStatusCode();
+                await using var source = prefetchedSource ?? await response!.Content.ReadAsStreamAsync(cancellationToken);
                 psiNormalizer.BeginSegment(sequence, allowBoundaryRepair);
                 repairerStarted = true;
 
@@ -410,6 +436,7 @@ public sealed class HlsRecordingService : IRecordingService
                     psiNormalizer.AbortSegment();
                 }
                 lastError = ex;
+                prefetchedSource = null;
                 if (writeAttempted)
                 {
                     return new SegmentCopyResult(false, $"HLS 分片下载中断: {ex.Message}", written);
@@ -727,6 +754,171 @@ public sealed class HlsRecordingService : IRecordingService
         {
             Directory.CreateDirectory(directory);
         }
+    }
+
+    private sealed class SegmentPrefetcher(string directory, CancellationToken cancellationToken) : IAsyncDisposable
+    {
+        private readonly Dictionary<long, PrefetchedSegment> _pending = new();
+
+        public void Start(HlsSegment segment)
+        {
+            if (!_pending.ContainsKey(segment.Sequence))
+                _pending.Add(segment.Sequence, new PrefetchedSegment(segment.Uri, directory, cancellationToken));
+        }
+
+        public Stream? Take(long sequence)
+        {
+            if (!_pending.Remove(sequence, out var source)) return null;
+            source.Activate();
+            return source;
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            foreach (var source in _pending.Values) await source.DisposeAsync();
+            _pending.Clear();
+        }
+    }
+
+    private sealed class PrefetchedSegment : Stream
+    {
+        private const int ChunkBytes = 4 * 1024 * 1024;
+        private const int MaxChunks = 16;
+        private readonly Channel<string> _chunks = Channel.CreateBounded<string>(MaxChunks);
+        private readonly SemaphoreSlim _slots = new(MaxChunks);
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _paths = new();
+        private readonly CancellationTokenSource _stop;
+        private readonly Task _download;
+        private readonly TaskCompletionSource _active = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private FileStream? _current;
+        private string? _currentPath;
+        private int _disposed;
+
+        public PrefetchedSegment(Uri uri, string directory, CancellationToken cancellationToken)
+        {
+            _stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            _download = DownloadAsync(uri, directory, _stop.Token);
+        }
+
+        public void Activate() => _active.TrySetResult();
+
+        private async Task DownloadAsync(Uri uri, string directory, CancellationToken cancellationToken)
+        {
+            Exception? error = null;
+            var buffer = ArrayPool<byte>.Shared.Rent(ChunkBytes);
+            var readBuffer = ArrayPool<byte>.Shared.Rent(CopyBufferBytes);
+            Task<int>? pendingRead = null;
+            try
+            {
+                using var response = await HttpClient.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+                response.EnsureSuccessStatusCode();
+                await using var input = await response.Content.ReadAsStreamAsync(cancellationToken);
+                while (true)
+                {
+                    await _slots.WaitAsync(cancellationToken);
+                    var length = 0;
+                    Exception? readError = null;
+                    try
+                    {
+                        while (length < ChunkBytes)
+                        {
+                            pendingRead ??= input.ReadAsync(readBuffer.AsMemory(0, Math.Min(CopyBufferBytes, ChunkBytes - length)), cancellationToken).AsTask();
+                            if (length > 0 && await Task.WhenAny(pendingRead, _active.Task) != pendingRead) break;
+                            var read = await pendingRead;
+                            pendingRead = null;
+                            if (read == 0) break;
+                            readBuffer.AsSpan(0, read).CopyTo(buffer.AsSpan(length));
+                            length += read;
+                            if (_active.Task.IsCompleted) break;
+                        }
+                    }
+                    catch (Exception ex) { readError = ex; }
+                    if (length == 0)
+                    {
+                        _slots.Release();
+                        if (readError is not null) throw readError;
+                        break;
+                    }
+                    var path = Path.Combine(directory, $".hls-prefetch-{Guid.NewGuid():N}.tmp");
+                    _paths.TryAdd(path, 0);
+                    await using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, CopyBufferBytes, FileOptions.Asynchronous))
+                        await file.WriteAsync(buffer.AsMemory(0, length), cancellationToken);
+                    await _chunks.Writer.WriteAsync(path, cancellationToken);
+                    if (readError is not null) throw readError;
+                }
+            }
+            catch (Exception ex)
+            {
+                error = ex;
+                _stop.Cancel();
+            }
+            finally
+            {
+                if (pendingRead is not null)
+                {
+                    try { await pendingRead; }
+                    catch (Exception) { }
+                }
+                ArrayPool<byte>.Shared.Return(readBuffer);
+                ArrayPool<byte>.Shared.Return(buffer);
+                _chunks.Writer.TryComplete(error);
+            }
+        }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (buffer.IsEmpty) return 0;
+            while (true)
+            {
+                if (_current is not null)
+                {
+                    var read = await _current.ReadAsync(buffer, cancellationToken);
+                    if (read > 0) return read;
+                    await _current.DisposeAsync();
+                    _current = null;
+                    Delete(_currentPath!);
+                    _currentPath = null;
+                    _slots.Release();
+                }
+                if (!await _chunks.Reader.WaitToReadAsync(cancellationToken)) return 0;
+                if (!_chunks.Reader.TryRead(out var path)) continue;
+                _currentPath = path;
+                _current = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, CopyBufferBytes, FileOptions.Asynchronous);
+            }
+        }
+
+        private void Delete(string path)
+        {
+            if (!_paths.TryRemove(path, out _)) return;
+            try { File.Delete(path); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Log.Warning(ex, "清理 HLS 分片缓存失败: {Path}", path);
+            }
+        }
+
+        public override async ValueTask DisposeAsync()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            _stop.Cancel();
+            await _download;
+            if (_current is not null) await _current.DisposeAsync();
+            foreach (var path in _paths.Keys) Delete(path);
+            _slots.Dispose();
+            _stop.Dispose();
+            GC.SuppressFinalize(this);
+        }
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() => throw new NotSupportedException();
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
     private sealed record SegmentCopyResult(bool Success, string? Error, long BytesWritten);

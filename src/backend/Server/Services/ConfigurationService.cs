@@ -135,6 +135,12 @@ public sealed class ConfigurationService
                 throw new InvalidOperationException("最大同时写盘任务数不能小于 0");
             }
 
+            var hlsPlaybackConcurrency = request.HlsPlaybackConcurrency ?? current.HlsPlaybackConcurrency;
+            if (hlsPlaybackConcurrency is < 1 or > 8)
+            {
+                throw new InvalidOperationException("HLS 回放分片并发数必须在 1-8 之间");
+            }
+
             var taskErrorLogMaxEntries = request.TaskErrorLogMaxEntries ?? current.TaskErrorLogMaxEntries;
             if (taskErrorLogMaxEntries is < 100 or > 50_000)
             {
@@ -192,6 +198,7 @@ public sealed class ConfigurationService
                 Password = password,
                 MaxRecordingTasks = maxRecordingTasks,
                 MaxRecordingWriters = maxRecordingWriters,
+                HlsPlaybackConcurrency = hlsPlaybackConcurrency,
                 RecordingTransport = transport,
                 AllowRtspPlaybackExtension = request.AllowRtspPlaybackExtension ?? current.AllowRtspPlaybackExtension,
                 PreferRtspLiveRecording = request.PreferRtspLiveRecording ?? current.PreferRtspLiveRecording,
@@ -229,6 +236,7 @@ public sealed class ConfigurationService
             HasPassword = !string.IsNullOrEmpty(config.Password),
             MaxRecordingTasks = config.MaxRecordingTasks,
             MaxRecordingWriters = config.MaxRecordingWriters,
+            HlsPlaybackConcurrency = config.HlsPlaybackConcurrency,
             RecordingTransport = config.RecordingTransport,
             AllowRtspPlaybackExtension = config.AllowRtspPlaybackExtension,
             PreferRtspLiveRecording = config.PreferRtspLiveRecording,
@@ -719,6 +727,10 @@ public sealed class ConfigurationService
         if (config.MaxRecordingWriters < 0)
         {
             config = config with { MaxRecordingWriters = 0 };
+        }
+        if (config.HlsPlaybackConcurrency is < 1 or > 8)
+        {
+            config = config with { HlsPlaybackConcurrency = 2 };
         }
         if (config.TaskErrorLogMaxEntries is < 100 or > 50_000)
         {

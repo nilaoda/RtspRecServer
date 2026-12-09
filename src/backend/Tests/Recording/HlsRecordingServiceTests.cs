@@ -52,6 +52,145 @@ public class HlsRecordingServiceTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RecordAsync_PrefetchesConcurrentlyAndWritesInOrder(bool failFirstPrefetch)
+    {
+        var directory = Directory.CreateTempSubdirectory("hls-concurrent-");
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondCompleted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = CreateTsPayload(4, 0x11);
+        var second = CreateTsPayload(4, 0x22);
+        var playlist = Utf8("#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:1\n#EXTINF:6,\nfirst.ts\n#EXTINF:6,\nsecond.ts\n#EXT-X-ENDLIST\n");
+        var requests = new List<Task>();
+        var secondRequests = 0;
+        var server = Task.Run(async () =>
+        {
+            for (var i = 0; i < (failFirstPrefetch ? 4 : 3); i++)
+            {
+                var client = await listener.AcceptTcpClientAsync(deadline.Token);
+                requests.Add(Task.Run(async () =>
+                {
+                    using (client)
+                    await using (var stream = client.GetStream())
+                    {
+                        var request = await ReadRequestHeadersAsync(stream, deadline.Token);
+                        var path = request.Split(' ')[1];
+                        var body = path == "/media.m3u8" ? playlist : path == "/first.ts" ? first : second;
+                        if (path == "/first.ts")
+                        {
+                            firstStarted.TrySetResult();
+                            await secondCompleted.Task.WaitAsync(deadline.Token);
+                        }
+                        else if (path == "/second.ts")
+                        {
+                            var requestNumber = Interlocked.Increment(ref secondRequests);
+                            await firstStarted.Task.WaitAsync(deadline.Token);
+                            if (failFirstPrefetch && requestNumber == 1)
+                            {
+                                await stream.WriteAsync("HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"u8.ToArray(), deadline.Token);
+                                secondCompleted.TrySetResult();
+                                return;
+                            }
+                        }
+                        await WriteResponseHeadersAsync(stream, "application/octet-stream", body.Length, deadline.Token);
+                        await stream.WriteAsync(body, deadline.Token);
+                        if (path == "/second.ts") secondCompleted.TrySetResult();
+                    }
+                }, deadline.Token));
+            }
+            await Task.WhenAll(requests);
+        }, deadline.Token);
+        try
+        {
+            var config = new RtspRecServer.Server.Services.ConfigurationService(directory.FullName);
+            using var output = new MemoryStream();
+            var result = await new HlsRecordingService(config).RecordAsync(
+                new RecordingTask { Url = $"http://127.0.0.1:{port}/media.m3u8", IsHls = true },
+                Path.Combine(directory.FullName, "output.ts"), null, "MP2T/TCP", _ => { }, deadline.Token, output);
+            await server;
+            AssertRecordedBytes(result, output.ToArray(), first, second);
+            Assert.Equal(failFirstPrefetch ? 2 : 1, secondRequests);
+            Assert.Empty(Directory.GetFiles(directory.FullName, ".hls-prefetch-*.tmp"));
+        }
+        finally
+        {
+            deadline.Cancel();
+            listener.Stop();
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task RecordAsync_StreamsPrefetchAndCleansUpOnCancellation()
+    {
+        var directory = Directory.CreateTempSubdirectory("hls-prefetch-stop-");
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var secondSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = CreateTsPayload(4, 0x11);
+        var second = CreateTsPayload(4, 0x22);
+        var playlist = Utf8("#EXTM3U\n#EXTINF:6,\nfirst.ts\n#EXTINF:6,\nsecond.ts\n#EXT-X-ENDLIST\n");
+        var server = Task.Run(async () =>
+        {
+            var requests = new List<Task>();
+            for (var i = 0; i < 3; i++)
+            {
+                var client = await listener.AcceptTcpClientAsync(deadline.Token);
+                requests.Add(Task.Run(async () =>
+                {
+                    using (client)
+                    await using (var stream = client.GetStream())
+                    {
+                        var path = (await ReadRequestHeadersAsync(stream, deadline.Token)).Split(' ')[1];
+                        if (path == "/first.ts") await secondSent.Task.WaitAsync(deadline.Token);
+                        var body = path == "/media.m3u8" ? playlist : path == "/first.ts" ? first : second;
+                        await WriteResponseHeadersAsync(stream, "application/octet-stream", path == "/second.ts" ? second.Length * 2 : body.Length, deadline.Token);
+                        await stream.WriteAsync(body, deadline.Token);
+                        if (path == "/second.ts")
+                        {
+                            secondSent.TrySetResult();
+                            await release.Task.WaitAsync(deadline.Token);
+                        }
+                    }
+                }, deadline.Token));
+            }
+            await Task.WhenAll(requests);
+        }, deadline.Token);
+        try
+        {
+            var config = new RtspRecServer.Server.Services.ConfigurationService(directory.FullName);
+            using var output = new ObservingOutputStream(first.Length + 188);
+            var recording = new HlsRecordingService(config).RecordAsync(
+                new RecordingTask { Url = $"http://127.0.0.1:{port}/media.m3u8", IsHls = true },
+                Path.Combine(directory.FullName, "output.ts"), null, "MP2T/TCP", _ => { }, stop.Token, output);
+            await output.ThresholdReached.WaitAsync(deadline.Token);
+            stop.Cancel();
+            var result = await recording.WaitAsync(deadline.Token);
+            release.TrySetResult();
+            await server;
+            Assert.False(result.Success);
+            Assert.Equal(output.Length, result.BytesWritten);
+            Assert.Empty(Directory.GetFiles(directory.FullName, ".hls-prefetch-*.tmp"));
+        }
+        finally
+        {
+            release.TrySetResult();
+            deadline.Cancel();
+            listener.Stop();
+            directory.Delete(recursive: true);
+        }
+    }
+
     [Fact]
     public async Task RecordAsync_WarmupUsesMediaTimeForHlsErrors()
     {

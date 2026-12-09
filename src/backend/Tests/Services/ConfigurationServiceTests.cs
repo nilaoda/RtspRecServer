@@ -231,6 +231,26 @@ public class ConfigurationServiceTests
     }
 
     [Fact]
+    public void HlsPlaybackConcurrency_DefaultsForLegacyConfigAndPersists()
+    {
+        var directory = CreateTempDirectory();
+        try
+        {
+            File.WriteAllText(Path.Combine(directory, "recsettings.json"), "{\"maxRecordingTasks\":2}");
+            var service = new ConfigurationService(directory);
+            Assert.Equal(2, service.GetAppConfigView().HlsPlaybackConcurrency);
+            service.UpdateAppConfig(new AppConfigUpdateRequest { HlsPlaybackConcurrency = 1 });
+            Assert.Equal(1, new ConfigurationService(directory).GetAppConfig().HlsPlaybackConcurrency);
+            Assert.Throws<InvalidOperationException>(() =>
+                service.UpdateAppConfig(new AppConfigUpdateRequest { HlsPlaybackConcurrency = 9 }));
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
     public void UpdateAppConfig_PersistsRecordingLogSwitch()
     {
         var directory = CreateTempDirectory();

@@ -325,6 +325,7 @@ export type UpdateConfigPayload = {
   password?: string | null
   maxRecordingTasks?: number
   maxRecordingWriters?: number
+  hlsPlaybackConcurrency?: number
   recordingTransport?: AppConfig['recordingTransport']
   allowRtspPlaybackExtension?: boolean
   preferRtspLiveRecording?: boolean
