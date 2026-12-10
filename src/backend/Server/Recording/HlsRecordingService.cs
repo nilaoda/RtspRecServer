@@ -375,7 +375,7 @@ public sealed class HlsRecordingService : IRecordingService
 
                 foreach (var change in transformed.Changes)
                 {
-                    Log.Warning(
+                    Log.Debug(
                         "HLS 分片片头重复 PSI 的 CC 已规范: 序号={Sequence}, PID=0x{Pid:X4}, 原值={ActualCc}, 修正={PreviousCc}",
                         sequence, change.Pid, change.ActualCc, change.PreviousCc);
                 }
