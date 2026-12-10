@@ -112,7 +112,7 @@ public class AutoRecServiceTests : IDisposable
 
         var manualStart = programStart.AddHours(2);
         var manualEnd = programStart.AddHours(3);
-        await _manager.UpdateTaskTimeAsync(task.Id, manualStart, manualEnd, CancellationToken.None);
+        await _manager.UpdateTaskTimeAsync(task.Id, manualStart, manualEnd, CancellationToken.None, "手动编辑名称");
 
         _epg.SetPrograms("epg1", "新闻联播", programStart.AddHours(4), programStart.AddHours(5));
         await _service.ScanAndSyncAsync(now, CancellationToken.None);
@@ -121,6 +121,8 @@ public class AutoRecServiceTests : IDisposable
         Assert.True(overridden.AutoRecOverride);
         Assert.Equal(manualStart, overridden.StartTime);
         Assert.Equal(manualEnd, overridden.EndTime);
+        Assert.Equal("手动编辑名称", overridden.DisplayName);
+        Assert.StartsWith("手动编辑名称_", overridden.TaskName);
     }
 
     [Fact]

@@ -12,6 +12,7 @@ import { getRecordedDurationMs, normalizeStatus, waitReasonLabel, type Recording
 import { useRecordingRuntime } from '../shared/useRecordingRuntime'
 import { ChannelProtocolBadge } from '@/components/channel-protocol-badge'
 import TaskFormDialog from './TaskFormDialog'
+import { canEditTaskEndTime, canEditTaskTime } from './task-edit-policy'
 import { getTaskFormInitialValues, type TaskFormInitialValues } from './task-form-values'
 import TsCheckDialog from './TsCheckDialog'
 import PlayLinkMenu from '../shared/play-link-menu'
@@ -50,6 +51,7 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { Progress } from "@/components/ui/progress"
 import { DateTimePicker } from "@/components/ui/date-time-picker"
+import { Input } from "@/components/ui/input"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import {
   Tabs,
@@ -191,10 +193,8 @@ const getTaskDisplay = (task: RecordingTaskDto, nowMs: number): TaskDisplay => {
     progress,
     bitrateDisplay,
     showInfoActions: ['Completed', 'Failed', 'Stopped'].includes(normalizedStatus),
-    canEditEndTime:
-      normalizedStatus === 'Pending' ||
-      (normalizedStatus === 'Recording' && (!task.isHls || task.isLive)),
-    canEditTaskTime: task.autoRecRuleId != null && normalizedStatus === 'Pending',
+    canEditEndTime: canEditTaskEndTime(normalizedStatus, task.isHls, task.isLive),
+    canEditTaskTime: canEditTaskTime(normalizedStatus),
     canFollowAutoRec: task.autoRecRuleId != null && task.autoRecOverride === true && normalizedStatus === 'Pending',
     canRetry: normalizedStatus === 'Failed' || normalizedStatus === 'Stopped',
   }
@@ -432,10 +432,11 @@ const TasksPage = () => {
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState<{ isOpen: boolean; taskId: number | null }>({ isOpen: false, taskId: null })
   const [stopConfirmOpen, setStopConfirmOpen] = useState<{ isOpen: boolean; taskId: number | null }>({ isOpen: false, taskId: null })
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState<{ isOpen: boolean; taskId: number | null }>({ isOpen: false, taskId: null })
-  const [endTimeEditOpen, setEndTimeEditOpen] = useState<{ isOpen: boolean; taskId: number | null }>({ isOpen: false, taskId: null })
+  const [endTimeEditOpen, setEndTimeEditOpen] = useState<{ isOpen: boolean; taskId: number | null; pendingOnly: boolean }>({ isOpen: false, taskId: null, pendingOnly: false })
   const [editingEndTime, setEditingEndTime] = useState<Date | undefined>(undefined)
   const [savingEndTime, setSavingEndTime] = useState(false)
   const [timeEditTask, setTimeEditTask] = useState<RecordingTaskDto | null>(null)
+  const [editingTaskName, setEditingTaskName] = useState('')
   const [editingTaskStart, setEditingTaskStart] = useState<Date | undefined>(undefined)
   const [editingTaskEnd, setEditingTaskEnd] = useState<Date | undefined>(undefined)
   const [savingTaskTime, setSavingTaskTime] = useState(false)
@@ -542,19 +543,36 @@ const TasksPage = () => {
     }
   }, [closeDetails])
 
-  const openEndTimeEditor = useCallback((id: number, endTime: string) => {
-    setEditingEndTime(new Date(endTime))
-    setEndTimeEditOpen({ isOpen: true, taskId: id })
+  const openEndTimeEditor = useCallback((task: RecordingTaskDto) => {
+    setEditingEndTime(new Date(task.endTime))
+    setEndTimeEditOpen({
+      isOpen: true,
+      taskId: task.id,
+      pendingOnly: canEditTaskTime(normalizeStatus(task.status)),
+    })
   }, [])
 
   const openTaskTimeEditor = useCallback((task: RecordingTaskDto) => {
     setTimeEditTask(task)
+    setEditingTaskName(task.displayName || (task.isLive ? 'Live' : 'Playback'))
     setEditingTaskStart(new Date(task.startTime))
     setEditingTaskEnd(new Date(task.endTime))
   }, [])
 
   const onSaveTaskTime = async () => {
     if (!timeEditTask || !editingTaskStart || !editingTaskEnd || savingTaskTime) return
+    const currentTask = tasks.find((task) => task.id === timeEditTask.id)
+    if (currentTask && normalizeStatus(currentTask.status) !== 'Pending') {
+      toast.error('任务状态已变化，当前编辑已取消，请刷新后重试')
+      setTimeEditTask(null)
+      await reloadTasks()
+      return
+    }
+    const displayName = editingTaskName.trim()
+    if (!displayName) {
+      toast.error('任务名称不能为空')
+      return
+    }
     if (editingTaskEnd.getTime() <= editingTaskStart.getTime()) {
       toast.error('结束时间必须晚于开始时间')
       return
@@ -566,12 +584,13 @@ const TasksPage = () => {
 
     setSavingTaskTime(true)
     try {
-      const saved = await updateTaskTime(
+      const result = await updateTaskTime(
         timeEditTask.id,
         toLocalIsoString(editingTaskStart),
         toLocalIsoString(editingTaskEnd),
+        displayName,
       )
-      if (saved) {
+      if (result === 'saved' || result === 'conflict') {
         setTimeEditTask(null)
       }
     } finally {
@@ -589,6 +608,12 @@ const TasksPage = () => {
     }
 
     const task = tasks.find((item) => item.id === endTimeEditOpen.taskId)
+    if (endTimeEditOpen.pendingOnly && task && normalizeStatus(task.status) !== 'Pending') {
+      toast.error('任务状态已变化，当前编辑已取消，请刷新后重试')
+      setEndTimeEditOpen({ isOpen: false, taskId: null, pendingOnly: false })
+      await reloadTasks()
+      return
+    }
     if (task?.isLive && editingEndTime.getTime() <= Date.now()) {
       toast.error('结束时间必须晚于当前时间')
       return
@@ -605,9 +630,13 @@ const TasksPage = () => {
 
     setSavingEndTime(true)
     try {
-      const saved = await updateTaskEndTime(endTimeEditOpen.taskId, toLocalIsoString(editingEndTime))
-      if (saved) {
-        setEndTimeEditOpen({ isOpen: false, taskId: null })
+      const result = await updateTaskEndTime(
+        endTimeEditOpen.taskId,
+        toLocalIsoString(editingEndTime),
+        endTimeEditOpen.pendingOnly,
+      )
+      if (result === 'saved' || result === 'conflict') {
+        setEndTimeEditOpen({ isOpen: false, taskId: null, pendingOnly: false })
       }
     } finally {
       setSavingEndTime(false)
@@ -672,8 +701,8 @@ const TasksPage = () => {
             size="icon"
             className="h-8 w-8"
             onClick={() => openTaskTimeEditor(task)}
-            aria-label="编辑任务时间"
-            title="编辑开始/结束时间"
+            aria-label="编辑待启动任务"
+            title="编辑开始时间、结束时间和名称"
           >
             <Pencil className="h-4 w-4" />
           </Button>
@@ -695,7 +724,7 @@ const TasksPage = () => {
             variant="ghost"
             size="icon"
             className="h-8 w-8"
-            onClick={() => openEndTimeEditor(task.id, task.endTime)}
+            onClick={() => openEndTimeEditor(task)}
             aria-label="修改结束时间"
             title="修改结束时间"
           >
@@ -1125,7 +1154,7 @@ const TasksPage = () => {
                                                                 variant="ghost"
                                                                 size="icon"
                                                                 className="h-8 w-8"
-                                                                onClick={() => openEndTimeEditor(task.id, task.endTime)}
+                                                                onClick={() => openEndTimeEditor(task)}
                                                             >
                                                                 <CalendarClock className="h-4 w-4" />
                                                                 <span className="sr-only">修改结束时间</span>
@@ -1148,11 +1177,11 @@ const TasksPage = () => {
                                                                 onClick={() => openTaskTimeEditor(task)}
                                                             >
                                                                 <Pencil className="h-4 w-4" />
-                                                                <span className="sr-only">编辑任务时间</span>
+                                                                <span className="sr-only">编辑待启动任务</span>
                                                             </Button>
                                                         </TooltipTrigger>
                                                         <TooltipContent>
-                                                            <p>编辑开始/结束时间</p>
+                                                            <p>编辑时间和任务名称</p>
                                                         </TooltipContent>
                                                     </Tooltip>
                                                 </TooltipProvider>
@@ -1648,14 +1677,23 @@ const TasksPage = () => {
       <Dialog open={timeEditTask != null} onOpenChange={(open) => !open && setTimeEditTask(null)}>
         <DialogContent className="max-h-[90dvh] max-w-[calc(100vw-2rem)] overflow-y-auto sm:max-w-[460px]">
           <DialogHeader>
-            <DialogTitle>编辑任务时间</DialogTitle>
+            <DialogTitle>编辑待启动任务</DialogTitle>
             <DialogDescription>
               {timeEditTask?.autoRecRuleId
-                ? '手动调整后，该任务不再跟随节目表变化；可稍后恢复跟随。'
-                : '修改任务的开始和结束时间。'}
+                ? '手动编辑后，该任务不再跟随节目表变化；可稍后恢复跟随。'
+                : '可修改任务名称、开始时间和结束时间。'}
+              {' '}如果任务在保存前开始录制，本次编辑会被拒绝。
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
+            <div className="space-y-1">
+              <div className="text-sm font-medium">任务名称</div>
+              <Input
+                value={editingTaskName}
+                onChange={(event) => setEditingTaskName(event.target.value)}
+                autoFocus
+              />
+            </div>
             <div className="space-y-1">
               <div className="text-sm font-medium">开始时间</div>
               <DateTimePicker date={editingTaskStart} setDate={setEditingTaskStart} />
@@ -1685,7 +1723,7 @@ const TasksPage = () => {
         }}
       />
 
-      <Dialog open={endTimeEditOpen.isOpen} onOpenChange={(open) => !open && setEndTimeEditOpen({ isOpen: false, taskId: null })}>
+      <Dialog open={endTimeEditOpen.isOpen} onOpenChange={(open) => !open && setEndTimeEditOpen({ isOpen: false, taskId: null, pendingOnly: false })}>
         <DialogContent className="max-h-[90dvh] max-w-[calc(100vw-2rem)] overflow-y-auto sm:max-w-[420px]">
           <DialogHeader>
             <DialogTitle>修改结束时间</DialogTitle>
@@ -1728,7 +1766,7 @@ const TasksPage = () => {
             </div>
             <DateTimePicker date={editingEndTime} setDate={setEditingEndTime} />
             <DialogFooter className="gap-2 sm:gap-0">
-              <Button type="button" variant="outline" onClick={() => setEndTimeEditOpen({ isOpen: false, taskId: null })}>取消</Button>
+              <Button type="button" variant="outline" onClick={() => setEndTimeEditOpen({ isOpen: false, taskId: null, pendingOnly: false })}>取消</Button>
               <Button type="button" onClick={onSaveEndTime} disabled={savingEndTime}>
                 {savingEndTime ? '保存中...' : '保存'}
               </Button>

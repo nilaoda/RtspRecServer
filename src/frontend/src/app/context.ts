@@ -17,6 +17,7 @@ import type {
 import type { UpdateConfigPayload } from '../services/api'
 
 export type ConnectionStatus = 'connecting' | 'connected' | 'reconnecting' | 'disconnected'
+export type TaskEditResult = 'saved' | 'conflict' | 'failed'
 
 export type AppContextValue = {
   tasks: RecordingTaskDto[]
@@ -43,8 +44,8 @@ export type AppContextValue = {
   createTask: (payload: CreateTaskPayload) => Promise<boolean>
   stopTask: (id: number) => Promise<void>
   stopTasks: (ids: number[]) => Promise<void>
-  updateTaskEndTime: (id: number, endTime: string) => Promise<boolean>
-  updateTaskTime: (id: number, startTime: string, endTime: string) => Promise<boolean>
+  updateTaskEndTime: (id: number, endTime: string, pendingOnly?: boolean) => Promise<TaskEditResult>
+  updateTaskTime: (id: number, startTime: string, endTime: string, displayName: string) => Promise<TaskEditResult>
   followAutoRecTask: (id: number) => Promise<boolean>
   deleteTask: (id: number) => Promise<void>
   deleteTasks: (ids: number[]) => Promise<void>

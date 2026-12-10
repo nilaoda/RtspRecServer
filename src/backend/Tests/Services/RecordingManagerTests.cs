@@ -1189,6 +1189,105 @@ public class RecordingManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task UpdateTaskTime_UpdatesPendingTaskNameAndTimesTogether()
+    {
+        var directory = Directory.CreateTempSubdirectory("rtsp-task-edit-");
+        try
+        {
+            var configuration = new ConfigurationService(directory.FullName);
+            var channel = configuration.AddChannel(new ChannelConfig
+            {
+                Name = "Test Channel",
+                Url = "rtsp://host/PLTV/1.smil"
+            });
+            var manager = new RecordingManager(
+                _store,
+                configuration,
+                new NoopRecordingService(),
+                _notifier,
+                new TaskErrorLogService(_notifier),
+                NullLogger<RecordingManager>.Instance);
+            var start = DateTimeOffset.UtcNow.AddHours(1);
+            var task = _store.Add(new RecordingTask
+            {
+                ChannelId = channel.Id,
+                ChannelName = channel.Name,
+                Url = channel.Url,
+                TaskName = "Old_Test",
+                DisplayName = "Old",
+                StartTime = start,
+                EndTime = start.AddMinutes(30),
+                Status = RecordingStatus.Pending
+            });
+            var newStart = start.AddMinutes(20);
+            var newEnd = start.AddHours(2);
+            const string displayName = "New program";
+
+            var updated = await manager.UpdateTaskTimeAsync(
+                task.Id, newStart, newEnd, CancellationToken.None, displayName);
+
+            Assert.NotNull(updated);
+            Assert.Equal(newStart, updated!.StartTime);
+            Assert.Equal(newEnd, updated.EndTime);
+            Assert.Equal(displayName, updated.DisplayName);
+            var startLocal = TimeZoneInfo.ConvertTime(newStart, BusinessTimeZone).ToString("yyyyMMddHHmmss");
+            var endLocal = TimeZoneInfo.ConvertTime(newEnd, BusinessTimeZone).ToString("yyyyMMddHHmmss");
+            Assert.Equal($"{displayName}_{channel.Name}_{startLocal}_{endLocal}", updated.TaskName);
+            Assert.Equal(updated, _store.GetById(task.Id));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task UpdateTaskTime_RejectsDuplicateChannelAndTimeRange()
+    {
+        var start = DateTimeOffset.UtcNow.AddHours(1);
+        var task = AddTask(isLive: false, start, start.AddHours(1));
+        var duplicate = AddTask(isLive: false, start.AddHours(2), start.AddHours(3));
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => _manager.UpdateTaskTimeAsync(task.Id, duplicate.StartTime, duplicate.EndTime, CancellationToken.None, "Different name"));
+
+        Assert.Contains("已存在相同参数", exception.Message);
+        var stored = _store.GetById(task.Id)!;
+        Assert.Equal(start, stored.StartTime);
+        Assert.Equal("task", stored.DisplayName);
+    }
+
+    [Fact]
+    public async Task UpdateTaskTime_RejectsWhenTaskStartsWhileEditorIsOpen()
+    {
+        var start = DateTimeOffset.UtcNow.AddHours(1);
+        var task = AddTask(isLive: false, start, start.AddHours(1));
+        _store.TryUpdate(task.Id, current => current with { Status = RecordingStatus.Recording });
+
+        var exception = await Assert.ThrowsAsync<RecordingTaskStateConflictException>(
+            () => _manager.UpdateTaskTimeAsync(task.Id, start.AddMinutes(10), start.AddHours(2), CancellationToken.None, "New name"));
+
+        Assert.Contains("状态已变化", exception.Message);
+        var stored = _store.GetById(task.Id)!;
+        Assert.Equal(start, stored.StartTime);
+        Assert.Equal("task", stored.DisplayName);
+    }
+
+    [Fact]
+    public async Task UpdateTaskEndTime_RejectsWhenPendingTaskStartsWhileEditorIsOpen()
+    {
+        var start = DateTimeOffset.UtcNow.AddHours(1);
+        var task = AddTask(isLive: false, start, start.AddHours(1));
+        _store.TryUpdate(task.Id, current => current with { Status = RecordingStatus.Recording });
+
+        var exception = await Assert.ThrowsAsync<RecordingTaskStateConflictException>(
+            () => _manager.UpdateTaskEndTimeAsync(task.Id, start.AddHours(2), CancellationToken.None, pendingOnly: true));
+
+        Assert.Contains("状态已变化", exception.Message);
+        Assert.Equal(start.AddHours(1), _store.GetById(task.Id)!.EndTime);
+    }
+
+    [Fact]
     public async Task UpdateTaskTime_UsesTaskPlatformWhenChannelUrlChanges()
     {
         var directory = Directory.CreateTempSubdirectory("rtsp-task-time-");

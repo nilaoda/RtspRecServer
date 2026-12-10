@@ -3,6 +3,7 @@ import { toast } from 'sonner'
 import type { AppConfig, AutoRecRule, AutoRecUpsertPayload, ChannelConfig, ChannelProbeResult, CreateTaskPayload, RecordingFileDeleteResult, RecordingFileInfo, RecordingTaskDto, RecordingTimer, SystemStatus, TaskErrorLogEntry, TaskErrorLogMessage, TimerUpsertPayload } from '../types'
 import {
   addChannel,
+  ApiRequestError,
   clearTaskErrorLog as clearTaskErrorLogApi,
   createAutoRecRule as createAutoRecRuleApi,
   createTask,
@@ -399,31 +400,39 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
   )
 
   const updateTaskEndTimeAction = useCallback(
-    async (id: number, endTime: string) => {
+    async (id: number, endTime: string, pendingOnly = false) => {
       try {
-        const updated = await updateTaskEndTimeApi(id, endTime)
+        const updated = await updateTaskEndTimeApi(id, endTime, pendingOnly)
         setTasks((prev) => prev.map((task) => (task.id === id ? updated : task)))
         notifySuccess(updated.autoRecRuleId ? '结束时间已更新，之后不再跟随节目表' : '结束时间已更新')
-        return true
-      } catch {
-        return false
+        return 'saved' as const
+      } catch (error) {
+        if (error instanceof ApiRequestError && error.status === 409) {
+          await reloadTasks()
+          return 'conflict' as const
+        }
+        return 'failed' as const
       }
     },
-    [notifySuccess],
+    [notifySuccess, reloadTasks],
   )
 
   const updateTaskTimeAction = useCallback(
-    async (id: number, startTime: string, endTime: string) => {
+    async (id: number, startTime: string, endTime: string, displayName: string) => {
       try {
-        const updated = await updateTaskTimeApi(id, startTime, endTime)
+        const updated = await updateTaskTimeApi(id, startTime, endTime, displayName)
         setTasks((prev) => prev.map((task) => (task.id === id ? updated : task)))
-        notifySuccess(updated.autoRecRuleId ? '时间已更新，之后不再跟随节目表' : '时间已更新')
-        return true
-      } catch {
-        return false
+        notifySuccess(updated.autoRecRuleId ? '任务信息已更新，之后不再跟随节目表' : '任务信息已更新')
+        return 'saved' as const
+      } catch (error) {
+        if (error instanceof ApiRequestError && error.status === 409) {
+          await reloadTasks()
+          return 'conflict' as const
+        }
+        return 'failed' as const
       }
     },
-    [notifySuccess],
+    [notifySuccess, reloadTasks],
   )
 
   const followAutoRecTaskAction = useCallback(

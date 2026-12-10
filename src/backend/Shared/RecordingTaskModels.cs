@@ -56,12 +56,14 @@ public sealed record RecordingTaskCreateRequest
 public sealed record RecordingTaskEndTimeUpdateRequest
 {
     public DateTimeOffset EndTime { get; init; }
+    public bool PendingOnly { get; init; }
 }
 
 public sealed record RecordingTaskTimeUpdateRequest
 {
     public DateTimeOffset StartTime { get; init; }
     public DateTimeOffset EndTime { get; init; }
+    public string? DisplayName { get; init; }
 }
 
 public sealed record RecordingTaskRuntimeSnapshot

@@ -541,8 +541,12 @@ try
     {
         try
         {
-            var task = await manager.UpdateTaskEndTimeAsync(id, request.EndTime, cancellationToken);
+            var task = await manager.UpdateTaskEndTimeAsync(id, request.EndTime, cancellationToken, request.PendingOnly);
             return task is null ? Results.NotFound(ApiResponse.Create("任务不存在")) : Results.Ok(ToDto(task));
+        }
+        catch (RecordingTaskStateConflictException ex)
+        {
+            return Results.Conflict(ApiResponse.Create(ex.Message));
         }
         catch (InvalidOperationException ex)
         {
@@ -558,8 +562,12 @@ try
     {
         try
         {
-            var task = await manager.UpdateTaskTimeAsync(id, request.StartTime, request.EndTime, cancellationToken);
+            var task = await manager.UpdateTaskTimeAsync(id, request.StartTime, request.EndTime, cancellationToken, request.DisplayName);
             return task is null ? Results.NotFound(ApiResponse.Create("任务不存在")) : Results.Ok(ToDto(task));
+        }
+        catch (RecordingTaskStateConflictException ex)
+        {
+            return Results.Conflict(ApiResponse.Create(ex.Message));
         }
         catch (InvalidOperationException ex)
         {

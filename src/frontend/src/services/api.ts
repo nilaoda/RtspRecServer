@@ -31,6 +31,16 @@ import type {
 
 type FetchOptions = RequestInit & { silent?: boolean }
 
+export class ApiRequestError extends Error {
+  readonly status: number
+
+  constructor(message: string, status: number) {
+    super(message)
+    this.status = status
+    this.name = 'ApiRequestError'
+  }
+}
+
 let lastToastAt = 0
 
 const notifyError = (text: string, options?: FetchOptions) => {
@@ -90,7 +100,7 @@ const fetchJson = async <T>(url: string, options?: FetchOptions) => {
   if (!response.ok) {
     const errorText = await readErrorMessage(response)
     notifyError(errorText, options)
-    throw new Error(errorText)
+    throw new ApiRequestError(errorText, response.status)
   }
   if (response.status === 204) {
     return undefined as T
@@ -144,18 +154,18 @@ export const extendLiveTasks = (taskIds: number[], minutes: number) =>
     body: JSON.stringify({ taskIds, minutes }),
   })
 
-export const updateTaskEndTime = (id: number, endTime: string) =>
+export const updateTaskEndTime = (id: number, endTime: string, pendingOnly = false) =>
   fetchJson<RecordingTaskDto>(`/api/tasks/${id}/end-time`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ endTime }),
+    body: JSON.stringify({ endTime, pendingOnly }),
   })
 
-export const updateTaskTime = (id: number, startTime: string, endTime: string) =>
+export const updateTaskTime = (id: number, startTime: string, endTime: string, displayName: string) =>
   fetchJson<RecordingTaskDto>(`/api/tasks/${id}/time`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ startTime, endTime }),
+    body: JSON.stringify({ startTime, endTime, displayName }),
   })
 
 export const followAutoRecTask = (id: number) =>
