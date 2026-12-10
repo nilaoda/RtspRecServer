@@ -107,7 +107,11 @@ internal sealed class RtspStreamRecorder
     public async Task<RecordingResult> RunAsync(
         TimeSpan? targetDuration, Action<RecordingProgress>? onProgress, CancellationToken cancellationToken, int redirectsRemaining = 5)
     {
-        _analysis = onProgress is null ? null : new TsLiveAnalysisSession(_displayName);
+        _analysis = onProgress is null
+            ? null
+            : new TsLiveAnalysisSession(
+                _displayName,
+                _live ? TsLiveAnalysisSession.StartupWarmupSeconds : 0);
         await ConnectAsync(cancellationToken);
         var stream = _client!.GetStream();
         // 握手和媒体共用读取缓冲，避免丢掉与 PLAY 响应同批到达的数据。

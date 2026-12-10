@@ -65,6 +65,36 @@ public class RtspRecordingServiceTests
     }
 
     [Fact]
+    public async Task RecordAsync_ExemptsStartupContinuityGapsForLiveRtsp()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var output = new MemoryStream();
+        var payload = TsPacketBuilder.Concatenate(
+            CreatePayloadPacket(0x1020, 0),
+            CreatePayloadPacket(0x1020, 2));
+        var recording = new RtspRecordingService().RecordAsync(
+            new RecordingTask { Url = $"rtsp://127.0.0.1:{port}/test", IsLive = true },
+            string.Empty, null, "MP2T/TCP", _ => { }, deadline.Token, output);
+
+        using var client = await AcceptAndHandshakeAsync(listener, deadline.Token);
+        await SendMediaAsync(client.GetStream(), payload, useRtp: false, deadline.Token);
+        client.Client.Shutdown(SocketShutdown.Send);
+
+        var result = await recording.WaitAsync(deadline.Token);
+
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.NotNull(result.TsCheck);
+        Assert.True(result.TsCheck!.StartupContinuityGaps > 0);
+        Assert.True(result.TsCheck.StartupAnomalies > 0);
+        Assert.Equal(0, result.TsCheck.ContinuityErrors);
+        Assert.Equal(0, result.TsCheck.ErrorCount);
+        Assert.DoesNotContain(result.TsCheck.AnomalyEvents, line => line.Contains("连续计数缺口"));
+    }
+
+    [Fact]
     public async Task RecordAsync_CancelsWhileWaitingForDescribeResponse()
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -673,6 +703,17 @@ public class RtspRecordingServiceTests
 
     private static TaskCompletionSource<RecordingProgress> NewProgressSignal() =>
         new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private static byte[] CreatePayloadPacket(int pid, int continuityCounter)
+    {
+        var packet = new byte[TsPacketBuilder.PacketSize];
+        packet[0] = 0x47;
+        packet[1] = (byte)((pid >> 8) & 0x1F);
+        packet[2] = (byte)pid;
+        packet[3] = (byte)(0x10 | (continuityCounter & 0x0F));
+        packet.AsSpan(4).Fill(0xFF);
+        return packet;
+    }
 
     private static byte[] WithPid(byte[] packet, int pid)
     {
