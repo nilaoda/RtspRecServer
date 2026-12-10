@@ -8,6 +8,7 @@ import { useNowGetter } from '../shared/now-context'
 import { formatChannelCodecSummary } from '../shared/channel-probe'
 import { toLocalIsoString } from '../shared/format'
 import { getRecordingSourceMode, isDefinitelyLiveOnlySource, isHlsSource, isHuaweiRtspSource } from '../shared/recording-source'
+import type { TaskFormInitialValues } from './task-form-values'
 import { ChannelProtocolBadge } from '@/components/channel-protocol-badge'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -61,13 +62,6 @@ const EPG_DEFAULT_PADDING_MINUTES = 20
 
 type TaskFormValues = z.infer<typeof taskSchema>
 
-export type TaskFormInitialValues = {
-  channelId?: number
-  startTime?: Date
-  endTime?: Date
-  taskName?: string
-}
-
 export default function TaskFormDialog({
   open,
   onOpenChange,
@@ -78,7 +72,7 @@ export default function TaskFormDialog({
   open: boolean
   onOpenChange: (open: boolean) => void
   initialValues?: TaskFormInitialValues
-  entry?: 'channel' | 'retry'
+  entry?: 'channel' | 'retry' | 'task'
   /** 回看模式：排除明确仅支持直播的频道，其他源仍需用户确认支持回看。 */
   lookbackOnly?: boolean
 }) {
@@ -154,8 +148,8 @@ export default function TaskFormDialog({
     optionsInitialized.current = appConfig != null
     // 与表单 reset 同步，在每次打开时读取当时的全局默认值。
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setPreferRtspLive(appConfig?.preferRtspLiveRecording ?? true)
-    setAllowRtspExtension(appConfig?.allowRtspPlaybackExtension ?? true)
+    setPreferRtspLive(initialValues?.preferRtspLiveRecording ?? appConfig?.preferRtspLiveRecording ?? true)
+    setAllowRtspExtension(initialValues?.allowRtspPlaybackExtension ?? appConfig?.allowRtspPlaybackExtension ?? true)
     defaultStartIsNow.current = false
 
     if (initialValues) {
@@ -229,10 +223,10 @@ export default function TaskFormDialog({
       optionsInitialized.current = true
       // 首次异步载入配置时初始化尚未可编辑的选项。
       // eslint-disable-next-line react-hooks/set-state-in-effect
-      setPreferRtspLive(appConfig.preferRtspLiveRecording)
-      setAllowRtspExtension(appConfig.allowRtspPlaybackExtension)
+      setPreferRtspLive(initialValues?.preferRtspLiveRecording ?? appConfig.preferRtspLiveRecording)
+      setAllowRtspExtension(initialValues?.allowRtspPlaybackExtension ?? appConfig.allowRtspPlaybackExtension)
     }
-  }, [open, appConfig])
+  }, [open, appConfig, initialValues])
 
   const updateEpgPadding = (nextPre: number, nextPost: number) => {
     if (!fromEpg) {
@@ -318,22 +312,26 @@ export default function TaskFormDialog({
       >
         <DialogHeader>
           <DialogTitle>
-            {lookbackOnly
-              ? '回看录制'
-              : fromEpg
-                ? '预约录制'
-                : entry === 'retry'
-                  ? '重新安排直播录制'
-                  : '新建录制任务'}
+            {entry === 'task'
+              ? '使用相同参数新建任务'
+              : lookbackOnly
+                ? '回看录制'
+                : fromEpg
+                  ? '预约录制'
+                  : entry === 'retry'
+                    ? '重新安排直播录制'
+                    : '新建录制任务'}
           </DialogTitle>
           <DialogDescription>
-            {lookbackOnly
-              ? '已排除明确仅支持直播的 UDP、RTP 及其 HTTP 转发源；未匹配时请手动选择。所选源仍需支持回看，否则可能录制失败或录到当前直播。时间为本地时区。'
-              : fromEpg
-                ? '已按节目表预填频道和时间，默认前后各留 20 分钟；可调整冗余时长或手动修改起止时间。时间为本地时区。'
-                : entry === 'retry'
-                  ? '原直播时段已结束，请选择新的录制时间。原任务记录会保留。'
-                  : '请设置录制频道和时间段。时间为本地时区。'}
+            {entry === 'task'
+              ? '已根据历史任务预填参数。同频道同起止时间仍会判为重复，请修改日期/时间后提交。时间为本地时区。'
+              : lookbackOnly
+                ? '已排除明确仅支持直播的 UDP、RTP 及其 HTTP 转发源；未匹配时请手动选择。所选源仍需支持回看，否则可能录制失败或录到当前直播。时间为本地时区。'
+                : fromEpg
+                  ? '已按节目表预填频道和时间，默认前后各留 20 分钟；可调整冗余时长或手动修改起止时间。时间为本地时区。'
+                  : entry === 'retry'
+                    ? '原直播时段已结束，请选择新的录制时间。原任务记录会保留。'
+                    : '请设置录制频道和时间段。时间为本地时区。'}
           </DialogDescription>
         </DialogHeader>
         <Form {...form}>

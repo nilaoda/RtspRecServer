@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Loader2, Plus, Info, Download, Trash2, StopCircle, Ban, RefreshCw, CalendarClock, ChevronLeft, ChevronRight, FileText, Pencil, Sparkles } from 'lucide-react'
+import { Loader2, Plus, Copy, Info, Download, Trash2, StopCircle, Ban, RefreshCw, CalendarClock, ChevronLeft, ChevronRight, FileText, Pencil, Sparkles } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { useAppContext } from '../../app/context'
@@ -12,6 +12,7 @@ import { getRecordedDurationMs, normalizeStatus, waitReasonLabel, type Recording
 import { useRecordingRuntime } from '../shared/useRecordingRuntime'
 import { ChannelProtocolBadge } from '@/components/channel-protocol-badge'
 import TaskFormDialog from './TaskFormDialog'
+import { getTaskFormInitialValues, type TaskFormInitialValues } from './task-form-values'
 import TsCheckDialog from './TsCheckDialog'
 import PlayLinkMenu from '../shared/play-link-menu'
 import { tsCodecText, tsTrackText, tsVerdictClass, tsVerdictLabel } from './ts-display'
@@ -280,6 +281,8 @@ const TasksPage = () => {
   const linkedTaskId = searchParams.get('task')
   const linkedTask = linkedTaskId === null ? undefined : tasks.find((task) => String(task.id) === linkedTaskId)
   const [createOpen, setCreateOpen] = useState(false)
+  const [copyTaskOpen, setCopyTaskOpen] = useState(false)
+  const [copyTaskInitialValues, setCopyTaskInitialValues] = useState<TaskFormInitialValues | null>(null)
   const [rescheduleTask, setRescheduleTask] = useState<RecordingTaskDto | null>(null)
   const [retryTarget, setRetryTarget] = useState<RecordingTaskDto | null>(null)
   const [retrySubmitting, setRetrySubmitting] = useState(false)
@@ -444,6 +447,16 @@ const TasksPage = () => {
     } else {
       setRetryTarget(task)
     }
+  }
+
+  const openTaskCopy = (task: RecordingTaskDto) => {
+    setCopyTaskInitialValues(getTaskFormInitialValues(task))
+    setCopyTaskOpen(true)
+  }
+
+  const onCopyTaskOpenChange = (open: boolean) => {
+    setCopyTaskOpen(open)
+    if (!open) setCopyTaskInitialValues(null)
   }
 
   const confirmRetry = async () => {
@@ -725,6 +738,18 @@ const TasksPage = () => {
                 title="重试任务"
               >
                 <RefreshCw className="h-4 w-4" />
+              </Button>
+            )}
+            {normalizedStatus === 'Completed' && !task.isSkipped && (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8"
+                onClick={() => openTaskCopy(task)}
+                aria-label="使用相同参数新建任务"
+                title="使用相同参数新建任务"
+              >
+                <Copy className="h-4 w-4" />
               </Button>
             )}
             {!task.isSkipped && (
@@ -1209,6 +1234,21 @@ const TasksPage = () => {
                                                             </Tooltip>
                                                         </TooltipProvider>
                                                     )}
+                                                    {normalizedStatus === 'Completed' && !task.isSkipped && (
+                                                        <TooltipProvider>
+                                                            <Tooltip>
+                                                                <TooltipTrigger asChild>
+                                                                    <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => openTaskCopy(task)}>
+                                                                        <Copy className="h-4 w-4" />
+                                                                        <span className="sr-only">使用相同参数新建任务</span>
+                                                                    </Button>
+                                                                </TooltipTrigger>
+                                                                <TooltipContent>
+                                                                    <p>使用相同参数新建任务</p>
+                                                                </TooltipContent>
+                                                            </Tooltip>
+                                                        </TooltipProvider>
+                                                    )}
                                                     {!task.isSkipped && (
                                                         <>
                                                             <TooltipProvider>
@@ -1590,6 +1630,13 @@ const TasksPage = () => {
       </AlertDialog>
 
       <TaskFormDialog open={createOpen} onOpenChange={setCreateOpen} />
+      <TaskFormDialog
+        open={copyTaskOpen}
+        onOpenChange={onCopyTaskOpenChange}
+        initialValues={copyTaskInitialValues ?? undefined}
+        entry="task"
+        lookbackOnly={copyTaskInitialValues?.isLookback === true}
+      />
       {rescheduleTask && (
         <TaskFormDialog
           open
