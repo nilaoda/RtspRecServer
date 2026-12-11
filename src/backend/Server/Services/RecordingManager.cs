@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.IO;
+using System.Text;
 using RtspRecServer.Server.Recording;
 using RtspRecServer.Shared;
 
@@ -1435,27 +1437,59 @@ public sealed class RecordingManager
     {
         // 频道和任务名称可以包含 Windows 禁用的字符（如节目标题里的冒号）。
         const string invalidCharacters = "<>:\"/\\|?*";
+        const int maxFileNameBytes = 255;
+        const string logExtension = ".log";
         var name = new string(taskName.Select(c => char.IsControl(c) || invalidCharacters.Contains(c) ? '_' : c).ToArray());
         var hasExtension = name.EndsWith(".ts", StringComparison.OrdinalIgnoreCase);
         var extension = hasExtension ? name[^3..] : ".ts";
         var stem = hasExtension ? name[..^3] : name;
+        var activePaths = GetActiveOutputPaths();
+        for (var collision = 1; ; collision++)
+        {
+            var suffix = collision == 1 ? string.Empty : string.Create(CultureInfo.InvariantCulture, $"_{collision}");
+            // 同时给较长的 .log 扩展名和本次碰撞编号留出字节。
+            var stemBudget = maxFileNameBytes - logExtension.Length - suffix.Length;
+            var candidateStem = FitUtf8FileStem(stem, stemBudget);
+            if (IsReservedFileStem(candidateStem))
+            {
+                candidateStem = "_" + FitUtf8FileStem(stem, stemBudget - 1);
+            }
+
+            var path = Path.Combine(directory, $"{candidateStem}{suffix}{extension}");
+            if (!activePaths.Contains(path) && !Path.Exists(path) && !Path.Exists(Path.ChangeExtension(path, logExtension)))
+            {
+                return path;
+            }
+        }
+    }
+
+    private static string FitUtf8FileStem(string stem, int byteBudget)
+    {
+        var length = 0;
+        while (length < stem.Length)
+        {
+            var remaining = stem.AsSpan(length);
+            var elementLength = StringInfo.GetNextTextElementLength(remaining);
+            var elementBytes = Encoding.UTF8.GetByteCount(remaining[..elementLength]);
+            if (elementBytes > byteBudget)
+            {
+                break;
+            }
+
+            byteBudget -= elementBytes;
+            length += elementLength;
+        }
+
+        return length == 0 ? "Recording" : stem[..length];
+    }
+
+    private static bool IsReservedFileStem(string stem)
+    {
         var firstDot = stem.IndexOf('.');
         var firstPart = (firstDot < 0 ? stem : stem[..firstDot]).TrimEnd().ToUpperInvariant();
-        if (firstPart is "CON" or "PRN" or "AUX" or "NUL" ||
+        return firstPart is "CON" or "PRN" or "AUX" or "NUL" ||
             (firstPart.Length == 4 && (firstPart.StartsWith("COM", StringComparison.Ordinal) || firstPart.StartsWith("LPT", StringComparison.Ordinal)) &&
-             "123456789¹²³".Contains(firstPart[3])))
-        {
-            stem = "_" + stem;
-        }
-
-        var activePaths = GetActiveOutputPaths();
-        var path = Path.Combine(directory, stem + extension);
-        for (var suffix = 2; activePaths.Contains(path) || Path.Exists(path) || Path.Exists(Path.ChangeExtension(path, ".log")); suffix++)
-        {
-            path = Path.Combine(directory, $"{stem}_{suffix}{extension}");
-        }
-
-        return path;
+             "123456789¹²³".Contains(firstPart[3]));
     }
 
     private static string ResolveRecordPath(string recordPath)

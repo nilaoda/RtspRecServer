@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Text;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using RtspRecServer.Server.Recording;
@@ -1766,6 +1767,64 @@ public class RecordingManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task StartTask_LongUnicodeNameFitsRecordingAndLogWithCollisionSuffix()
+    {
+        var directory = Directory.CreateTempSubdirectory("rtsp-long-recording-name-");
+        var configuration = new ConfigurationService(directory.FullName);
+        configuration.UpdateAppConfig(new AppConfigUpdateRequest { RecordPath = directory.FullName, WriteRecordingLog = true });
+        var manager = CreateManager(configuration, new FileWritingRecordingService());
+        var channel = configuration.AddChannel(new ChannelConfig { Name = "频道", Url = "rtp://239.1.1.1:8000" });
+        var prefix = string.Concat(Enumerable.Repeat("节目📺", 24)) + "e\u0301🧪";
+        var title = prefix + "🎬" + new string('长', 200);
+        var now = DateTimeOffset.UtcNow;
+        var request = new RecordingTaskCreateRequest
+        {
+            ChannelId = channel.Id,
+            TaskName = title,
+            StartTime = now.AddMinutes(-1),
+            EndTime = now.AddHours(1)
+        };
+        var first = await manager.CreateTaskAsync(request, CancellationToken.None);
+        var next = await manager.CreateTaskAsync(request with { EndTime = now.AddHours(2) }, CancellationToken.None);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+
+        try
+        {
+            Assert.True(await manager.TryStartTaskAsync(first, deadline.Token));
+            await WaitForConditionAsync(() => !manager.IsActive(first.Id), deadline.Token);
+            var firstResult = manager.GetTask(first.Id)!;
+            var firstLog = Path.ChangeExtension(firstResult.FilePath!, ".log");
+            Assert.Equal(RecordingStatus.Completed, firstResult.Status);
+            Assert.Equal(title, firstResult.DisplayName);
+            Assert.Equal(prefix + "🎬.ts", Path.GetFileName(firstResult.FilePath));
+            Assert.Equal(255, Encoding.UTF8.GetByteCount(Path.GetFileName(firstLog)));
+            Assert.True(File.Exists(firstResult.FilePath));
+            Assert.True(File.Exists(firstLog));
+
+            for (var suffix = 2; suffix < 10; suffix++)
+            {
+                await File.WriteAllTextAsync(Path.Combine(directory.FullName, $"{prefix}_{suffix}.log"), "已有日志", deadline.Token);
+            }
+
+            Assert.True(await manager.TryStartTaskAsync(next, deadline.Token));
+            await WaitForConditionAsync(() => !manager.IsActive(next.Id), deadline.Token);
+            var nextResult = manager.GetTask(next.Id)!;
+            var nextLog = Path.ChangeExtension(nextResult.FilePath!, ".log");
+            Assert.Equal(RecordingStatus.Completed, nextResult.Status);
+            Assert.Equal(title, nextResult.DisplayName);
+            Assert.Equal(prefix + "_10.ts", Path.GetFileName(nextResult.FilePath));
+            Assert.InRange(Encoding.UTF8.GetByteCount(Path.GetFileName(nextLog)), 1, 255);
+            Assert.True(File.Exists(nextResult.FilePath));
+            Assert.True(File.Exists(nextLog));
+        }
+        finally
+        {
+            await manager.StopTasksAsync([first.Id, next.Id], CancellationToken.None);
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task StartTask_CountsSharedLiveSourcesAndWritersSeparately()
     {
         var directory = Directory.CreateTempSubdirectory("rtsp-source-capacity-");
@@ -2372,6 +2431,18 @@ public class RecordingManagerTests : IDisposable
                 BytesWritten = bytesWritten,
                 PcrElapsedSeconds = pcrElapsedSeconds
             });
+        }
+    }
+
+    private sealed class FileWritingRecordingService : IRecordingService
+    {
+        public async Task<RecordingResult> RecordAsync(
+            RecordingTask task, string outputPath, TimeSpan? targetDuration, string recordingTransport,
+            Action<RecordingProgress> onProgress, CancellationToken cancellationToken, Stream? output = null)
+        {
+            await using var file = new FileStream(outputPath, FileMode.CreateNew);
+            await file.WriteAsync(new byte[] { 0x47 }, cancellationToken);
+            return new RecordingResult { Success = true, BytesWritten = 1, OutputPath = outputPath };
         }
     }
 
