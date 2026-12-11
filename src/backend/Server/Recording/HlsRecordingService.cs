@@ -28,16 +28,19 @@ public sealed class HlsRecordingService : IRecordingService
     private static readonly HttpClient HttpClient = CreateHttpClient();
     private readonly ConfigurationService? _configurationService;
     private readonly Serilog.ILogger? _psiLogRoot;
+    private readonly TimeSpan _responseBodyTimeout;
 
     public HlsRecordingService(ConfigurationService? configurationService = null)
         : this(configurationService, null)
     {
     }
 
-    internal HlsRecordingService(ConfigurationService? configurationService, Serilog.ILogger? psiLogRoot)
+    internal HlsRecordingService(
+        ConfigurationService? configurationService, Serilog.ILogger? psiLogRoot, TimeSpan? responseBodyTimeout = null)
     {
         _configurationService = configurationService;
         _psiLogRoot = psiLogRoot;
+        _responseBodyTimeout = responseBodyTimeout ?? RequestTimeout;
     }
 
     public async Task<RecordingResult> RecordAsync(
@@ -119,7 +122,7 @@ public sealed class HlsRecordingService : IRecordingService
             {
                 prefetchDirectory = Path.GetTempPath();
             }
-            await using var prefetcher = new SegmentPrefetcher(prefetchDirectory, cancellationToken);
+            await using var prefetcher = new SegmentPrefetcher(prefetchDirectory, _responseBodyTimeout, cancellationToken);
 
             while (true)
             {
@@ -272,6 +275,11 @@ public sealed class HlsRecordingService : IRecordingService
                     : null;
                 response?.EnsureSuccessStatusCode();
                 await using var source = prefetchedSource ?? await response!.Content.ReadAsStreamAsync(cancellationToken);
+                // 预取流在读本地分块或等队列；它的网络读取由下载端单独计时。
+                ValueTask<int> ReadAsync(Memory<byte> buffer) => response is not null
+                    ? ReadSegmentBodyAsync(source, buffer, _responseBodyTimeout, cancellationToken)
+                    : source.ReadAsync(buffer, cancellationToken);
+
                 psiNormalizer.BeginSegment(sequence, allowBoundaryRepair);
                 repairerStarted = true;
 
@@ -293,7 +301,7 @@ public sealed class HlsRecordingService : IRecordingService
                         var remaining = canRepair && preambleLength < 2 * HlsPsiPrefixNormalizer.PacketSize
                             ? 2 * HlsPsiPrefixNormalizer.PacketSize - preambleLength
                             : preamble.Length - preambleLength;
-                        pendingRead = source.ReadAsync(preamble.AsMemory(preambleLength, remaining), cancellationToken).AsTask();
+                        pendingRead = ReadAsync(preamble.AsMemory(preambleLength, remaining)).AsTask();
                         if (deadline is not null && await Task.WhenAny(pendingRead, deadline) == deadline)
                         {
                             cancellationToken.ThrowIfCancellationRequested();
@@ -419,7 +427,7 @@ public sealed class HlsRecordingService : IRecordingService
                 {
                     while (!sourceEnded)
                     {
-                        var read = await source.ReadAsync(buffer.AsMemory(0, buffer.Length), cancellationToken);
+                        var read = await ReadAsync(buffer.AsMemory());
                         if (read == 0)
                         {
                             break;
@@ -482,7 +490,7 @@ public sealed class HlsRecordingService : IRecordingService
         }
     }
 
-    private static async Task<HlsPlaylist> LoadMediaPlaylistAsync(Uri uri, CancellationToken cancellationToken)
+    private async Task<HlsPlaylist> LoadMediaPlaylistAsync(Uri uri, CancellationToken cancellationToken)
     {
         var (content, finalUri) = await FetchTextWithRetryAsync(uri, cancellationToken);
         if (IsMasterPlaylist(content))
@@ -500,13 +508,13 @@ public sealed class HlsRecordingService : IRecordingService
         return ParseMediaPlaylist(content, finalUri);
     }
 
-    private static async Task<HlsPlaylist> FetchMediaPlaylistWithRetryAsync(Uri uri, CancellationToken cancellationToken)
+    private async Task<HlsPlaylist> FetchMediaPlaylistWithRetryAsync(Uri uri, CancellationToken cancellationToken)
     {
         var (content, finalUri) = await FetchTextWithRetryAsync(uri, cancellationToken);
         return ParseMediaPlaylist(content, finalUri);
     }
 
-    private static async Task<(string Content, Uri FinalUri)> FetchTextWithRetryAsync(
+    private async Task<(string Content, Uri FinalUri)> FetchTextWithRetryAsync(
         Uri uri, CancellationToken cancellationToken)
     {
         Exception? lastError = null;
@@ -516,7 +524,7 @@ public sealed class HlsRecordingService : IRecordingService
             {
                 using var response = await HttpClient.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
                 response.EnsureSuccessStatusCode();
-                var content = await response.Content.ReadAsStringAsync(cancellationToken);
+                var content = await ReadPlaylistBodyAsync(response.Content, cancellationToken);
                 return (content, response.RequestMessage?.RequestUri ?? uri);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -534,6 +542,41 @@ public sealed class HlsRecordingService : IRecordingService
         }
 
         throw new InvalidOperationException($"获取 HLS 播放列表失败: {lastError?.Message}", lastError);
+    }
+
+    private async Task<string> ReadPlaylistBodyAsync(HttpContent content, CancellationToken cancellationToken)
+    {
+        // ResponseHeadersRead 仅在收到响应头之前使用 HttpClient.Timeout。
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(_responseBodyTimeout);
+        try
+        {
+            return await content.ReadAsStringAsync(timeout.Token);
+        }
+        catch (OperationCanceledException ex) when (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException("HLS 播放列表响应体读取超时", ex);
+        }
+    }
+
+    private static async ValueTask<int> ReadSegmentBodyAsync(
+        Stream source, Memory<byte> buffer, TimeSpan readTimeout, CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        try
+        {
+            var read = source.ReadAsync(buffer, timeout.Token);
+            if (!read.IsCompleted)
+            {
+                // 只给等网络数据的读取计时，读完成即释放计时器，不覆盖下游处理。
+                timeout.CancelAfter(readTimeout);
+            }
+            return await read;
+        }
+        catch (OperationCanceledException ex) when (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException("HLS 分片响应体读取超时", ex);
+        }
     }
 
     private static bool IsMasterPlaylist(string content) =>
@@ -774,14 +817,14 @@ public sealed class HlsRecordingService : IRecordingService
         }
     }
 
-    private sealed class SegmentPrefetcher(string directory, CancellationToken cancellationToken) : IAsyncDisposable
+    private sealed class SegmentPrefetcher(string directory, TimeSpan responseBodyTimeout, CancellationToken cancellationToken) : IAsyncDisposable
     {
         private readonly Dictionary<long, PrefetchedSegment> _pending = new();
 
         public void Start(HlsSegment segment)
         {
             if (!_pending.ContainsKey(segment.Sequence))
-                _pending.Add(segment.Sequence, new PrefetchedSegment(segment.Uri, directory, cancellationToken));
+                _pending.Add(segment.Sequence, new PrefetchedSegment(segment.Uri, directory, responseBodyTimeout, cancellationToken));
         }
 
         public Stream? Take(long sequence)
@@ -812,15 +855,16 @@ public sealed class HlsRecordingService : IRecordingService
         private string? _currentPath;
         private int _disposed;
 
-        public PrefetchedSegment(Uri uri, string directory, CancellationToken cancellationToken)
+        public PrefetchedSegment(Uri uri, string directory, TimeSpan responseBodyTimeout, CancellationToken cancellationToken)
         {
             _stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            _download = DownloadAsync(uri, directory, _stop.Token);
+            _download = DownloadAsync(uri, directory, responseBodyTimeout, _stop.Token);
         }
 
         public void Activate() => _active.TrySetResult();
 
-        private async Task DownloadAsync(Uri uri, string directory, CancellationToken cancellationToken)
+        private async Task DownloadAsync(
+            Uri uri, string directory, TimeSpan responseBodyTimeout, CancellationToken cancellationToken)
         {
             Exception? error = null;
             var buffer = ArrayPool<byte>.Shared.Rent(ChunkBytes);
@@ -840,7 +884,9 @@ public sealed class HlsRecordingService : IRecordingService
                     {
                         while (length < ChunkBytes)
                         {
-                            pendingRead ??= input.ReadAsync(readBuffer.AsMemory(0, Math.Min(CopyBufferBytes, ChunkBytes - length)), cancellationToken).AsTask();
+                            pendingRead ??= ReadSegmentBodyAsync(
+                                input, readBuffer.AsMemory(0, Math.Min(CopyBufferBytes, ChunkBytes - length)),
+                                responseBodyTimeout, cancellationToken).AsTask();
                             if (length > 0 && await Task.WhenAny(pendingRead, _active.Task) != pendingRead) break;
                             var read = await pendingRead;
                             pendingRead = null;

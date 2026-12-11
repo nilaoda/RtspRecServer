@@ -13,6 +13,8 @@ namespace RtspRecServer.Tests.Recording;
 
 public class HlsRecordingServiceTests
 {
+    private static readonly TimeSpan ShortResponseBodyTimeout = TimeSpan.FromSeconds(1);
+
     [Theory]
     [InlineData(true, false)]
     [InlineData(false, false)]
@@ -52,6 +54,68 @@ public class HlsRecordingServiceTests
         finally
         {
             listener.Stop();
+        }
+    }
+
+    [Fact]
+    public async Task RecordAsync_RetriesAndReportsStalledPlaylistBody()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var requests = 0;
+        var server = ServeStalledResponsesAsync();
+
+        try
+        {
+            var recorder = new HlsRecordingService(null, null, ShortResponseBodyTimeout);
+            var result = await recorder.RecordAsync(
+                new RecordingTask { Url = $"http://127.0.0.1:{port}/media.m3u8", IsHls = true, IsLookback = true },
+                string.Empty, null, "MP2T/TCP", _ => { }, deadline.Token, Stream.Null).WaitAsync(deadline.Token);
+
+            Assert.False(result.Success);
+            Assert.Contains("HLS 播放列表响应体读取超时", result.ErrorMessage);
+            Assert.Equal(0, result.BytesWritten);
+            Assert.Equal(3, Volatile.Read(ref requests));
+        }
+        finally
+        {
+            deadline.Cancel();
+            await server;
+        }
+
+        async Task ServeStalledResponsesAsync()
+        {
+            var clients = new List<TcpClient>();
+            var prefix = Utf8("#EXTM3U\n");
+            try
+            {
+                for (var attempt = 0; attempt < 3; attempt++)
+                {
+                    var client = await listener.AcceptTcpClientAsync(deadline.Token);
+                    clients.Add(client);
+                    var stream = client.GetStream();
+                    var request = await ReadRequestHeadersAsync(stream, deadline.Token);
+                    Assert.StartsWith("GET /media.m3u8 ", request);
+                    Interlocked.Increment(ref requests);
+                    await WriteResponseHeadersAsync(stream, "application/vnd.apple.mpegurl", prefix.Length + 1, deadline.Token);
+                    await stream.WriteAsync(prefix, deadline.Token);
+                }
+
+                // Keep the connections open so the client sees a stall, not a truncated response.
+                await Task.Delay(Timeout.InfiniteTimeSpan, deadline.Token);
+            }
+            catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+            {
+            }
+            finally
+            {
+                foreach (var client in clients)
+                {
+                    client.Dispose();
+                }
+            }
         }
     }
 
@@ -129,8 +193,10 @@ public class HlsRecordingServiceTests
         }
     }
 
-    [Fact]
-    public async Task RecordAsync_StreamsPrefetchAndCleansUpOnCancellation()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RecordAsync_StreamsPrefetchAndCleansUpWhenInterrupted(bool cancelByCaller)
     {
         var directory = Directory.CreateTempSubdirectory("hls-prefetch-stop-");
         using var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -173,16 +239,32 @@ public class HlsRecordingServiceTests
         {
             var config = new RtspRecServer.Server.Services.ConfigurationService(directory.FullName);
             using var output = new ObservingOutputStream(first.Length + 188);
-            var recording = new HlsRecordingService(config).RecordAsync(
+            var recorder = new HlsRecordingService(config, psiLogRoot: null,
+                responseBodyTimeout: cancelByCaller ? null : ShortResponseBodyTimeout);
+            var recording = recorder.RecordAsync(
                 new RecordingTask { Url = $"http://127.0.0.1:{port}/media.m3u8", IsHls = true },
                 Path.Combine(directory.FullName, "output.ts"), null, "MP2T/TCP", _ => { }, stop.Token, output);
-            await output.ThresholdReached.WaitAsync(deadline.Token);
-            stop.Cancel();
+            if (cancelByCaller)
+            {
+                await output.ThresholdReached.WaitAsync(deadline.Token);
+                stop.Cancel();
+            }
+
             var result = await recording.WaitAsync(deadline.Token);
             release.TrySetResult();
             await server;
             Assert.False(result.Success);
             Assert.Equal(output.Length, result.BytesWritten);
+            if (cancelByCaller)
+            {
+                Assert.Null(result.ErrorMessage);
+            }
+            else
+            {
+                Assert.False(stop.IsCancellationRequested);
+                Assert.Contains("HLS 分片响应体读取超时", result.ErrorMessage);
+                Assert.Equal(first.Concat(second).ToArray(), output.ToArray());
+            }
             Assert.Empty(Directory.GetFiles(directory.FullName, ".hls-prefetch-*.tmp"));
         }
         finally
@@ -746,9 +828,10 @@ public class HlsRecordingServiceTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task RecordAsync_PreservesValidPrefixAndDoesNotRetryAfterReadFailure(bool candidateBoundary)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task RecordAsync_PreservesValidPrefixAndDoesNotRetryAfterReadFailure(bool candidateBoundary, bool upstreamTimeout)
     {
         var fixture = new PsiStreamFixture();
         var first = fixture.NextSegment(stalePrefix: false);
@@ -769,23 +852,32 @@ public class HlsRecordingServiceTests
         var releaseBody = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var requests = new RequestCounter();
         var serverTask = ServePartialPreambleAsync(listener, previous, partial.Bytes, prefixLength,
-            truncateBody: true, prefixSent, releaseBody, requests, serverStop.Token);
+            truncateBody: !upstreamTimeout, prefixSent, releaseBody, requests, serverStop.Token);
 
         try
         {
-            var recordTask = new HlsRecordingService().RecordAsync(
+            var recorder = new HlsRecordingService(null, null, upstreamTimeout ? ShortResponseBodyTimeout : null);
+            var recordTask = recorder.RecordAsync(
                 new RecordingTask { Url = $"http://127.0.0.1:{port}/media.m3u8", IsLive = true },
                 string.Empty, targetDuration: null, recordingTransport: "MP2T/TCP", onProgress: _ => { },
                 cancellationToken: cancellation.Token, output: output);
 
             await prefixSent.Task.WaitAsync(TimeSpan.FromSeconds(8));
-            // Close before the candidate-prefix decision timeout, after the bytes reach loopback.
-            await Task.Delay(TimeSpan.FromMilliseconds(800));
-            releaseBody.TrySetResult(true);
+            if (!upstreamTimeout)
+            {
+                // Close before the candidate-prefix decision timeout, after the bytes reach loopback.
+                await Task.Delay(TimeSpan.FromMilliseconds(800));
+                releaseBody.TrySetResult(true);
+            }
             var result = await recordTask.WaitAsync(TimeSpan.FromSeconds(10));
 
             var expected = (previous ?? []).Concat(partial.Bytes.Take(prefixLength)).ToArray();
             Assert.False(result.Success);
+            if (upstreamTimeout)
+            {
+                Assert.False(cancellation.IsCancellationRequested);
+                Assert.Contains("HLS 分片响应体读取超时", result.ErrorMessage);
+            }
             Assert.Equal(expected, output.ToArray());
             Assert.Equal(expected.Length, result.BytesWritten);
             Assert.Equal(1, Volatile.Read(ref requests.SegmentRequests));
@@ -798,6 +890,28 @@ public class HlsRecordingServiceTests
             listener.Stop();
             await serverTask;
         }
+    }
+
+    [Fact]
+    public async Task RecordAsync_SlowOutputDoesNotConsumeNetworkReadBudget()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var segment = CreateTsPayload(4, 0x11);
+        using var output = new ObservingOutputStream(segment.Length, ShortResponseBodyTimeout + TimeSpan.FromMilliseconds(500));
+        var playlist = Utf8("#EXTM3U\n#EXTINF:6,\nseg.ts\n#EXT-X-ENDLIST\n");
+        var server = ServeAsync(listener, deadline.Token,
+            ("/media.m3u8", "application/vnd.apple.mpegurl", playlist), ("/seg.ts", "video/mp2t", segment));
+
+        var recorder = new HlsRecordingService(null, null, ShortResponseBodyTimeout);
+        var result = await recorder.RecordAsync(
+            new RecordingTask { Url = $"http://127.0.0.1:{port}/media.m3u8", IsHls = true, IsLive = true },
+            string.Empty, null, "MP2T/TCP", _ => { }, deadline.Token, output).WaitAsync(deadline.Token);
+
+        await server;
+        AssertRecordedBytes(result, output.ToArray(), segment);
     }
 
     [Theory]
@@ -1638,22 +1752,25 @@ public class HlsRecordingServiceTests
         return [.. section, (byte)(crc >> 24), (byte)(crc >> 16), (byte)(crc >> 8), (byte)crc];
     }
 
-    private sealed class ObservingOutputStream(long threshold) : MemoryStream
+    private sealed class ObservingOutputStream(long threshold, TimeSpan firstWriteDelay = default) : MemoryStream
     {
         private readonly TaskCompletionSource<bool> _thresholdReached =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public Task ThresholdReached => _thresholdReached.Task;
 
-        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (Length == 0 && firstWriteDelay > TimeSpan.Zero)
+            {
+                await Task.Delay(firstWriteDelay, cancellationToken);
+            }
             Write(buffer.Span);
             if (Length >= threshold)
             {
                 _thresholdReached.TrySetResult(true);
             }
-            return ValueTask.CompletedTask;
         }
 
         public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
