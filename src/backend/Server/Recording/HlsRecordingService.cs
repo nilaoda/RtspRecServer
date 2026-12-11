@@ -3,6 +3,8 @@ using System.Globalization;
 using System.Net;
 using System.Threading.Channels;
 using Serilog;
+using Serilog.Core;
+using Serilog.Events;
 using RtspRecServer.Server.Recording.TsAnalysis;
 using RtspRecServer.Server.Services;
 using RtspRecServer.Shared;
@@ -16,6 +18,8 @@ namespace RtspRecServer.Server.Recording;
 /// </summary>
 public sealed class HlsRecordingService : IRecordingService
 {
+    internal const string PsiLogSource = "RtspRecServer.HlsPsi";
+
     private const int MaxAttempts = 3;
     private const int CopyBufferBytes = 64 * 1024;
     private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(1);
@@ -23,10 +27,17 @@ public sealed class HlsRecordingService : IRecordingService
     private static readonly TimeSpan PreambleDecisionTimeout = TimeSpan.FromSeconds(2);
     private static readonly HttpClient HttpClient = CreateHttpClient();
     private readonly ConfigurationService? _configurationService;
+    private readonly Serilog.ILogger? _psiLogRoot;
 
     public HlsRecordingService(ConfigurationService? configurationService = null)
+        : this(configurationService, null)
+    {
+    }
+
+    internal HlsRecordingService(ConfigurationService? configurationService, Serilog.ILogger? psiLogRoot)
     {
         _configurationService = configurationService;
+        _psiLogRoot = psiLogRoot;
     }
 
     public async Task<RecordingResult> RecordAsync(
@@ -203,7 +214,7 @@ public sealed class HlsRecordingService : IRecordingService
         }
     }
 
-    private static async Task<SegmentCopyResult> CopySegmentWithRetryAsync(
+    private async Task<SegmentCopyResult> CopySegmentWithRetryAsync(
         Uri uri,
         Stream sink,
         TsLiveAnalysisSession? analysis,
@@ -373,11 +384,18 @@ public sealed class HlsRecordingService : IRecordingService
                 await WriteAsync(transformed.Bytes);
                 sourceBytes += preambleLength;
 
-                foreach (var change in transformed.Changes)
+                if (transformed.Changes.Count > 0)
                 {
-                    Log.Debug(
-                        "HLS 分片片头重复 PSI 的 CC 已规范: 序号={Sequence}, PID=0x{Pid:X4}, 原值={ActualCc}, 修正={PreviousCc}",
-                        sequence, change.Pid, change.ActualCc, change.PreviousCc);
+                    var psiLog = (_psiLogRoot ?? Log.Logger).ForContext(Constants.SourceContextPropertyName, PsiLogSource);
+                    if (psiLog.IsEnabled(LogEventLevel.Debug))
+                    {
+                        foreach (var change in transformed.Changes)
+                        {
+                            psiLog.Debug(
+                                "HLS 分片片头重复 PSI 的 CC 已规范: 序号={Sequence}, PID=0x{Pid:X4}, 原值={ActualCc}, 修正={PreviousCc}",
+                                sequence, change.Pid, change.ActualCc, change.PreviousCc);
+                        }
+                    }
                 }
 
                 if (pendingRead is not null)

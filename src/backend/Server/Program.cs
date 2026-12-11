@@ -19,7 +19,7 @@ var logsPath = Path.Combine(AppContext.BaseDirectory, "logs");
 Directory.CreateDirectory(logsPath);
 const string logOutputTemplate = "{LocalTimestamp:yyyy-MM-dd HH:mm:ss.fff} [{Level:u3}] {Message:lj}{NewLine}{Exception}";
 
-Log.Logger = new LoggerConfiguration()
+var loggerConfiguration = new LoggerConfiguration()
     .MinimumLevel.Information()
     .MinimumLevel.Override("Microsoft", LogEventLevel.Warning)
     .MinimumLevel.Override("Microsoft.AspNetCore", LogEventLevel.Warning)
@@ -29,8 +29,12 @@ Log.Logger = new LoggerConfiguration()
         path: Path.Combine(logsPath, "log-.txt"),
         rollingInterval: RollingInterval.Day,
         retainedFileCountLimit: 30,
-        outputTemplate: logOutputTemplate)
-    .CreateLogger();
+        outputTemplate: logOutputTemplate);
+if (Environment.GetEnvironmentVariable("RTSPREC_HLS_PSI_DEBUG") == "1")
+{
+    loggerConfiguration.MinimumLevel.Override(HlsRecordingService.PsiLogSource, LogEventLevel.Debug);
+}
+Log.Logger = loggerConfiguration.CreateLogger();
 
 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 

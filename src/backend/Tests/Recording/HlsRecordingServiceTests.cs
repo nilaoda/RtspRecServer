@@ -5,6 +5,9 @@ using RtspRecServer.Server.Recording;
 using RtspRecServer.Server.Recording.TsAnalysis;
 using RtspRecServer.Shared;
 using RtspRecServer.Tests.TestSupport;
+using Serilog;
+using Serilog.Core;
+using Serilog.Events;
 
 namespace RtspRecServer.Tests.Recording;
 
@@ -320,6 +323,48 @@ public class HlsRecordingServiceTests
         {
             Assert.Contains(result.TsCheck.AudioTracks,
                 track => track.Pid == AudioPid && track.Label.Contains("AC-3", StringComparison.Ordinal));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RecordAsync_PsiLoggingDoesNotChangeOutput(bool enablePsiDebug)
+    {
+        var sink = new PsiLogSink();
+        var loggerConfiguration = new LoggerConfiguration().MinimumLevel.Information();
+        if (enablePsiDebug)
+        {
+            loggerConfiguration.MinimumLevel.Override(HlsRecordingService.PsiLogSource, LogEventLevel.Debug);
+        }
+        using var logger = loggerConfiguration.WriteTo.Sink(sink).CreateLogger();
+        var fixture = new PsiStreamFixture();
+        var first = fixture.NextSegment(stalePrefix: false);
+        var second = fixture.NextSegment(stalePrefix: true);
+
+        var (result, output) = await RecordSegmentsAsync([first.Bytes, second.Bytes], psiLogRoot: logger);
+
+        AssertRecordedBytes(result, output, first.Bytes, second.RepairedBytes);
+        if (!enablePsiDebug)
+        {
+            Assert.Empty(sink.Events);
+            return;
+        }
+
+        Assert.Collection(sink.Events,
+            item => AssertRepairEvent(item, PatPid, 0),
+            item => AssertRepairEvent(item, PmtPid, 1));
+
+        void AssertRepairEvent(LogEvent item, int pid, int prefixIndex)
+        {
+            Assert.Equal(LogEventLevel.Debug, item.Level);
+            Assert.Equal("RtspRecServer.HlsPsi", Property<string>(Constants.SourceContextPropertyName));
+            Assert.Equal(43L, Property<long>("Sequence"));
+            Assert.Equal(pid, Property<int>("Pid"));
+            Assert.Equal(PacketCounter(second.Bytes, prefixIndex), Property<int>("ActualCc"));
+            Assert.Equal(PacketCounter(second.RepairedBytes, prefixIndex), Property<int>("PreviousCc"));
+
+            T Property<T>(string name) => Assert.IsType<T>(Assert.IsType<ScalarValue>(item.Properties[name]).Value);
         }
     }
 
@@ -1209,7 +1254,8 @@ public class HlsRecordingServiceTests
         bool sequenceGap = false,
         int? refreshedDiscontinuitySequence = null,
         bool isLookback = false,
-        Action<RecordingProgress>? onProgress = null)
+        Action<RecordingProgress>? onProgress = null,
+        Serilog.ILogger? psiLogRoot = null)
     {
         if ((sequenceGap || refreshedDiscontinuitySequence.HasValue) && segments.Length != 2)
         {
@@ -1270,7 +1316,10 @@ public class HlsRecordingServiceTests
         try
         {
             using var output = new MemoryStream();
-            var result = await new HlsRecordingService().RecordAsync(
+            var recorder = psiLogRoot is null
+                ? new HlsRecordingService()
+                : new HlsRecordingService(configurationService: null, psiLogRoot);
+            var result = await recorder.RecordAsync(
                 new RecordingTask { Url = $"http://127.0.0.1:{port}/media.m3u8", IsLive = !isLookback, IsLookback = isLookback },
                 string.Empty,
                 targetDuration: null,
@@ -1332,6 +1381,13 @@ public class HlsRecordingServiceTests
             Assert.Equal((PacketCounter(previous, previousLast) + 1) & 0x0F,
                 PacketCounter(current, currentFirst));
         }
+    }
+
+    private sealed class PsiLogSink : ILogEventSink
+    {
+        public List<LogEvent> Events { get; } = [];
+
+        public void Emit(LogEvent logEvent) => Events.Add(logEvent);
     }
 
     private sealed record PsiSegment(byte[] Bytes, byte[] RepairedBytes, int LastPatCc);
