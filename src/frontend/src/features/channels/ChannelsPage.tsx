@@ -616,16 +616,14 @@ const ChannelsPage = () => {
   const selectedProbeChecking = detailChannelId !== null && probingIds.has(detailChannelId)
 
   const onAdd = async (values: ChannelFormValues) => {
-    try {
-        await addChannel({
-          name: values.name.trim(),
-          url: values.url.trim(),
-          group: values.group?.trim() || null,
-        })
-        form.reset()
-        setAddOpen(false)
-    } catch {
-        // Handled in context
+    const added = await addChannel({
+      name: values.name.trim(),
+      url: values.url.trim(),
+      group: values.group?.trim() || null,
+    })
+    if (added) {
+      form.reset()
+      setAddOpen(false)
     }
   }
 
@@ -638,26 +636,25 @@ const ChannelsPage = () => {
       }
       const original = channels.find((channel) => channel.id === id)
       const nextGroup = draft.group.trim() || null
-      try {
-        await updateChannel({ id, name: draft.name.trim(), url: draft.url.trim(), group: nextGroup })
-        setDrafts((prev) => {
-          const next = { ...prev }
-          delete next[id]
-          return next
-        })
-        if (original && original.url !== draft.url) void refresh()
-        if (groupFilter !== ALL_GROUPS) {
-          const stillVisible = groupFilter === UNGROUPED ? !nextGroup : nextGroup === groupFilter
-          if (!stillVisible) {
-            setSelectedChannelIds((prev) => {
-              const next = new Set(prev)
-              next.delete(id)
-              return next
-            })
-          }
+      const saved = await updateChannel({ id, name: draft.name.trim(), url: draft.url.trim(), group: nextGroup })
+      if (!saved) return
+
+      setDrafts((prev) => {
+        if (prev[id] !== draft) return prev
+        const next = { ...prev }
+        delete next[id]
+        return next
+      })
+      if (original && original.url !== draft.url) void refresh()
+      if (groupFilter !== ALL_GROUPS) {
+        const stillVisible = groupFilter === UNGROUPED ? !nextGroup : nextGroup === groupFilter
+        if (!stillVisible) {
+          setSelectedChannelIds((prev) => {
+            const next = new Set(prev)
+            next.delete(id)
+            return next
+          })
         }
-      } catch {
-          // Handled in context
       }
     },
     [channels, drafts, groupFilter, refresh, updateChannel],

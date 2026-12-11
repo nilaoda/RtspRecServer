@@ -528,9 +528,10 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
       try {
         await addChannel(payload)
         notifySuccess('已添加频道')
-        reloadChannels()
+        void reloadChannels()
+        return true
       } catch {
-        return
+        return false
       }
     },
     [notifySuccess, reloadChannels],
@@ -541,10 +542,11 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
       try {
         await updateChannel(payload.id, payload)
         notifySuccess('已保存')
-        reloadChannels()
-        reloadChannelProfiles()
+        void reloadChannels()
+        void reloadChannelProfiles()
+        return true
       } catch {
-        return
+        return false
       }
     },
     [notifySuccess, reloadChannels, reloadChannelProfiles],
