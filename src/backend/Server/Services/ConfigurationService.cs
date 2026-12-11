@@ -170,6 +170,12 @@ public sealed class ConfigurationService
                     throw new InvalidOperationException("节目表更新时间格式必须为 HH:mm");
                 }
 
+                var refreshIntervalHours = epgUpdate.RefreshIntervalHours ?? epg.RefreshIntervalHours;
+                if (refreshIntervalHours is < 1 or > 24)
+                {
+                    throw new InvalidOperationException("节目表自动刷新间隔必须在 1-24 小时之间");
+                }
+
                 var cacheHours = epgUpdate.CacheDurationHours ?? epg.CacheDurationHours;
                 if (cacheHours is < 1 or > 24 * 30)
                 {
@@ -180,6 +186,7 @@ public sealed class ConfigurationService
                 {
                     Url = url,
                     UpdateTime = updateTime,
+                    RefreshIntervalHours = refreshIntervalHours,
                     CacheDurationHours = cacheHours
                 };
             }
@@ -745,8 +752,12 @@ public sealed class ConfigurationService
         var epg = config.Epg ?? defaults;
         var epgUrl = string.IsNullOrWhiteSpace(epg.Url) ? defaults.Url : epg.Url;
         var updateTime = IsValidClock(epg.UpdateTime) ? epg.UpdateTime : defaults.UpdateTime;
+        var refreshIntervalHours = epg.RefreshIntervalHours is < 1 or > 24
+            ? defaults.RefreshIntervalHours
+            : epg.RefreshIntervalHours;
         var cacheHours = epg.CacheDurationHours is < 1 or > 720 ? defaults.CacheDurationHours : epg.CacheDurationHours;
-        if (epg.Url != epgUrl || epg.UpdateTime != updateTime || epg.CacheDurationHours != cacheHours)
+        if (epg.Url != epgUrl || epg.UpdateTime != updateTime
+            || epg.RefreshIntervalHours != refreshIntervalHours || epg.CacheDurationHours != cacheHours)
         {
             config = config with
             {
@@ -754,6 +765,7 @@ public sealed class ConfigurationService
                 {
                     Url = epgUrl,
                     UpdateTime = updateTime,
+                    RefreshIntervalHours = refreshIntervalHours,
                     CacheDurationHours = cacheHours
                 }
             };

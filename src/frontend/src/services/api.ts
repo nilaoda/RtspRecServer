@@ -344,6 +344,7 @@ export type UpdateConfigPayload = {
   epg?: {
     url?: string
     updateTime?: string
+    refreshIntervalHours?: number
     cacheDurationHours?: number
   }
 }

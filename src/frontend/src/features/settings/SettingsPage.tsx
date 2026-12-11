@@ -67,6 +67,11 @@ const settingsSchema = z
       .min(1, '节目表地址不能为空')
       .refine((value) => /^https?:\/\//i.test(value), '请输入 http(s) 地址'),
     epgUpdateTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, '格式为 HH:mm'),
+    epgRefreshIntervalHours: z.coerce
+      .number()
+      .int('必须是整数')
+      .min(1, '范围 1-24 小时')
+      .max(24, '范围 1-24 小时'),
     epgCacheDurationHours: z.coerce.number().int('必须是整数').min(1, '必须大于 0').max(720, '最多 720 小时'),
   })
   .superRefine((values, ctx) => {
@@ -113,6 +118,7 @@ const SettingsPage = () => {
     taskErrorLogMaxEntries: appConfig?.taskErrorLogMaxEntries ?? 10_000,
     epgUrl: appConfig?.epg?.url ?? '',
     epgUpdateTime: appConfig?.epg?.updateTime ?? '08:00',
+    epgRefreshIntervalHours: appConfig?.epg?.refreshIntervalHours ?? 24,
     epgCacheDurationHours: appConfig?.epg?.cacheDurationHours ?? 24,
   }
 
@@ -156,6 +162,7 @@ const SettingsPage = () => {
         epg: {
           url: values.epgUrl.trim(),
           updateTime: values.epgUpdateTime,
+          refreshIntervalHours: values.epgRefreshIntervalHours,
           cacheDurationHours: values.epgCacheDurationHours,
         },
       })
@@ -547,11 +554,25 @@ const SettingsPage = () => {
                   name="epgUpdateTime"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>每日自动更新时间</FormLabel>
+                      <FormLabel>自动刷新基准时间</FormLabel>
                       <FormControl>
                         <Input type="time" {...field} />
                       </FormControl>
-                      <FormDescription>修改后约 1 分钟内生效。</FormDescription>
+                      <FormDescription>以此时刻作为刷新周期基准；间隔为 24 小时即每日此时刷新。</FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name="epgRefreshIntervalHours"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>自动刷新间隔（小时）</FormLabel>
+                      <FormControl>
+                        <Input type="number" min={1} max={24} {...field} />
+                      </FormControl>
+                      <FormDescription>每隔 1–24 小时刷新一次；修改后约 1 分钟内生效。</FormDescription>
                       <FormMessage />
                     </FormItem>
                   )}

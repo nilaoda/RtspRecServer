@@ -32,6 +32,7 @@ public sealed record EpgConfig
 {
     public string Url { get; init; } = "https://epg.zsdc.eu.org/t.xml";
     public string UpdateTime { get; init; } = "08:00";
+    public int RefreshIntervalHours { get; init; } = 24;
     public int CacheDurationHours { get; init; } = 24;
 }
 
@@ -39,6 +40,7 @@ public sealed record EpgConfigUpdate
 {
     public string? Url { get; init; }
     public string? UpdateTime { get; init; }
+    public int? RefreshIntervalHours { get; init; }
     public int? CacheDurationHours { get; init; }
 }
 

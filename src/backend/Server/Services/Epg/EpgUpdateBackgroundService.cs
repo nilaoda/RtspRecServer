@@ -108,14 +108,29 @@ namespace RtspRecServer.Server.Services.Epg
         private DateTime GetNextUpdateTime(DateTime now)
         {
             var config = _configurationService.GetAppConfig();
-            var updateTimeStr = config.Epg?.UpdateTime ?? "08:00";
+            return CalculateNextUpdateTime(now, config.Epg);
+        }
+
+        internal static DateTime CalculateNextUpdateTime(DateTime now, EpgConfig? config)
+        {
+            config ??= new EpgConfig();
+            var updateTimeStr = config.UpdateTime;
             if (!TimeSpan.TryParse(updateTimeStr, out var updateTime))
             {
                 updateTime = TimeSpan.FromHours(8); // 默认8点
             }
 
-            var next = now.Date.Add(updateTime);
-            return now >= next ? next.AddDays(1) : next;
+            var intervalHours = config.RefreshIntervalHours is < 1 or > 24
+                ? 24
+                : config.RefreshIntervalHours;
+            var anchor = now.Date.Add(updateTime);
+            if (anchor > now)
+            {
+                anchor = anchor.AddDays(-1);
+            }
+
+            var elapsedIntervals = Math.Floor((now - anchor).TotalHours / intervalHours) + 1;
+            return anchor.AddHours(elapsedIntervals * intervalHours);
         }
 
         private async Task UpdateEpgDataAsync(CancellationToken cancellationToken)

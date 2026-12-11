@@ -374,6 +374,7 @@ public class ConfigurationServiceTests
                 {
                     Url = " http://epg.example.com/e.xml.gz ",
                     UpdateTime = "06:30",
+                    RefreshIntervalHours = 1,
                     CacheDurationHours = 6
                 }
             });
@@ -393,6 +394,7 @@ public class ConfigurationServiceTests
             Assert.Equal(5000, updated.TaskErrorLogMaxEntries);
             Assert.Equal("http://epg.example.com/e.xml.gz", updated.Epg.Url);
             Assert.Equal("06:30", updated.Epg.UpdateTime);
+            Assert.Equal(1, updated.Epg.RefreshIntervalHours);
             Assert.Equal(6, updated.Epg.CacheDurationHours);
 
             var reloaded = new ConfigurationService(directory).GetAppConfig();
@@ -400,6 +402,7 @@ public class ConfigurationServiceTests
             Assert.Equal(6, reloaded.HuaweiTimeOffsetHours);
             Assert.Equal(-3, reloaded.ZteTimeOffsetHours);
             Assert.Equal("viewer", reloaded.Username);
+            Assert.Equal(1, reloaded.Epg.RefreshIntervalHours);
         }
         finally
         {
@@ -522,7 +525,7 @@ public class ConfigurationServiceTests
     }
 
     [Fact]
-    public void UpdateAppConfig_RejectsInvalidTransportHostAndUpdateTime()
+    public void UpdateAppConfig_RejectsInvalidTransportHostUpdateTimeAndRefreshInterval()
     {
         var directory = CreateTempDirectory();
         try
@@ -537,6 +540,16 @@ public class ConfigurationServiceTests
                 () => service.UpdateAppConfig(new AppConfigUpdateRequest
                 {
                     Epg = new EpgConfigUpdate { UpdateTime = "8:00" }
+                }));
+            Assert.Throws<InvalidOperationException>(
+                () => service.UpdateAppConfig(new AppConfigUpdateRequest
+                {
+                    Epg = new EpgConfigUpdate { RefreshIntervalHours = 0 }
+                }));
+            Assert.Throws<InvalidOperationException>(
+                () => service.UpdateAppConfig(new AppConfigUpdateRequest
+                {
+                    Epg = new EpgConfigUpdate { RefreshIntervalHours = 25 }
                 }));
             Assert.Throws<InvalidOperationException>(
                 () => service.UpdateAppConfig(new AppConfigUpdateRequest
@@ -596,7 +609,30 @@ public class ConfigurationServiceTests
             Assert.True(config.WriteRecordingLog);
             Assert.Equal(10_000, config.TaskErrorLogMaxEntries);
             Assert.Equal("08:00", config.Epg.UpdateTime);
+            Assert.Equal(24, config.Epg.RefreshIntervalHours);
             Assert.Equal(24, config.Epg.CacheDurationHours);
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public void GetAppConfig_NormalizesInvalidEpgRefreshInterval()
+    {
+        var directory = CreateTempDirectory();
+        try
+        {
+            File.WriteAllText(Path.Combine(directory, "recsettings.json"), """
+            {
+              "epg": { "refreshIntervalHours": 0 }
+            }
+            """);
+
+            var config = new ConfigurationService(directory).GetAppConfig();
+
+            Assert.Equal(24, config.Epg.RefreshIntervalHours);
         }
         finally
         {

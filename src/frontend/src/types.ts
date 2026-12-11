@@ -3,6 +3,7 @@ export type PageKey = 'tasks' | 'channels' | 'recordings' | 'settings'
 export type EpgConfig = {
   url: string
   updateTime: string
+  refreshIntervalHours: number
   cacheDurationHours: number
 }
 
