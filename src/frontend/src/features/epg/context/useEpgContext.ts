@@ -7,6 +7,7 @@ export interface EpgContextType {
   categories: string[]
   loading: boolean
   refreshing: boolean
+  programsRevision: number
   error: string | null
   refresh: () => Promise<void>
   getChannelPrograms: (channelId: string) => Promise<EpgProgram[]>

@@ -364,8 +364,8 @@ export const getEpgChannels = () => fetchJson<EpgChannel[]>('/api/epg/channels',
 export const getEpgChannelPrograms = (channelId: string) => 
   fetchJson<BackendEpgProgram[]>(`/api/epg/channels/${channelId}/programs`, { silent: true })
 
-export const getEpgAllPrograms = () =>
-  fetchJson<EpgChannelWithPrograms[]>('/api/epg/programs', { silent: true })
+export const getEpgAllPrograms = (signal: AbortSignal) =>
+  fetchJson<EpgChannelWithPrograms[]>('/api/epg/programs', { silent: true, cache: 'no-store', signal })
 
 export const getEpgCurrentPrograms = () => fetchJson<BackendCurrentProgramInfo[]>(`/api/epg/current?t=${Date.now()}`, { silent: true })
 

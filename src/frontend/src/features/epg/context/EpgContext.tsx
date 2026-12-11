@@ -9,6 +9,7 @@ export const EpgProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [categories, setCategories] = useState<string[]>([])
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
+  const [programsRevision, setProgramsRevision] = useState(0)
   const [error, setError] = useState<string | null>(null)
   const lastRefreshRef = React.useRef<number>(0)
   const isRefreshingRef = React.useRef<boolean>(false)
@@ -121,6 +122,7 @@ export const EpgProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setError(null)
     try {
       await api.refreshEpgData()
+      setProgramsRevision((revision) => revision + 1)
       await loadAllData()
     } catch {
       setError('节目表刷新失败')
@@ -160,6 +162,7 @@ export const EpgProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         categories,
         loading,
         refreshing,
+        programsRevision,
         error,
         refresh,
         getChannelPrograms,

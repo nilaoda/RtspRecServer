@@ -1,9 +1,10 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Primitives;
 using RtspRecServer.Shared;
 
 namespace RtspRecServer.Server.Services.Epg
@@ -17,6 +18,8 @@ namespace RtspRecServer.Server.Services.Epg
         private readonly IMemoryCache _cache;
         private readonly ILogger<CachedEpgService> _logger;
         private readonly ConfigurationService _configurationService;
+        private readonly object _cacheLock = new();
+        private CancellationTokenSource _cacheGeneration = new();
 
         public CachedEpgService(
             IEpgService innerService,
@@ -37,62 +40,48 @@ namespace RtspRecServer.Server.Services.Epg
             return TimeSpan.FromHours(hours);
         }
 
-        private MemoryCacheEntryOptions CreateChannelCacheOptions() => new()
+        private async Task<List<T>> GetCachedListAsync<T>(
+            string cacheKey, Func<Task<List<T>>> loadAsync, Func<TimeSpan> getCacheDuration)
         {
-            SlidingExpiration = GetChannelCacheDuration(),
-            Priority = CacheItemPriority.Normal
-            // 不设置 Size，因为 MemoryCache 没有设置 SizeLimit
-        };
-
-        public async Task<List<EpgChannel>> GetChannelsAsync()
-        {
-            const string cacheKey = "epg_all_channels";
-            
-            if (_cache.TryGetValue(cacheKey, out List<EpgChannel>? cachedChannels) && cachedChannels != null)
+            CancellationTokenSource generation;
+            lock (_cacheLock)
             {
-                _logger.LogDebug("从缓存获取频道列表");
-                return cachedChannels;
-            }
-
-            var channels = await _innerService.GetChannelsAsync();
-
-            // 空结果不缓存（首屏与数据源未就绪的竞态会返回空列表），否则空状态会被缓存
-            if (channels.Count > 0)
-            {
-                _cache.Set(cacheKey, channels, CreateChannelCacheOptions());
-            }
-
-            _logger.LogDebug($"缓存频道列表，共{channels.Count}个频道");
-            return channels;
-        }
-
-        public async Task<List<EpgProgram>> GetChannelProgramsAsync(string channelId)
-        {
-            var cacheKey = $"epg_channel_programs_{channelId}";
-            
-            if (_cache.TryGetValue(cacheKey, out List<EpgProgram>? cachedPrograms) && cachedPrograms != null)
-            {
-                _logger.LogDebug($"从缓存获取频道节目表: {channelId}");
-                return cachedPrograms;
-            }
-
-            var programs = await _innerService.GetChannelProgramsAsync(channelId);
-
-            // 节目信息缓存时间较短（5分钟），因为节目表会频繁变化；空结果不缓存
-            if (programs.Count > 0)
-            {
-                var programCacheOptions = new MemoryCacheEntryOptions
+                if (_cache.TryGetValue(cacheKey, out List<T>? cached) && cached != null)
                 {
-                    SlidingExpiration = TimeSpan.FromMinutes(5),
-                    Priority = CacheItemPriority.Normal
-                };
+                    _logger.LogDebug("从缓存获取 EPG 数据: {CacheKey}", cacheKey);
+                    return cached;
+                }
 
-                _cache.Set(cacheKey, programs, programCacheOptions);
+                generation = _cacheGeneration;
             }
-            
-            _logger.LogDebug($"缓存频道节目表: {channelId}，共{programs.Count}个节目");
-            return programs;
+
+            var items = await loadAsync();
+            // 空结果可能是数据尚未就绪，不缓存。
+            if (items.Count > 0)
+            {
+                var duration = getCacheDuration();
+                lock (_cacheLock)
+                {
+                    // 刷新前开始的查询可以完成，但不能把旧结果写入新一轮缓存。
+                    if (generation == _cacheGeneration)
+                    {
+                        var options = new MemoryCacheEntryOptions { SlidingExpiration = duration };
+                        options.AddExpirationToken(new CancellationChangeToken(generation.Token));
+                        _cache.Set(cacheKey, items, options);
+                        _logger.LogDebug("缓存 EPG 数据: {CacheKey}，共{Count}项", cacheKey, items.Count);
+                    }
+                }
+            }
+
+            return items;
         }
+
+        public Task<List<EpgChannel>> GetChannelsAsync() =>
+            GetCachedListAsync("epg_all_channels", _innerService.GetChannelsAsync, GetChannelCacheDuration);
+
+        public Task<List<EpgProgram>> GetChannelProgramsAsync(string channelId) =>
+            GetCachedListAsync($"epg_channel_programs_{channelId}",
+                () => _innerService.GetChannelProgramsAsync(channelId), () => TimeSpan.FromMinutes(5));
 
         public async Task<List<EpgChannelWithPrograms>> GetAllChannelProgramsAsync()
         {
@@ -107,66 +96,28 @@ namespace RtspRecServer.Server.Services.Epg
             return await _innerService.GetCurrentProgramsAsync();
         }
 
-        public async Task RefreshEpgDataAsync(System.Threading.CancellationToken cancellationToken = default)
+        public async Task RefreshEpgDataAsync(CancellationToken cancellationToken = default)
         {
             _logger.LogInformation("开始刷新EPG数据");
-            
-            // 刷新数据时清除所有缓存
-            ClearAllCache();
-            
+
             await _innerService.RefreshEpgDataAsync(cancellationToken);
-            
+            ClearAllCache();
+
             _logger.LogInformation("EPG数据刷新完成");
         }
 
         public async Task SaveEpgDataAsync(EpgDataCache epgData)
         {
-            // 保存数据时也清除缓存，确保下次获取的是最新数据
-            ClearAllCache();
             await _innerService.SaveEpgDataAsync(epgData);
+            ClearAllCache();
         }
 
-        public async Task<List<string>> GetCategoriesAsync()
-        {
-            const string cacheKey = "epg_categories";
-            
-            if (_cache.TryGetValue(cacheKey, out List<string>? cachedCategories) && cachedCategories != null)
-            {
-                _logger.LogDebug("从缓存获取分类列表");
-                return cachedCategories;
-            }
+        public Task<List<string>> GetCategoriesAsync() =>
+            GetCachedListAsync("epg_categories", _innerService.GetCategoriesAsync, GetChannelCacheDuration);
 
-            var categories = await _innerService.GetCategoriesAsync();
-
-            if (categories.Count > 0)
-            {
-                _cache.Set(cacheKey, categories, CreateChannelCacheOptions());
-            }
-            
-            _logger.LogDebug($"缓存分类列表，共{categories.Count}个分类");
-            return categories;
-        }
-
-        public async Task<List<EpgChannel>> GetChannelsByCategoryAsync(string category)
-        {
-            var cacheKey = $"epg_channels_by_category_{category}";
-            
-            if (_cache.TryGetValue(cacheKey, out List<EpgChannel>? cachedChannels) && cachedChannels != null)
-            {
-                _logger.LogDebug($"从缓存获取分类频道: {category}");
-                return cachedChannels;
-            }
-
-            var channels = await _innerService.GetChannelsByCategoryAsync(category);
-
-            if (channels.Count > 0)
-            {
-                _cache.Set(cacheKey, channels, CreateChannelCacheOptions());
-            }
-            
-            _logger.LogDebug($"缓存分类频道: {category}，共{channels.Count}个频道");
-            return channels;
-        }
+        public Task<List<EpgChannel>> GetChannelsByCategoryAsync(string category) =>
+            GetCachedListAsync($"epg_channels_by_category_{category}",
+                () => _innerService.GetChannelsByCategoryAsync(category), GetChannelCacheDuration);
 
         public async Task<DateTime?> GetLastUpdateTimeAsync()
         {
@@ -176,30 +127,12 @@ namespace RtspRecServer.Server.Services.Epg
 
         private void ClearAllCache()
         {
-            // 清除所有EPG相关的缓存
-            var cacheKeys = new[]
+            lock (_cacheLock)
             {
-                "epg_all_channels",
-                "epg_current_programs",
-                "epg_categories"
-            };
-
-            foreach (var key in cacheKeys)
-            {
-                _cache.Remove(key);
-            }
-
-            // 清除频道节目表缓存（需要清除所有频道的缓存）
-            if (_cache.TryGetValue("epg_all_channels", out List<EpgChannel>? channels) && channels != null)
-            {
-                foreach (var channel in channels)
-                {
-                    _cache.Remove($"epg_channel_programs_{channel.Id}");
-                    foreach (var category in channel.Categories)
-                    {
-                        _cache.Remove($"epg_channels_by_category_{category}");
-                    }
-                }
+                var previousGeneration = _cacheGeneration;
+                _cacheGeneration = new CancellationTokenSource();
+                previousGeneration.Cancel();
+                previousGeneration.Dispose();
             }
 
             _logger.LogInformation("已清除所有EPG缓存");

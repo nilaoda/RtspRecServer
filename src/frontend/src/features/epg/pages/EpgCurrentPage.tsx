@@ -6,6 +6,7 @@ import { useAppContext } from '../../../app/context'
 import { useCoarseNow, useNow } from '../../shared/now-context'
 import { getEpgAllPrograms } from '../../../services/api'
 import RecordProgramButton from '../components/RecordProgramButton'
+import { useEpgContext } from '../context/useEpgContext'
 import { isActiveTask, matchRecordingChannel, namesRelated } from '../lib/recording'
 import { isDefinitelyLiveOnlySource } from '../../shared/recording-source'
 import Loading from '../../shared/Loading'
@@ -286,6 +287,7 @@ const CurrentTimeLine = ({ displayDay, channelWidth }: { displayDay: string; cha
 
 export default function EpgCurrentPage() {
   const { channels, tasks } = useAppContext()
+  const { programsRevision } = useEpgContext()
   const now = useCoarseNow(15000).getTime()
   const navigate = useNavigate()
   const [columns, setColumns] = useState<GridColumn[]>([])
@@ -322,53 +324,55 @@ export default function EpgCurrentPage() {
     getItemKey: (index) => columns[index]?.channelId ?? index,
   })
 
-  const load = useCallback(async () => {
-    try {
-      const data = await getEpgAllPrograms()
-      const mapped = (data ?? []).map((item) => {
-        const programs = [...(item.programs ?? [])]
-          .sort((a, b) => a.startTime.localeCompare(b.startTime))
-          .map<GridProgram>((p) => {
-            const start = new Date(p.startTime)
-            const end = new Date(p.endTime)
-            return {
-              start,
-              end,
-              program: { id: p.id, title: p.title, startTime: start, endTime: end, category: p.category ?? '' },
-            }
-          })
-        return {
-          channelId: item.channel.id,
-          channelName: item.channel.name,
-          iconUrl: item.channel.iconUrl,
-          category: item.channel.categories?.[0] ?? '',
-          programs,
+  useEffect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
+    let timer: number | undefined
+
+    const load = async () => {
+      let hasPrograms = false
+      try {
+        const data = await getEpgAllPrograms(signal)
+        if (signal.aborted) return
+
+        const mapped = (data ?? []).map((item) => {
+          const programs = [...(item.programs ?? [])]
+            .sort((a, b) => a.startTime.localeCompare(b.startTime))
+            .map<GridProgram>((p) => {
+              const start = new Date(p.startTime)
+              const end = new Date(p.endTime)
+              return {
+                start,
+                end,
+                program: { id: p.id, title: p.title, startTime: start, endTime: end, category: p.category ?? '' },
+              }
+            })
+          return {
+            channelId: item.channel.id,
+            channelName: item.channel.name,
+            iconUrl: item.channel.iconUrl,
+            category: item.channel.categories?.[0] ?? '',
+            programs,
+          }
+        })
+        setColumns(mapped)
+        hasPrograms = mapped.some((column) => column.programs.length > 0)
+      } catch {
+        // 保留上次显示的数据，等待重试。
+      } finally {
+        if (!signal.aborted) {
+          setLoading(false)
+          if (!hasPrograms) timer = window.setTimeout(load, 5000)
         }
-      })
-      setColumns(mapped)
-    } catch {
-      // 数据源未就绪时保持空状态，由下方自愈轮询重试
-    } finally {
-      setLoading(false)
+      }
     }
-  }, [])
 
-  useEffect(() => {
     void load()
-  }, [load])
-
-  const totalPrograms = useMemo(
-    () => columns.reduce((sum, col) => sum + col.programs.length, 0),
-    [columns],
-  )
-
-  // 空数据自愈：数据源未就绪时每 5 秒重试，拿到数据后停止
-  const waiting = columns.length === 0 || totalPrograms === 0
-  useEffect(() => {
-    if (!waiting || loading) return
-    const timer = setInterval(() => void load(), 5000)
-    return () => clearInterval(timer)
-  }, [waiting, loading, load])
+    return () => {
+      controller.abort()
+      window.clearTimeout(timer)
+    }
+  }, [programsRevision])
 
   // 频道索引搜索：按名称子串过滤（忽略大小写）
   const filteredChannels = useMemo(() => {
