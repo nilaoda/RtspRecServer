@@ -21,6 +21,8 @@ import type {
   SystemStatus,
   TaskErrorLogSnapshot,
   TimerUpsertPayload,
+  UpdateTaskEndTimePayload,
+  UpdateTaskTimePayload,
 } from '../types'
 import type {
   EpgChannel,
@@ -154,18 +156,18 @@ export const extendLiveTasks = (taskIds: number[], minutes: number) =>
     body: JSON.stringify({ taskIds, minutes }),
   })
 
-export const updateTaskEndTime = (id: number, endTime: string, pendingOnly = false) =>
+export const updateTaskEndTime = (id: number, payload: UpdateTaskEndTimePayload) =>
   fetchJson<RecordingTaskDto>(`/api/tasks/${id}/end-time`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ endTime, pendingOnly }),
+    body: JSON.stringify(payload),
   })
 
-export const updateTaskTime = (id: number, startTime: string, endTime: string, displayName: string) =>
+export const updateTaskTime = (id: number, payload: UpdateTaskTimePayload) =>
   fetchJson<RecordingTaskDto>(`/api/tasks/${id}/time`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ startTime, endTime, displayName }),
+    body: JSON.stringify(payload),
   })
 
 export const followAutoRecTask = (id: number) =>

@@ -80,6 +80,22 @@ export type CreateTaskPayload = {
   allowRtspPlaybackExtension?: boolean
 }
 
+type TaskTimeExpectation = {
+  expectedStartTime?: string
+  expectedEndTime?: string
+}
+
+export type UpdateTaskTimePayload = TaskTimeExpectation & {
+  startTime?: string
+  endTime?: string
+  displayName?: string
+}
+
+export type UpdateTaskEndTimePayload = TaskTimeExpectation & {
+  endTime: string
+  pendingOnly?: boolean
+}
+
 export type RecordingTaskDto = {
   id: number
   channelId: number

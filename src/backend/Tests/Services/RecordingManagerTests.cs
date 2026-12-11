@@ -1302,6 +1302,156 @@ public class RecordingManagerTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UpdateTaskTime_RenamePreservesFixedPlaybackUrlAndOverride(bool wasOverridden)
+    {
+        var start = DateTimeOffset.UtcNow.AddHours(-3);
+        var task = _store.Add(new RecordingTask
+        {
+            ChannelId = 1,
+            ChannelName = "频道",
+            Url = "rtsp://host/PLTV/1.smil?playseek=20260102030405-20260102033505&token=keep",
+            TaskName = "原名称",
+            DisplayName = "原名称",
+            AutoRecRuleId = 7,
+            AutoRecOverride = wasOverridden,
+            StartTime = start,
+            EndTime = start.AddHours(1)
+        });
+
+        var renamed = await _manager.UpdateTaskTimeAsync(task.Id, new RecordingTaskTimeUpdateRequest
+        {
+            DisplayName = " 新名称 "
+        }, CancellationToken.None);
+
+        Assert.NotNull(renamed);
+        Assert.Equal(task with { DisplayName = "新名称", TaskName = renamed.TaskName }, renamed);
+        Assert.StartsWith("新名称_频道_", renamed.TaskName);
+        Assert.Equal(renamed, _store.GetById(task.Id));
+        Assert.Equal("新名称", Assert.Single(_notifier.Tasks).DisplayName);
+    }
+
+    [Fact]
+    public async Task UpdateTaskTime_NameOnlyKeepsLatestAutoRecSchedule()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var original = AddTask(isLive: true, now.AddMinutes(-1), now.AddHours(1));
+        _store.TryUpdate(original.Id, current => current with { AutoRecRuleId = 7 });
+        var synced = await _manager.UpdateAutoRecTaskTimeAsync(original.Id, now.AddHours(2), now.AddHours(3), CancellationToken.None);
+        Assert.NotNull(synced);
+
+        var renamed = await _manager.UpdateTaskTimeAsync(original.Id, new RecordingTaskTimeUpdateRequest
+        {
+            DisplayName = "只改名"
+        }, CancellationToken.None);
+
+        Assert.NotNull(renamed);
+        Assert.Equal(synced with { DisplayName = "只改名", TaskName = renamed.TaskName }, renamed);
+        Assert.False(renamed.AutoRecOverride);
+        Assert.False(await _manager.TryStartTaskAsync(original, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task UpdateTaskTime_LegacyRenameAcceptsAValidRetryWithTheOriginalWindow()
+    {
+        var directory = Directory.CreateTempSubdirectory("rtsp-task-rename-retry-");
+        try
+        {
+            var configuration = new ConfigurationService(directory.FullName);
+            var channel = configuration.AddChannel(new ChannelConfig { Name = "频道", Url = "rtp://239.1.1.1:8000" });
+            var manager = CreateManager(configuration, new NoopRecordingService());
+            var start = DateTimeOffset.UtcNow.AddHours(1);
+            var failed = _store.Add(new RecordingTask
+            {
+                ChannelId = channel.Id,
+                ChannelName = channel.Name,
+                Url = channel.Url,
+                DisplayName = "原名称",
+                StartTime = start,
+                EndTime = start.AddHours(1),
+                IsLive = true,
+                Status = RecordingStatus.Failed
+            });
+            var retry = await manager.RetryTaskAsync(failed.Id, CancellationToken.None);
+            Assert.NotNull(retry);
+
+            var renamed = await manager.UpdateTaskTimeAsync(retry.Id, retry.StartTime, retry.EndTime, CancellationToken.None, "重试任务");
+
+            Assert.NotNull(renamed);
+            Assert.Equal(retry with { DisplayName = "重试任务", TaskName = renamed.TaskName }, renamed);
+            Assert.Equal(failed, _store.GetById(failed.Id));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task UpdateTaskTime_RejectsStaleExpectedWindowWithoutApplyingAnyFields()
+    {
+        var start = DateTimeOffset.UtcNow.AddHours(1);
+        var task = AddTask(isLive: true, start, start.AddHours(1));
+        var latest = _store.TryUpdate(task.Id, current => current with { EndTime = start.AddHours(2) });
+
+        var exception = await Assert.ThrowsAsync<RecordingTaskStateConflictException>(() => _manager.UpdateTaskTimeAsync(task.Id,
+            new RecordingTaskTimeUpdateRequest
+            {
+                StartTime = start.AddMinutes(15),
+                DisplayName = "不应应用",
+                ExpectedStartTime = task.StartTime,
+                ExpectedEndTime = task.EndTime
+            }, CancellationToken.None));
+
+        Assert.Contains("任务时间已变化", exception.Message);
+        Assert.Equal(latest, _store.GetById(task.Id));
+        Assert.Empty(_notifier.Tasks);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UpdateTaskTime_RejectsExpiredPendingLiveWindow(bool extend)
+    {
+        var start = DateTimeOffset.UtcNow.AddHours(-2);
+        var task = AddTask(isLive: true, start, start.AddHours(1));
+
+        var exception = await Assert.ThrowsAsync<RecordingTaskStateConflictException>(() => _manager.UpdateTaskTimeAsync(task.Id,
+            new RecordingTaskTimeUpdateRequest
+            {
+                EndTime = extend ? start.AddHours(3) : null,
+                DisplayName = "不应应用"
+            }, CancellationToken.None));
+
+        Assert.Contains("晚于当前时间", exception.Message);
+        Assert.Equal(task, _store.GetById(task.Id));
+        Assert.Empty(_notifier.Tasks);
+    }
+
+    [Fact]
+    public async Task UpdateAutoRecTaskTime_DoesNotOverwriteAnAlreadyManuallyEditedTask()
+    {
+        var start = DateTimeOffset.UtcNow.AddHours(1);
+        var task = AddTask(isLive: true, start, start.AddHours(1));
+        _store.TryUpdate(task.Id, current => current with { AutoRecRuleId = 7 });
+        var manual = await _manager.UpdateTaskTimeAsync(task.Id, new RecordingTaskTimeUpdateRequest
+        {
+            EndTime = start.AddHours(2),
+            ExpectedStartTime = task.StartTime,
+            ExpectedEndTime = task.EndTime
+        }, CancellationToken.None);
+        Assert.NotNull(manual);
+        Assert.Equal(task.StartTime, manual.StartTime);
+        Assert.Equal(start.AddHours(2), manual.EndTime);
+        Assert.True(manual.AutoRecOverride);
+
+        Assert.Null(await _manager.UpdateAutoRecTaskTimeAsync(task.Id, start.AddHours(3), start.AddHours(4), CancellationToken.None));
+        Assert.Equal(manual, _store.GetById(task.Id));
+        Assert.Single(_notifier.Tasks);
+    }
+
     [Fact]
     public async Task UpdateTaskTime_RejectsDuplicateChannelAndTimeRange()
     {
@@ -1332,6 +1482,30 @@ public class RecordingManagerTests : IDisposable
         var stored = _store.GetById(task.Id)!;
         Assert.Equal(start, stored.StartTime);
         Assert.Equal("task", stored.DisplayName);
+    }
+
+    [Theory]
+    [InlineData(RecordingStatus.Pending)]
+    [InlineData(RecordingStatus.Recording)]
+    public async Task UpdateTaskEndTime_ValidatesExpectedWindowAndPreservesStart(RecordingStatus status)
+    {
+        var start = DateTimeOffset.UtcNow.AddHours(1);
+        var task = AddTask(isLive: true, start, start.AddHours(1), status);
+        var latestEnd = start.AddHours(2);
+        _store.TryUpdate(task.Id, current => current with { EndTime = latestEnd });
+        var pendingOnly = status == RecordingStatus.Pending;
+        var newEnd = start.AddHours(3);
+
+        await Assert.ThrowsAsync<RecordingTaskStateConflictException>(() => _manager.UpdateTaskEndTimeAsync(task.Id, newEnd,
+            CancellationToken.None, pendingOnly, expectedStartTime: start, expectedEndTime: task.EndTime));
+        Assert.Equal(latestEnd, _store.GetById(task.Id)!.EndTime);
+        Assert.Empty(_notifier.Tasks);
+
+        var updated = await _manager.UpdateTaskEndTimeAsync(task.Id, newEnd,
+            CancellationToken.None, pendingOnly, expectedStartTime: start, expectedEndTime: latestEnd);
+        Assert.NotNull(updated);
+        Assert.Equal(start, updated.StartTime);
+        Assert.Equal(newEnd, updated.EndTime);
     }
 
     [Fact]

@@ -114,6 +114,54 @@ public class JsonContractTests
     }
 
     [Fact]
+    public void ChannelSourceKey_IsComputedFromNameAndRawAddressIgnoringInputKey()
+    {
+        var channel = JsonSerializer.Deserialize(
+            """{"id":7,"name":"频道","url":"rtsp://host/1?token=A","sourceKey":"injected"}""", RtspJsonContext.Default.ChannelConfig);
+        Assert.NotNull(channel);
+        Assert.NotEqual("injected", channel.SourceKey);
+        Assert.Equal(channel.SourceKey, (channel with { Id = 8, Group = "新分组" }).SourceKey);
+        Assert.NotEqual(channel.SourceKey, (channel with { Name = "更名" }).SourceKey);
+        Assert.NotEqual(channel.SourceKey, (channel with { Url = "rtsp://host/1?token=a" }).SourceKey);
+
+        var json = JsonSerializer.Serialize(channel, RtspJsonContext.Default.ChannelConfig);
+        using var document = JsonDocument.Parse(json);
+        Assert.Equal(channel.SourceKey, document.RootElement.GetProperty("sourceKey").GetString());
+
+        var request = JsonSerializer.Deserialize($$"""{"channelId":7,"expectedChannelSourceKey":"{{channel.SourceKey}}"}""",
+            RtspJsonContext.Default.RecordingTaskCreateRequest);
+        Assert.Equal(channel.SourceKey, request!.ExpectedChannelSourceKey);
+    }
+
+    [Fact]
+    public void TaskTimeUpdateRequests_SupportPartialEditsAndOptionalWindowChecks()
+    {
+        var rename = JsonSerializer.Deserialize("""{"displayName":"新名称"}""", RtspJsonContext.Default.RecordingTaskTimeUpdateRequest);
+        Assert.NotNull(rename);
+        Assert.Equal("新名称", rename.DisplayName);
+        Assert.Null(rename.StartTime);
+        Assert.Null(rename.EndTime);
+        Assert.Null(rename.ExpectedStartTime);
+        Assert.Null(rename.ExpectedEndTime);
+
+        const string timePatch = """
+            {"endTime":"2026-01-02T05:04:05+08:00","expectedStartTime":"2026-01-02T03:04:05.1234567+08:00","expectedEndTime":"2026-01-02T04:04:05+08:00"}
+            """;
+        var expectedStart = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.FromHours(8)).AddTicks(1234567);
+        var reschedule = JsonSerializer.Deserialize(timePatch, RtspJsonContext.Default.RecordingTaskTimeUpdateRequest);
+        Assert.NotNull(reschedule);
+        Assert.Null(reschedule.StartTime);
+        Assert.Equal(expectedStart, reschedule.ExpectedStartTime);
+        Assert.Equal(reschedule.EndTime!.Value.AddHours(-1), reschedule.ExpectedEndTime);
+
+        var extend = JsonSerializer.Deserialize(timePatch, RtspJsonContext.Default.RecordingTaskEndTimeUpdateRequest);
+        Assert.NotNull(extend);
+        Assert.Equal(reschedule.EndTime, extend.EndTime);
+        Assert.Equal(reschedule.ExpectedStartTime, extend.ExpectedStartTime);
+        Assert.Equal(reschedule.ExpectedEndTime, extend.ExpectedEndTime);
+    }
+
+    [Fact]
     public void LookbackContracts_DefaultFalseAndRoundTripTrue()
     {
         AssertLookbackContract(new RecordingTask { IsLookback = true },

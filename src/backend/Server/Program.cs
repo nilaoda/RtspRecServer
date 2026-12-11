@@ -545,7 +545,8 @@ try
     {
         try
         {
-            var task = await manager.UpdateTaskEndTimeAsync(id, request.EndTime, cancellationToken, request.PendingOnly);
+            var task = await manager.UpdateTaskEndTimeAsync(id, request.EndTime, cancellationToken, request.PendingOnly,
+                request.ExpectedStartTime, request.ExpectedEndTime);
             return task is null ? Results.NotFound(ApiResponse.Create("任务不存在")) : Results.Ok(ToDto(task));
         }
         catch (RecordingTaskStateConflictException ex)
@@ -566,7 +567,7 @@ try
     {
         try
         {
-            var task = await manager.UpdateTaskTimeAsync(id, request.StartTime, request.EndTime, cancellationToken, request.DisplayName);
+            var task = await manager.UpdateTaskTimeAsync(id, request, cancellationToken);
             return task is null ? Results.NotFound(ApiResponse.Create("任务不存在")) : Results.Ok(ToDto(task));
         }
         catch (RecordingTaskStateConflictException ex)
