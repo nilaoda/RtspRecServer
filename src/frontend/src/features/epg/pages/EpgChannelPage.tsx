@@ -117,7 +117,8 @@ export default function EpgChannelPage() {
     }
     return days
   }, [programs])
-  const dates = useMemo(() => [...new Set([...programsByDay.keys(), today])].sort(), [programsByDay, today])
+  const dates = [...new Set([...programsByDay.keys(), today])].sort()
+  const datesKey = dates.join(',')
   const date = chosenDate && dates.includes(chosenDate) ? chosenDate : today
   const filteredPrograms = programsByDay.get(date) ?? emptyPrograms
   const currentProgram = filteredPrograms.find(program => program.startTime.getTime() <= now && now < program.endTime.getTime())
@@ -131,7 +132,7 @@ export default function EpgChannelPage() {
     const button = activeDate.getBoundingClientRect()
     if (button.left < bounds.left) strip.scrollLeft += button.left - bounds.left
     if (button.right > bounds.right) strip.scrollLeft += button.right - bounds.right
-  }, [date, dates, selectedChannelId])
+  }, [date, datesKey, selectedChannelId])
 
   // 频道列表自动定位：选中频道不在可视区域内时滚动到列表中部
   useEffect(() => {

@@ -21,7 +21,7 @@ const normalizeName = (name: string) => name.replace(/\s+/g, '').toLowerCase()
 // 比较键：去空白 → 去分隔符（- _ · 等）→ 去画质后缀（高清/HD 等），
 // 使 "CCTV-1"、"CCTV1高清"、"CCTV16-HD" 与 "CCTV1"、"CCTV16" 视为同一频道。
 // 不剥离 "+"（CCTV5+ 与 CCTV5 是不同频道）与数字（CCTV1 ≠ CCTV12）。
-const stripSeparators = (name: string) => name.replace(/[-_·・.。,，()（）【】\[\]]+/g, '')
+const stripSeparators = (name: string) => name.replace(/[-_·・.。,，()（）【】[\]]+/g, '')
 const stripQualitySuffix = (name: string) =>
   name
     .replace(/(高清|标清|超清|蓝光|fhd|uhd|hd)+$/i, '')
