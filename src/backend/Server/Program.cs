@@ -448,6 +448,10 @@ try
             var task = await manager.CreateTaskAsync(request, cancellationToken);
             return Results.Ok(ToDto(task));
         }
+        catch (RecordingTaskStateConflictException ex)
+        {
+            return Results.Conflict(ApiResponse.Create(ex.Message));
+        }
         catch (InvalidOperationException ex)
         {
             return Results.BadRequest(ApiResponse.Create(ex.Message));
@@ -930,40 +934,7 @@ finally
     Log.CloseAndFlush();
 }
 
-static RecordingTaskDto ToDto(RecordingTask task)
-{
-    return new RecordingTaskDto
-    {
-        Id = task.Id,
-        ChannelId = task.ChannelId,
-        ChannelName = task.ChannelName,
-        TaskName = task.TaskName,
-        StartTime = task.StartTime,
-        EndTime = task.EndTime,
-        Status = task.Status,
-        BytesWritten = task.BytesWritten,
-        FilePath = task.FilePath,
-        ErrorMessage = task.ErrorMessage,
-        StartedAt = task.StartedAt,
-        FinishedAt = task.FinishedAt,
-        DisplayName = task.DisplayName,
-        IsLive = task.IsLive,
-        IsHls = task.IsHls,
-        IsLookback = task.IsLookback,
-        PreferRtspLiveRecording = task.PreferRtspLiveRecording,
-        AllowRtspPlaybackExtension = task.AllowRtspPlaybackExtension,
-        CanExtendRtspPlayback = RecordingManager.CanExtendRtspPlayback(task),
-        PcrElapsedSeconds = task.PcrElapsedSeconds,
-        TsCheck = task.TsCheck,
-        TimerId = task.TimerId,
-        IsSkipped = task.IsSkipped,
-        AutoRecRuleId = task.AutoRecRuleId,
-        AutoRecProgramId = task.AutoRecProgramId,
-        AutoRecProgramStart = task.AutoRecProgramStart,
-        AutoRecProgramEnd = task.AutoRecProgramEnd,
-        AutoRecOverride = task.AutoRecOverride
-    };
-}
+static RecordingTaskDto ToDto(RecordingTask task) => RecordingManager.ToDto(task);
 
 static async Task<string> GetMediaInfoAsync(string filePath)
 {

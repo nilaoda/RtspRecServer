@@ -357,11 +357,14 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
         void reloadTasks()
         // HTTP 成功时任务记录已创建，即使状态为 Failed 也不应当作请求失败。
         return true
-      } catch {
+      } catch (error) {
+        if (payload.expectedChannelSourceKey && error instanceof ApiRequestError && error.status === 409) {
+          void reloadChannels()
+        }
         return false
       }
     },
-    [notifyError, notifySuccess, reloadTasks],
+    [notifyError, notifySuccess, reloadTasks, reloadChannels],
   )
 
   const stopTaskAction = useCallback(

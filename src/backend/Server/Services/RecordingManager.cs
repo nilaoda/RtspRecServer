@@ -129,9 +129,15 @@ public sealed class RecordingManager
         _logger.LogInformation("开始创建录制任务，频道ID: {ChannelId}, 开始时间: {StartTime}, 结束时间: {EndTime}", 
             request.ChannelId, request.StartTime, request.EndTime);
 
-        var channels = _configurationService.GetChannels();
-        var channel = channels.FirstOrDefault(c => c.Id == request.ChannelId);
-        if (channel == null)
+        var channel = _configurationService.GetChannels().FirstOrDefault(c => c.Id == request.ChannelId);
+        var sourceKey = channel?.SourceKey;
+        if (request.ExpectedChannelSourceKey is { } expectedKey &&
+            !string.Equals(sourceKey, expectedKey, StringComparison.Ordinal))
+        {
+            throw new RecordingTaskStateConflictException("录制源已变化或已删除，请刷新频道列表并重新选择");
+        }
+
+        if (channel is null)
         {
             _logger.LogError("创建录制任务失败：频道不存在，频道ID: {ChannelId}", request.ChannelId);
             throw new InvalidOperationException("频道不存在");
@@ -167,6 +173,7 @@ public sealed class RecordingManager
         {
             ChannelId = channel.Id,
             ChannelName = channel.Name,
+            ChannelSourceKey = sourceKey,
             Url = channel.Url,
             TaskName = taskName,
             DisplayName = baseName,
@@ -1421,13 +1428,14 @@ public sealed class RecordingManager
         return $"{baseName}_{suffix}";
     }
 
-    private static RecordingTaskDto ToDto(RecordingTask task)
+    internal static RecordingTaskDto ToDto(RecordingTask task)
     {
         return new RecordingTaskDto
         {
             Id = task.Id,
             ChannelId = task.ChannelId,
             ChannelName = task.ChannelName,
+            ChannelSourceKey = GetChannelSourceKey(task),
             TaskName = task.TaskName,
             DisplayName = task.DisplayName,
             IsLive = task.IsLive,
@@ -1454,6 +1462,21 @@ public sealed class RecordingManager
             AutoRecProgramEnd = task.AutoRecProgramEnd,
             AutoRecOverride = task.AutoRecOverride
         };
+    }
+
+    private static string? GetChannelSourceKey(RecordingTask task)
+    {
+        if (!string.IsNullOrWhiteSpace(task.ChannelSourceKey))
+        {
+            return task.ChannelSourceKey;
+        }
+
+        // 旧任务只有在保留了原始源地址时才能推断身份；Url 可能已被改写为回放地址。
+        return !string.IsNullOrWhiteSpace(task.ChannelName) &&
+               task.RtspSourceUrl is { } source && LiveSourceClassifier.IsRtsp(source) &&
+               !RecordingUrlBuilder.HasPlaybackParameters(source)
+            ? ChannelConfig.ComputeSourceKey(task.ChannelName, source)
+            : null;
     }
 
     private sealed class RecordingSession

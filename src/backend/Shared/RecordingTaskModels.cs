@@ -5,6 +5,7 @@ public sealed record RecordingTask
     public long Id { get; init; }
     public int ChannelId { get; init; }
     public string ChannelName { get; init; } = string.Empty;
+    public string? ChannelSourceKey { get; init; }
     public string Url { get; init; } = string.Empty;
     public string TaskName { get; init; } = string.Empty;
     public string DisplayName { get; init; } = string.Empty;
@@ -43,6 +44,7 @@ public sealed record RecordingTask
 public sealed record RecordingTaskCreateRequest
 {
     public int ChannelId { get; init; }
+    public string? ExpectedChannelSourceKey { get; init; }
     public bool IsLookback { get; init; }
     public bool StartImmediately { get; init; }
     public bool? PreferRtspLiveRecording { get; init; }
@@ -103,6 +105,7 @@ public sealed record RecordingTaskDto
     public long Id { get; init; }
     public int ChannelId { get; init; }
     public string ChannelName { get; init; } = string.Empty;
+    public string? ChannelSourceKey { get; init; }
     public string TaskName { get; init; } = string.Empty;
     public string DisplayName { get; init; } = string.Empty;
     public bool IsLive { get; init; }

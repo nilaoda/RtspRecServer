@@ -281,7 +281,6 @@ const TasksPage = () => {
   const linkedTaskId = searchParams.get('task')
   const linkedTask = linkedTaskId === null ? undefined : tasks.find((task) => String(task.id) === linkedTaskId)
   const [createOpen, setCreateOpen] = useState(false)
-  const [copyTaskOpen, setCopyTaskOpen] = useState(false)
   const [copyTaskInitialValues, setCopyTaskInitialValues] = useState<TaskFormInitialValues | null>(null)
   const [rescheduleTask, setRescheduleTask] = useState<RecordingTaskDto | null>(null)
   const [retryTarget, setRetryTarget] = useState<RecordingTaskDto | null>(null)
@@ -452,12 +451,6 @@ const TasksPage = () => {
 
   const openTaskCopy = (task: RecordingTaskDto) => {
     setCopyTaskInitialValues(getTaskFormInitialValues(task))
-    setCopyTaskOpen(true)
-  }
-
-  const onCopyTaskOpenChange = (open: boolean) => {
-    setCopyTaskOpen(open)
-    if (!open) setCopyTaskInitialValues(null)
   }
 
   const confirmRetry = async () => {
@@ -1659,13 +1652,15 @@ const TasksPage = () => {
       </AlertDialog>
 
       <TaskFormDialog open={createOpen} onOpenChange={setCreateOpen} />
-      <TaskFormDialog
-        open={copyTaskOpen}
-        onOpenChange={onCopyTaskOpenChange}
-        initialValues={copyTaskInitialValues ?? undefined}
-        entry="task"
-        lookbackOnly={copyTaskInitialValues?.isLookback === true}
-      />
+      {copyTaskInitialValues && (
+        <TaskFormDialog
+          open
+          onOpenChange={(open) => { if (!open) setCopyTaskInitialValues(null) }}
+          initialValues={copyTaskInitialValues}
+          entry="task"
+          lookbackOnly={copyTaskInitialValues.isLookback === true}
+        />
+      )}
       {rescheduleTask && (
         <TaskFormDialog
           open

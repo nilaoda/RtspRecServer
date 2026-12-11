@@ -28,7 +28,7 @@ const otherSources = [
   '',
 ]
 
-test('task RTSP options apply only to Huawei RTSP sources', () => {
+test('recognizes Huawei RTSP sources that expose task option controls', () => {
   assert.equal(isHuaweiRtspSource(' RTSP://host/pLtV/channel '), true)
   assert.equal(isHuaweiRtspSource('rtsp://host/TVOD/channel'), true)
   for (const source of ['rtsp://host/live', 'https://host/PLTV/channel.m3u8', 'udp://host/PLTV/channel', 'rtp://host/TVOD/channel']) {

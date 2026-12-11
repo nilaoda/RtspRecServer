@@ -70,6 +70,7 @@ export type TsCheckSummary = {
 
 export type CreateTaskPayload = {
   channelId: number
+  expectedChannelSourceKey?: string
   startTime: string
   endTime: string
   taskName: string | null
@@ -83,6 +84,7 @@ export type RecordingTaskDto = {
   id: number
   channelId: number
   channelName: string
+  channelSourceKey?: string | null
   taskName: string
   displayName: string
   isLive: boolean
@@ -191,6 +193,7 @@ export type ChannelConfig = {
   name: string
   url: string
   group?: string | null
+  sourceKey?: string
 }
 
 export type ChannelProbeResult = {

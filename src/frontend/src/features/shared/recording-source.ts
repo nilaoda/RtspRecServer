@@ -1,5 +1,7 @@
+export const isRtspSource = (value: string): boolean => /^rtsp:\/\//i.test(value.trim())
+
 export const isHuaweiRtspSource = (value: string): boolean =>
-  /^rtsp:\/\//i.test(value.trim()) && /\/(pltv|tvod)\//i.test(value)
+  isRtspSource(value) && /\/(pltv|tvod)\//i.test(value)
 
 export const isDefinitelyLiveOnlySource = (value: string): boolean => {
   const url = value.trim()

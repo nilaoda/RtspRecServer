@@ -7,8 +7,16 @@ import { useAppContext } from '../../app/context'
 import { useNowGetter } from '../shared/now-context'
 import { formatChannelCodecSummary } from '../shared/channel-probe'
 import { toLocalIsoString } from '../shared/format'
-import { getRecordingSourceMode, isDefinitelyLiveOnlySource, isHlsSource, isHuaweiRtspSource } from '../shared/recording-source'
-import type { TaskFormInitialValues } from './task-form-values'
+import { getRecordingSourceMode, isDefinitelyLiveOnlySource, isHlsSource, isHuaweiRtspSource, isRtspSource } from '../shared/recording-source'
+import {
+  compareTaskTimes,
+  getTaskCopyRtspOptions,
+  hasChannelSourceKey,
+  resolveTaskCopyChannel,
+  serializeTaskFormTime,
+  type TaskFormInitialValues,
+  type TaskRtspOptions,
+} from './task-form-values'
 import { ChannelProtocolBadge } from '@/components/channel-protocol-badge'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -42,21 +50,22 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { DateTimePicker } from '@/components/ui/date-time-picker'
 import { Switch } from '@/components/ui/switch'
 
-const taskSchema = z
-  .object({
-    channelId: z.string().min(1, '请选择频道'),
-    startTime: z.date({ message: '请选择开始时间' }),
-    endTime: z.date({ message: '请选择结束时间' }),
-    startTimeManual: z.boolean(),
-    endTimeManual: z.boolean(),
-    prePaddingMinutes: z.number().min(0),
-    postPaddingMinutes: z.number().min(0),
-    taskName: z.string().optional(),
-  })
-  .refine((data) => data.endTime > data.startTime, {
-    message: '结束时间必须大于开始时间',
-    path: ['endTime'],
-  })
+const taskFields = z.object({
+  channelId: z.string().min(1, '请选择频道'),
+  expectedChannelSourceKey: z.string().optional(),
+  startTime: z.date({ message: '请选择开始时间' }),
+  endTime: z.date({ message: '请选择结束时间' }),
+  startTimeManual: z.boolean(),
+  endTimeManual: z.boolean(),
+  prePaddingMinutes: z.number().min(0),
+  postPaddingMinutes: z.number().min(0),
+  taskName: z.string().optional(),
+})
+
+const taskSchema = taskFields.refine((data) => data.endTime > data.startTime, {
+  message: '结束时间必须大于开始时间',
+  path: ['endTime'],
+})
 
 const EPG_DEFAULT_PADDING_MINUTES = 20
 
@@ -102,12 +111,15 @@ export default function TaskFormDialog({
   const [openCombobox, setOpenCombobox] = useState(false)
   const [preferRtspLive, setPreferRtspLive] = useState(true)
   const [allowRtspExtension, setAllowRtspExtension] = useState(true)
+  const [copyRtspOverrides, setCopyRtspOverrides] = useState<TaskRtspOptions>({})
   const defaultStartIsNow = useRef(false)
   const optionsInitialized = useRef(false)
   const fromEpg = initialValues != null && entry == null
+  const copying = entry === 'task'
 
   const form = useForm<TaskFormValues>({
-    resolver: zodResolver(taskSchema),
+    // 复制任务的时间可能精确到 tick，按最终提交的 ISO 时间校验。
+    resolver: zodResolver(copying ? taskFields : taskSchema),
     defaultValues: {
       taskName: '',
       startTimeManual: false,
@@ -117,19 +129,34 @@ export default function TaskFormDialog({
     },
   })
   const channelId = useWatch({ name: 'channelId', control: form.control })
+  const expectedChannelSourceKey = useWatch({ name: 'expectedChannelSourceKey', control: form.control })
   const prePaddingMinutes =
     useWatch({ name: 'prePaddingMinutes', control: form.control }) ?? EPG_DEFAULT_PADDING_MINUTES
   const postPaddingMinutes =
     useWatch({ name: 'postPaddingMinutes', control: form.control }) ?? EPG_DEFAULT_PADDING_MINUTES
   const startTimeManual = useWatch({ name: 'startTimeManual', control: form.control }) ?? false
   const endTimeManual = useWatch({ name: 'endTimeManual', control: form.control }) ?? false
-  const selectedChannel = selectableChannels.find((channel) => String(channel.id) === channelId)
+  const selectedChannel = copying
+    ? resolveTaskCopyChannel(selectableChannels, channelId, expectedChannelSourceKey)
+    : selectableChannels.find((channel) => String(channel.id) === channelId)
+  const originalChannelLabel = initialValues?.channelId != null && initialValues.channelName
+    ? `原频道 ${initialValues.channelId} - ${initialValues.channelName}`
+    : '原频道'
+  const copyChannelWarning = copying && !selectedChannel
+    ? channelId
+      ? '所选频道的录制源已变更或不可用，请重新选择并确认。'
+      : hasChannelSourceKey(initialValues?.channelSourceKey)
+        ? `${originalChannelLabel}的录制源已变更或不可用，请手动选择并确认。`
+        : `旧任务缺少可核验的录制源（${originalChannelLabel}），请手动选择并确认。`
+    : null
   const isLive = selectedChannel != null && getRecordingSourceMode(selectedChannel.url) === 'live'
-  const hlsSource = selectedChannel != null && isHlsSource(selectedChannel.url)
   const huaweiRtsp = selectedChannel != null && isHuaweiRtspSource(selectedChannel.url)
-  const rtspLiveOption = selectedChannel != null && /^rtsp:\/\//i.test(selectedChannel.url.trim()) &&
+  const rtspOptions = copying
+    ? getTaskCopyRtspOptions(initialValues, selectedChannel, appConfig, copyRtspOverrides)
+    : { preferRtspLiveRecording: preferRtspLive, allowRtspPlaybackExtension: allowRtspExtension }
+  const rtspLiveOption = selectedChannel != null && isRtspSource(selectedChannel.url) &&
     !/[?&](?:playseek|starttime|endtime)=/i.test(selectedChannel.url) &&
-    (huaweiRtsp ? preferRtspLive : appConfig?.preferRtspLiveRecording ?? true)
+    (huaweiRtsp ? rtspOptions.preferRtspLiveRecording ?? true : appConfig?.preferRtspLiveRecording ?? true)
   const submitting = form.formState.isSubmitting
 
   // 仅在弹窗从关闭到打开的那次渲染重置表单。打开期间 initialValues/channels 等引用
@@ -145,17 +172,22 @@ export default function TaskFormDialog({
       return
     }
     wasOpenRef.current = true
-    optionsInitialized.current = appConfig != null
-    // 与表单 reset 同步，在每次打开时读取当时的全局默认值。
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setPreferRtspLive(initialValues?.preferRtspLiveRecording ?? appConfig?.preferRtspLiveRecording ?? true)
-    setAllowRtspExtension(initialValues?.allowRtspPlaybackExtension ?? appConfig?.allowRtspPlaybackExtension ?? true)
+    if (!copying) {
+      optionsInitialized.current = appConfig != null
+      // 与表单 reset 同步，在每次打开时读取当时的全局默认值。
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setPreferRtspLive(initialValues?.preferRtspLiveRecording ?? appConfig?.preferRtspLiveRecording ?? true)
+      setAllowRtspExtension(initialValues?.allowRtspPlaybackExtension ?? appConfig?.allowRtspPlaybackExtension ?? true)
+    }
     defaultStartIsNow.current = false
 
-    if (initialValues) {
-      defaultStartIsNow.current = !fromEpg && initialValues.startTime == null
-      const start = initialValues.startTime ?? new Date()
-      const end = initialValues.endTime ?? new Date(start.getTime() + 30 * 60 * 1000)
+    if (initialValues || copying) {
+      const initialCopyChannel = copying
+        ? resolveTaskCopyChannel(selectableChannels, initialValues?.channelId, initialValues?.channelSourceKey)
+        : undefined
+      defaultStartIsNow.current = !copying && !fromEpg && initialValues?.startTime == null
+      const start = initialValues?.startTime ?? new Date()
+      const end = initialValues?.endTime ?? new Date(start.getTime() + 30 * 60 * 1000)
       const startWithPadding = fromEpg
         ? new Date(start.getTime() - EPG_DEFAULT_PADDING_MINUTES * 60 * 1000)
         : start
@@ -163,20 +195,22 @@ export default function TaskFormDialog({
         ? new Date(end.getTime() + EPG_DEFAULT_PADDING_MINUTES * 60 * 1000)
         : end
       form.reset({
-        channelId:
-          initialValues.channelId != null &&
-          (!lookbackOnly || selectableChannels.some((channel) => channel.id === initialValues.channelId))
+        channelId: copying
+          ? String(initialCopyChannel?.id ?? '')
+          : initialValues?.channelId != null &&
+            (!lookbackOnly || selectableChannels.some((channel) => channel.id === initialValues.channelId))
             ? String(initialValues.channelId)
             : lookbackOnly
               ? ''
               : String(channels[0]?.id ?? ''),
+        expectedChannelSourceKey: initialCopyChannel?.sourceKey,
         startTime: startWithPadding,
         endTime: endWithPadding,
         startTimeManual: false,
         endTimeManual: false,
         prePaddingMinutes: EPG_DEFAULT_PADDING_MINUTES,
         postPaddingMinutes: EPG_DEFAULT_PADDING_MINUTES,
-        taskName: initialValues.taskName ?? '',
+        taskName: initialValues?.taskName ?? '',
       })
       return
     }
@@ -216,17 +250,17 @@ export default function TaskFormDialog({
       postPaddingMinutes: EPG_DEFAULT_PADDING_MINUTES,
       taskName: draft?.taskName ?? '',
     })
-  }, [open, initialValues, channels, selectableChannels, entry, fromEpg, lookbackOnly, form, appConfig])
+  }, [open, initialValues, channels, selectableChannels, copying, fromEpg, lookbackOnly, form, appConfig])
 
   useEffect(() => {
-    if (open && appConfig && !optionsInitialized.current) {
+    if (open && !copying && appConfig && !optionsInitialized.current) {
       optionsInitialized.current = true
       // 首次异步载入配置时初始化尚未可编辑的选项。
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setPreferRtspLive(initialValues?.preferRtspLiveRecording ?? appConfig.preferRtspLiveRecording)
       setAllowRtspExtension(initialValues?.allowRtspPlaybackExtension ?? appConfig.allowRtspPlaybackExtension)
     }
-  }, [open, appConfig, initialValues])
+  }, [open, copying, appConfig, initialValues])
 
   const updateEpgPadding = (nextPre: number, nextPost: number) => {
     if (!fromEpg) {
@@ -266,27 +300,52 @@ export default function TaskFormDialog({
   }
 
   const onSubmit = async (values: TaskFormValues, recordImmediately = false) => {
-    if (lookbackOnly && !selectableChannels.some((channel) => String(channel.id) === values.channelId)) {
+    const channel = copying
+      ? resolveTaskCopyChannel(selectableChannels, values.channelId, values.expectedChannelSourceKey)
+      : selectableChannels.find((item) => String(item.id) === values.channelId)
+    if (copying && !channel) {
+      form.setError('channelId', { message: '请重新选择频道并确认录制源' })
+      return
+    }
+    if (lookbackOnly && !channel) {
       form.setError('channelId', { message: '所选频道不可用于回看，请重新选择频道' })
       return
     }
-    const channelId = parseInt(values.channelId)
-    if (!fromEpg && !lookbackOnly && isLive && !hlsSource && values.endTime.getTime() <= getNow().getTime()) {
-      form.setError('endTime', { message: '直播录制的结束时间必须晚于当前时间' })
+    const startTime = copying
+      ? serializeTaskFormTime(values.startTime, initialValues?.originalStartTime)
+      : toLocalIsoString(values.startTime)
+    const endTime = copying
+      ? serializeTaskFormTime(values.endTime, initialValues?.originalEndTime)
+      : toLocalIsoString(values.endTime)
+    if (copying && compareTaskTimes(endTime, startTime) <= 0) {
+      form.setError('endTime', { message: '结束时间必须大于开始时间' })
       return
     }
+    if (!fromEpg && !lookbackOnly && channel && getRecordingSourceMode(channel.url) === 'live' && !isHlsSource(channel.url)) {
+      const now = getNow()
+      const pastEnd = copying ? compareTaskTimes(endTime, now.toISOString()) <= 0 : values.endTime <= now
+      if (pastEnd) {
+        form.setError('endTime', { message: '直播录制的结束时间必须晚于当前时间' })
+        return
+      }
+    }
     const payload = {
-      channelId,
-      startTime: toLocalIsoString(values.startTime),
-      endTime: toLocalIsoString(values.endTime),
+      channelId: parseInt(values.channelId),
+      startTime,
+      endTime,
       taskName: values.taskName?.trim() || null,
       ...(lookbackOnly ? { isLookback: true } : {}),
       ...(!lookbackOnly && (recordImmediately || (defaultStartIsNow.current && !values.startTimeManual))
         ? { startImmediately: true } : {}),
-      ...(huaweiRtsp && appConfig ? { preferRtspLiveRecording: preferRtspLive, allowRtspPlaybackExtension: allowRtspExtension } : {}),
+      ...(copying
+        ? {
+            expectedChannelSourceKey: values.expectedChannelSourceKey,
+            ...getTaskCopyRtspOptions(initialValues, channel, appConfig, copyRtspOverrides),
+          }
+        : channel && isHuaweiRtspSource(channel.url) && appConfig ? rtspOptions : {}),
     }
     const created = await createTask(payload)
-    if (created && !initialValues) {
+    if (created && !initialValues && !copying) {
       try {
         window.localStorage.setItem('rtsp_task_draft', JSON.stringify(payload))
       } catch {
@@ -339,8 +398,7 @@ export default function TaskFormDialog({
             <FormField
               control={form.control}
               name="channelId"
-              render={({ field }) => {
-                const selectedChannel = selectableChannels.find((channel) => String(channel.id) === field.value)
+              render={() => {
                 const selectedCodec = selectedChannel
                   ? formatChannelCodecSummary(channelProfiles[selectedChannel.id])
                   : null
@@ -353,7 +411,7 @@ export default function TaskFormDialog({
                           <Button
                             variant="outline"
                             role="combobox"
-                            className={cn('h-auto min-h-10 w-full min-w-0 justify-between py-1.5', (!field.value || (lookbackOnly && !selectedChannel)) && 'text-muted-foreground')}
+                            className={cn('h-auto min-h-10 w-full min-w-0 justify-between py-1.5', !selectedChannel && 'text-muted-foreground')}
                           >
                             {selectedChannel ? (
                               <span className="flex w-full min-w-0 flex-col items-start gap-0.5 text-left">
@@ -400,14 +458,24 @@ export default function TaskFormDialog({
                                       key={channel.id}
                                       className="gap-2"
                                       onSelect={() => {
-                                        form.setValue('channelId', String(channel.id), { shouldValidate: lookbackOnly })
                                         setOpenCombobox(false)
+                                        if (copying) {
+                                          if (!hasChannelSourceKey(channel.sourceKey)) {
+                                            form.setError('channelId', { message: '无法核验所选频道的录制源，请刷新或更新服务后重试' })
+                                            return
+                                          }
+                                          if (channel.id !== selectedChannel?.id || channel.sourceKey !== expectedChannelSourceKey) {
+                                            setCopyRtspOverrides({})
+                                          }
+                                          form.setValue('expectedChannelSourceKey', channel.sourceKey)
+                                        }
+                                        form.setValue('channelId', String(channel.id), { shouldValidate: copying || lookbackOnly })
                                       }}
                                     >
                                       <Check
                                         className={cn(
                                           'mr-2 h-4 w-4 shrink-0',
-                                          channel.id.toString() === field.value ? 'opacity-100' : 'opacity-0',
+                                          channel.id === selectedChannel?.id ? 'opacity-100' : 'opacity-0',
                                         )}
                                       />
                                       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -428,6 +496,7 @@ export default function TaskFormDialog({
                         </Command>
                       </PopoverContent>
                     </Popover>
+                    {copyChannelWarning && <FormDescription>{copyChannelWarning}</FormDescription>}
                     <FormMessage />
                   </FormItem>
                 )
@@ -440,14 +509,28 @@ export default function TaskFormDialog({
                     <label htmlFor="task-rtsp-live" className="text-sm font-medium">优先直接录制 RTSP 直播</label>
                     <p className="text-xs text-muted-foreground">过去的开始时间仍使用回放；仅影响当前任务。</p>
                   </div>
-                  <Switch id="task-rtsp-live" checked={preferRtspLive} disabled={!appConfig} onCheckedChange={setPreferRtspLive} />
+                  <Switch
+                    id="task-rtsp-live"
+                    checked={rtspOptions.preferRtspLiveRecording ?? true}
+                    disabled={copying ? rtspOptions.preferRtspLiveRecording === undefined : !appConfig}
+                    onCheckedChange={copying
+                      ? (checked) => setCopyRtspOverrides((current) => ({ ...current, preferRtspLiveRecording: checked }))
+                      : setPreferRtspLive}
+                  />
                 </div>
                 <div className="flex items-center justify-between gap-3">
                   <div>
                     <label htmlFor="task-rtsp-extension" className="text-sm font-medium">允许延长录制中的 RTSP 回放</label>
                     <p className="text-xs text-muted-foreground">开启会使用 2099 年结束时间；关闭后只能缩短。</p>
                   </div>
-                  <Switch id="task-rtsp-extension" checked={allowRtspExtension} disabled={!appConfig} onCheckedChange={setAllowRtspExtension} />
+                  <Switch
+                    id="task-rtsp-extension"
+                    checked={rtspOptions.allowRtspPlaybackExtension ?? true}
+                    disabled={copying ? rtspOptions.allowRtspPlaybackExtension === undefined : !appConfig}
+                    onCheckedChange={copying
+                      ? (checked) => setCopyRtspOverrides((current) => ({ ...current, allowRtspPlaybackExtension: checked }))
+                      : setAllowRtspExtension}
+                  />
                 </div>
               </div>
             )}

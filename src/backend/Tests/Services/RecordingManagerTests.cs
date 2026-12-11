@@ -33,6 +33,67 @@ public class RecordingManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task CreateTaskAsync_ValidatesAndStoresTheSelectedChannelIdentity()
+    {
+        var directory = Directory.CreateTempSubdirectory("rtsp-task-source-");
+        try
+        {
+            var configuration = new ConfigurationService(directory.FullName);
+            var channel = configuration.AddChannel(new ChannelConfig { Name = "频道", Url = "rtsp://host/PLTV/1" });
+            var manager = CreateManager(configuration, new NoopRecordingService());
+            var start = DateTimeOffset.UtcNow.AddHours(1);
+            var request = new RecordingTaskCreateRequest
+            {
+                ChannelId = channel.Id,
+                ExpectedChannelSourceKey = channel.SourceKey,
+                StartTime = start,
+                EndTime = start.AddHours(1),
+                PreferRtspLiveRecording = false
+            };
+
+            var created = await manager.CreateTaskAsync(request, CancellationToken.None);
+            Assert.NotEqual(channel.Url, created.Url);
+            Assert.Equal(channel.SourceKey, _store.GetById(created.Id)!.ChannelSourceKey);
+            Assert.Equal(channel.SourceKey, Assert.Single(_notifier.Tasks).ChannelSourceKey);
+
+            Assert.True(configuration.DeleteChannel(channel.Id));
+            var replacement = configuration.AddChannel(channel with { Url = "rtsp://host/PLTV/2" });
+            Assert.Equal(channel.Id, replacement.Id);
+            var otherChannel = configuration.AddChannel(channel);
+            Assert.Equal(channel.SourceKey, otherChannel.SourceKey);
+            var exception = await Assert.ThrowsAsync<RecordingTaskStateConflictException>(() => manager.CreateTaskAsync(request with
+            {
+                StartTime = start.AddHours(2),
+                EndTime = start.AddHours(3)
+            }, CancellationToken.None));
+
+            Assert.Contains("重新选择", exception.Message);
+            Assert.Single(_store.GetAll());
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void TaskDto_OnlyDerivesLegacyIdentityFromSavedOriginalRtspSource()
+    {
+        var channel = new ChannelConfig { Name = "旧频道", Url = "rtsp://host/PLTV/1?token=secret" };
+        var task = new RecordingTask
+        {
+            ChannelName = channel.Name,
+            Url = channel.Url + "&playseek=20260102030405-20260102033505",
+            RtspSourceUrl = channel.Url
+        };
+
+        Assert.Equal(channel.SourceKey, RecordingManager.ToDto(task).ChannelSourceKey);
+        Assert.Null(RecordingManager.ToDto(task with { RtspSourceUrl = null }).ChannelSourceKey);
+        Assert.Null(RecordingManager.ToDto(task with { RtspSourceUrl = null, Url = channel.Url }).ChannelSourceKey);
+        Assert.Null(RecordingManager.ToDto(task with { ChannelName = string.Empty }).ChannelSourceKey);
+    }
+
+    [Fact]
     public async Task CreateTaskAsync_UsesConfiguredBusinessTimeZoneInTaskName()
     {
         var directory = Directory.CreateTempSubdirectory("rtsp-task-timezone-");
