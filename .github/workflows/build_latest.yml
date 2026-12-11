@@ -29,7 +29,18 @@ jobs:
     outputs:
       date: ${{ steps.get_date.outputs.date }}
       tag: ${{ steps.format_tag.outputs.tag }}
+      sha: ${{ steps.get_sha.outputs.sha }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Get Source Commit
+        id: get_sha
+        run: |
+          SHA=$(git rev-parse --verify 'HEAD^{commit}')
+          echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
+
       - name: Get Date in UTC+8
         id: get_date
         run: |
@@ -38,9 +49,18 @@ jobs:
 
       - name: Determine Tag
         id: format_tag
+        env:
+          DO_RELEASE: ${{ inputs.doRelease }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          LC_ALL: C
         run: |
-          if [ "${{ github.event.inputs.doRelease }}" == "true" ]; then
-            TAG="${{ github.event.inputs.tag }}"
+          if [ "$DO_RELEASE" = "true" ]; then
+            TAG="$RELEASE_TAG"
+            if [[ ! "$TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] ||
+                ! git check-ref-format "refs/tags/$TAG"; then
+              echo "::error::Invalid release tag. Use ASCII letters, digits, dots, underscores or hyphens, starting with a letter or digit, and follow Git tag naming rules."
+              exit 1
+            fi
           else
             TAG="actions-$GITHUB_RUN_ID"
           fi
@@ -48,10 +68,11 @@ jobs:
 
   test-backend:
     runs-on: ubuntu-latest
+    needs: set-date
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.inputs.ref }}
+          ref: ${{ needs.set-date.outputs.sha }}
 
       - name: Set up dotnet
         uses: actions/setup-dotnet@v4
@@ -67,17 +88,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.inputs.ref }}
+          ref: ${{ needs.set-date.outputs.sha }}
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
 
-      - name: Build frontend
+      - name: Test, lint and build frontend
         run: |
           cd src/frontend
-          npm install
+          npm ci
+          npm test
+          npm run lint
           npm run build
 
       - name: Upload Artifact [web]
@@ -92,7 +115,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.inputs.ref }}
+          ref: ${{ needs.set-date.outputs.sha }}
 
       - name: Download Artifact [web]
         uses: actions/download-artifact@v4
@@ -138,7 +161,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.inputs.ref }}
+          ref: ${{ needs.set-date.outputs.sha }}
 
       - name: Download Artifact [web]
         uses: actions/download-artifact@v4
@@ -192,7 +215,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.inputs.ref }}
+          ref: ${{ needs.set-date.outputs.sha }}
 
       - name: Download Artifact [web]
         uses: actions/download-artifact@v4
@@ -278,7 +301,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.inputs.ref }}
+          ref: ${{ needs.set-date.outputs.sha }}
 
       - name: Download Artifact [web]
         uses: actions/download-artifact@v4
@@ -324,17 +347,52 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-    if: ${{ github.event.inputs.doRelease == 'true' }}
-    needs: [set-date, build-web, build-win-x64-arm64, build-linux-x64, build-linux-arm64, build-mac-x64-arm64]
+    if: ${{ inputs.doRelease }}
+    needs: [set-date, test-backend, build-web, build-win-x64-arm64, build-linux-x64, build-linux-arm64, build-mac-x64-arm64]
+    concurrency:
+      group: release-${{ needs.set-date.outputs.tag }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.set-date.outputs.sha }}
+
       - name: Fetch artifacts
         uses: actions/download-artifact@v4
+
+      - name: Verify release tag
+        env:
+          RELEASE_TAG: ${{ needs.set-date.outputs.tag }}
+          RELEASE_SHA: ${{ needs.set-date.outputs.sha }}
+        run: |
+          tag_ref="refs/tags/$RELEASE_TAG"
+          if ! refs=$(git ls-remote --tags origin "$tag_ref" "${tag_ref}^{}"); then
+            echo "::error::Could not verify tag $RELEASE_TAG on origin."
+            exit 1
+          fi
+
+          # For annotated tags, compare the peeled target instead of the tag object's SHA.
+          tag_sha=
+          while IFS=$'\t' read -r sha ref; do
+            if [ "$ref" = "${tag_ref}^{}" ]; then
+              tag_sha="$sha"
+              break
+            fi
+            if [ "$ref" = "$tag_ref" ]; then
+              tag_sha="$sha"
+            fi
+          done <<< "$refs"
+
+          if [ -n "$tag_sha" ] && [ "$tag_sha" != "$RELEASE_SHA" ]; then
+            echo "::error::Tag $RELEASE_TAG resolves to $tag_sha, expected $RELEASE_SHA."
+            exit 1
+          fi
 
       - name: Create GitHub Release
         uses: ncipollo/release-action@v1
         with:
-          tag: ${{ github.event.inputs.tag }}
-          name: RtspRecServer_${{ github.event.inputs.tag }}
+          tag: ${{ needs.set-date.outputs.tag }}
+          commit: ${{ needs.set-date.outputs.sha }}
+          name: RtspRecServer_${{ needs.set-date.outputs.tag }}
           artifacts: "linux-x64/*,linux-arm64/*,osx-x64/*,osx-arm64/*,win-x64/*,win-arm64/*"
           draft: false
           allowUpdates: true
