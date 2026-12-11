@@ -30,14 +30,15 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { ResizableTable, ResizableTableHead } from '@/components/ui/resizable-table'
 import {
-  Table,
   TableBody,
   TableCell,
   TableHead,
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import type { TableColumnWidth } from '@/components/ui/table-column-widths'
 import {
   Tooltip,
   TooltipContent,
@@ -47,6 +48,16 @@ import {
 import { cn } from "@/lib/utils"
 
 type DeleteTarget = { fileNames: string[]; totalBytes: number }
+
+const recordingColumns: readonly TableColumnWidth[] = [
+  { id: 'selection', width: 36 },
+  { id: 'fileName', width: 220, grow: true, resize: { min: 120, max: 720 } },
+  { id: 'fileSize', width: 120, resize: { min: 96, max: 240 } },
+  { id: 'recordedAt', width: 180, resize: { min: 160, max: 320 } },
+  { id: 'filePath', width: 240, grow: true, resize: { min: 128, max: 1024 } },
+  // 预留播放、查看任务、信息和删除按钮同时显示的空间。
+  { id: 'actions', width: 288 },
+]
 
 const getRecordingPlayPath = (fileName: string) => `/api/recordings/play/${encodeURIComponent(fileName)}`
 
@@ -257,10 +268,10 @@ const RecordingsPage = () => {
             </div>
           </div>
           <div className="hidden lg:block rounded-md">
-            <Table>
+            <ResizableTable tableId="recordings" columns={recordingColumns}>
               <TableHeader>
                 <TableRow>
-                  <TableHead className="w-[3%]">
+                  <TableHead>
                     <input
                       type="checkbox"
                       className="h-4 w-4 accent-primary"
@@ -272,17 +283,17 @@ const RecordingsPage = () => {
                       aria-label="全选录像文件"
                     />
                   </TableHead>
-                  <TableHead className="min-w-[200px]">文件名</TableHead>
-                  <TableHead className="w-[120px]">大小</TableHead>
-                  <TableHead className="w-[180px]">录制时间</TableHead>
-                  <TableHead>路径</TableHead>
-                  <TableHead className="w-[150px] text-right">操作</TableHead>
+                  <ResizableTableHead columnId="fileName">文件名</ResizableTableHead>
+                  <ResizableTableHead columnId="fileSize">大小</ResizableTableHead>
+                  <ResizableTableHead columnId="recordedAt">录制时间</ResizableTableHead>
+                  <ResizableTableHead columnId="filePath">路径</ResizableTableHead>
+                  <TableHead className="text-right">操作</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {visibleRecordings.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={6} className="h-24 text-center">
+                    <TableCell colSpan={recordingColumns.length} className="h-24 text-center">
                       {emptyMessage}
                     </TableCell>
                   </TableRow>
@@ -298,7 +309,7 @@ const RecordingsPage = () => {
                           aria-label={`选择录像 ${record.fileName}`}
                         />
                       </TableCell>
-                      <TableCell className="font-medium truncate max-w-[200px]" title={record.fileName}>
+                      <TableCell className="font-medium truncate" title={record.fileName}>
                         {record.fileName}
                       </TableCell>
                       <TableCell className="text-sm text-muted-foreground">
@@ -307,7 +318,7 @@ const RecordingsPage = () => {
                       <TableCell className="text-sm">
                         {formatDateTime(new Date(record.recordedAt))}
                       </TableCell>
-                      <TableCell className="text-xs text-muted-foreground truncate max-w-[300px]" title={record.filePath}>
+                      <TableCell className="text-xs text-muted-foreground truncate" title={record.filePath}>
                         {record.filePath}
                       </TableCell>
                       <TableCell className="text-right">
@@ -342,7 +353,7 @@ const RecordingsPage = () => {
                   ))
                 )}
               </TableBody>
-            </Table>
+            </ResizableTable>
           </div>
 
           <div className="lg:hidden">

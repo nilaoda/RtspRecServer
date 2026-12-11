@@ -49,14 +49,15 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
+import { ResizableTable, ResizableTableHead } from '@/components/ui/resizable-table'
 import {
-  Table,
   TableBody,
   TableCell,
   TableHead,
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import type { TableColumnWidth } from '@/components/ui/table-column-widths'
 import { Badge } from "@/components/ui/badge"
 import { Progress } from "@/components/ui/progress"
 import { DateTimePicker } from "@/components/ui/date-time-picker"
@@ -114,6 +115,20 @@ const statusVariant: Record<RecordingStatusKey, "default" | "secondary" | "destr
 type TaskTab = 'active' | 'completed'
 
 const PAGE_SIZE = 20
+
+const taskColumns: readonly TableColumnWidth[] = [
+  { id: 'selection', width: 36 },
+  { id: 'id', width: 52 },
+  { id: 'status', width: 80 },
+  { id: 'displayName', width: 124, grow: true, resize: { min: 88, max: 600 } },
+  { id: 'channel', width: 136, grow: true, resize: { min: 96, max: 480 } },
+  { id: 'time', width: 144, resize: { min: 136, max: 320 } },
+  { id: 'duration', width: 164, resize: { min: 156, max: 320 } },
+  { id: 'size', width: 128, resize: { min: 120, max: 300 } },
+  { id: 'tsCheck', width: 156, grow: true, resize: { min: 128, max: 480 } },
+  // 历史任务最多同时显示五个操作按钮。
+  { id: 'actions', width: 196 },
+]
 
 const taskTabs: Record<TaskTab, { label: string; empty: string }> = {
   active: { label: '录制与计划', empty: '暂无正在录制或等待中的任务' },
@@ -899,10 +914,10 @@ const TasksPage = () => {
                 </div>
               </div>
               <div className="hidden rounded-md lg:block">
-                <Table className="w-full min-w-[1120px] table-fixed">
-                <TableHeader>
+                <ResizableTable tableId="tasks" columns={taskColumns}>
+                  <TableHeader>
                     <TableRow>
-                        <TableHead className="w-[3%]">
+                        <TableHead>
                             <input
                                 type="checkbox"
                                 className="h-4 w-4 accent-primary"
@@ -914,21 +929,21 @@ const TasksPage = () => {
                                 aria-label="全选当前页任务"
                             />
                         </TableHead>
-                        <TableHead className="w-[4%]">ID</TableHead>
-                        <TableHead className="w-[7%]">状态</TableHead>
-                        <TableHead className="w-[11%]">任务名称</TableHead>
-                        <TableHead className="w-[12%]">频道</TableHead>
-                        <TableHead className="w-[12%]">时间</TableHead>
-                        <TableHead className="w-[13%]">时长 / 进度</TableHead>
-                        <TableHead className="w-[10%]">写入速率 / 大小</TableHead>
-                        <TableHead className="w-[14%]">TS 检测</TableHead>
-                        <TableHead className="w-[14%] text-right">操作</TableHead>
+                        <TableHead>ID</TableHead>
+                        <TableHead>状态</TableHead>
+                        <ResizableTableHead columnId="displayName">任务名称</ResizableTableHead>
+                        <ResizableTableHead columnId="channel">频道</ResizableTableHead>
+                        <ResizableTableHead columnId="time">时间</ResizableTableHead>
+                        <ResizableTableHead columnId="duration">时长 / 进度</ResizableTableHead>
+                        <ResizableTableHead columnId="size">写入速率 / 大小</ResizableTableHead>
+                        <ResizableTableHead columnId="tsCheck">TS 检测</ResizableTableHead>
+                        <TableHead className="text-right">操作</TableHead>
                     </TableRow>
-                </TableHeader>
-                <TableBody>
+                  </TableHeader>
+                  <TableBody>
                     {pagedTasks.length === 0 ? (
                         <TableRow>
-                            <TableCell colSpan={10} className="h-24 text-center">
+                            <TableCell colSpan={taskColumns.length} className="h-24 text-center">
                                 {emptyMessage}
                             </TableCell>
                         </TableRow>
@@ -989,7 +1004,7 @@ const TasksPage = () => {
                                         <div className="flex min-w-0 flex-col gap-0.5 text-sm text-muted-foreground" title={`${task.channelId} - ${task.channelName}`}>
                                             <span className="truncate">{task.channelId} - {task.channelName}</span>
                                             {(channel || task.isLive || task.timerId) && (
-                                                <div className="flex items-center gap-1">
+                                                <div className="flex flex-wrap items-center gap-1">
                                                     {channel && <ChannelProtocolBadge url={channel.url} />}
                                                     {task.isLive && (
                                                         <Badge variant="outline" className="shrink-0 px-1 py-0 text-[10px]">直播</Badge>
@@ -1291,9 +1306,9 @@ const TasksPage = () => {
                             )
                         })
                     )}
-                </TableBody>
-            </Table>
-          </div>
+                  </TableBody>
+                </ResizableTable>
+              </div>
           <div className="lg:hidden">
             {pagedTasks.length === 0 ? (
               <div className="flex h-28 items-center justify-center px-4 text-center text-sm text-muted-foreground">

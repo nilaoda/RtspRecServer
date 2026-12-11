@@ -46,8 +46,9 @@ import {
   FormMessage,
 } from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
+import { ResizableTable, ResizableTableHead } from '@/components/ui/resizable-table'
+import type { TableColumnWidth } from '@/components/ui/table-column-widths'
 import {
-  Table,
   TableBody,
   TableCell,
   TableHead,
@@ -90,6 +91,17 @@ const PROBE_RETRIES_KEY = 'rtsp_probe_retries'
 const ALL_GROUPS = '__all_groups__'
 const UNGROUPED = '__ungrouped__'
 const NEW_GROUP_VALUE = '__new_group__'
+
+const CHANNEL_TABLE_COLUMNS: readonly TableColumnWidth[] = [
+  { id: 'select', width: 40 },
+  { id: 'id', width: 64 },
+  { id: 'name', width: 230, grow: true, resize: { min: 144, max: 520 } },
+  { id: 'group', width: 130, resize: { min: 112, max: 320 } },
+  { id: 'protocol', width: 72 },
+  { id: 'url', width: 260, grow: true, resize: { min: 180, max: 800 } },
+  { id: 'probe', width: 230, resize: { min: 168, max: 520 } },
+  { id: 'actions', width: 230 },
+]
 
 const clampProbeSetting = (value: number, min: number, max: number) =>
   Math.min(max, Math.max(min, Math.round(value)))
@@ -660,7 +672,7 @@ const ChannelsPage = () => {
     [channels, drafts, groupFilter, refresh, updateChannel],
   )
 
-  const renderProbeStatus = (probe: ChannelProbeResult | undefined, checking: boolean) => {
+  const renderProbeStatus = (probe: ChannelProbeResult | undefined, checking: boolean, layout: 'card' | 'table' = 'card') => {
     if (checking) {
       return (
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -673,6 +685,10 @@ const ChannelsPage = () => {
       )
     }
     if (probe) {
+      const trackLabelClassName = cn(
+        'truncate font-mono text-[10px] text-muted-foreground',
+        layout === 'table' ? 'min-w-0 max-w-full' : 'max-w-[110px]',
+      )
       return (
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -686,12 +702,12 @@ const ChannelsPage = () => {
               {probe.accessible ? '可访问' : '不可访问'}
             </Badge>
             {probe.accessible && probe.videoTracks.length > 0 && (
-              <span className="max-w-[110px] truncate font-mono text-[10px] text-muted-foreground" title={trackLabels(probe.videoTracks)}>
+              <span className={trackLabelClassName} title={trackLabels(probe.videoTracks)}>
                 {trackLabels(probe.videoTracks)}
               </span>
             )}
             {probe.accessible && probe.audioTracks.length > 0 && (
-              <span className="max-w-[110px] truncate font-mono text-[10px] text-muted-foreground" title={trackLabels(probe.audioTracks)}>
+              <span className={trackLabelClassName} title={trackLabels(probe.audioTracks)}>
                 + {trackLabels(probe.audioTracks)}
               </span>
             )}
@@ -701,7 +717,7 @@ const ChannelsPage = () => {
               {formatProbeBitrate(probe.bitrateKbps)}
             </div>
           ) : (
-            <div className="text-[11px] text-red-600 dark:text-red-400">
+            <div className={cn('text-[11px] text-red-600 dark:text-red-400', layout === 'table' && 'break-words')}>
               {probe.errorMessage ?? '未收到有效数据'}
             </div>
           )}
@@ -1144,20 +1160,15 @@ const ChannelsPage = () => {
                 </div>
             )}
             <div className="hidden min-h-0 rounded-md lg:block lg:flex-1">
-                <Table ref={tableRef} className="min-w-[1256px] table-fixed" containerClassName="max-h-[60vh] overscroll-contain lg:max-h-none lg:h-full">
-                    <colgroup>
-                        <col className="w-[40px]" />
-                        <col className="w-[64px]" />
-                        <col className="w-[230px]" />
-                        <col className="w-[130px]" />
-                        <col className="w-[72px]" />
-                        <col className="w-[260px]" />
-                        <col className="w-[230px]" />
-                        <col className="w-[230px]" />
-                    </colgroup>
+                <ResizableTable
+                    ref={tableRef}
+                    tableId="channels"
+                    columns={CHANNEL_TABLE_COLUMNS}
+                    containerClassName="max-h-[60vh] overscroll-contain lg:max-h-none lg:h-full"
+                >
                     <TableHeader className="[&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:border-b [&_th]:bg-background">
                         <TableRow>
-                            <TableHead className="w-[40px]">
+                            <TableHead>
                                 <input
                                     type="checkbox"
                                     className="h-4 w-4 accent-primary"
@@ -1169,13 +1180,13 @@ const ChannelsPage = () => {
                                     aria-label="全选当前列表频道"
                                 />
                             </TableHead>
-                            <TableHead className="w-[64px]">ID</TableHead>
-                            <TableHead className="w-[230px]">名称</TableHead>
-                            <TableHead className="w-[130px]">分组</TableHead>
-                            <TableHead className="w-[72px]">协议</TableHead>
-                            <TableHead className="min-w-[260px]">地址</TableHead>
-                            <TableHead className="min-w-[230px]">检测</TableHead>
-                            <TableHead className="w-[230px] text-right">操作</TableHead>
+                            <TableHead>ID</TableHead>
+                            <ResizableTableHead columnId="name">名称</ResizableTableHead>
+                            <ResizableTableHead columnId="group">分组</ResizableTableHead>
+                            <TableHead>协议</TableHead>
+                            <ResizableTableHead columnId="url">地址</ResizableTableHead>
+                            <ResizableTableHead columnId="probe">检测</ResizableTableHead>
+                            <TableHead className="text-right">操作</TableHead>
                         </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -1246,7 +1257,10 @@ const ChannelsPage = () => {
                                                     }))
                                                 }}
                                             >
-                                                <SelectTrigger className="h-8 w-full text-xs" aria-label={`设置分组 ${channel.name}`}>
+                                                <SelectTrigger
+                                                    className="h-8 w-full text-xs [&>span]:min-w-0 [&>span]:truncate [&>svg]:shrink-0"
+                                                    aria-label={`设置分组 ${channel.name}`}
+                                                >
                                                     <SelectValue placeholder="未分组" />
                                                 </SelectTrigger>
                                                 <SelectContent>
@@ -1272,17 +1286,16 @@ const ChannelsPage = () => {
                                             />
                                         </TableCell>
                                         <TableCell className="py-2">
-                                            {renderProbeStatus(probe, checking)}
+                                            {renderProbeStatus(probe, checking, 'table')}
                                         </TableCell>
-                                        <TableCell className="text-right py-2">
-                                            <div className="flex justify-end">
-                                                {renderChannelActions(channel, {
-                                                    hasChanged,
-                                                    checking,
-                                                    simulationActive,
-                                                    simulationStopping: simulation?.status === 'stopping',
-                                                })}
-                                            </div>
+                                        <TableCell className="text-right py-2 [&>div]:justify-end">
+                                            {renderChannelActions(channel, {
+                                                hasChanged,
+                                                checking,
+                                                simulationActive,
+                                                simulationStopping: simulation?.status === 'stopping',
+                                                wrap: true,
+                                            })}
                                         </TableCell>
                                     </TableRow>
                                 )
@@ -1293,7 +1306,7 @@ const ChannelsPage = () => {
                             </>
                         )}
                     </TableBody>
-                </Table>
+                </ResizableTable>
             </div>
             <div ref={cardScrollRef} className="h-[60dvh] overflow-y-auto overscroll-contain lg:hidden">
                 {filteredChannels.length === 0 ? (
