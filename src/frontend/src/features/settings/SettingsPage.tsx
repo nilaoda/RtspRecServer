@@ -572,7 +572,7 @@ const SettingsPage = () => {
                       <FormControl>
                         <Input type="number" min={1} max={24} {...field} />
                       </FormControl>
-                      <FormDescription>每隔 1–24 小时刷新一次；修改后约 1 分钟内生效。</FormDescription>
+                      <FormDescription>每隔 1–24 小时刷新一次。间隔不是 24 的约数时，各天的刷新时刻会不同；修改后约 1 分钟内生效。</FormDescription>
                       <FormMessage />
                     </FormItem>
                   )}

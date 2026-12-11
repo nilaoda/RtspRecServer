@@ -123,14 +123,16 @@ namespace RtspRecServer.Server.Services.Epg
             var intervalHours = config.RefreshIntervalHours is < 1 or > 24
                 ? 24
                 : config.RefreshIntervalHours;
-            var anchor = now.Date.Add(updateTime);
-            if (anchor > now)
+            // 用固定的本地日历基准日维持周期相位，跨过每日基准时刻时不重新排程。
+            var anchorTicks = DateTime.UnixEpoch.Ticks + updateTime.Ticks;
+            var intervalTicks = intervalHours * TimeSpan.TicksPerHour;
+            var remainder = (now.Ticks - anchorTicks) % intervalTicks;
+            if (remainder < 0)
             {
-                anchor = anchor.AddDays(-1);
+                remainder += intervalTicks;
             }
 
-            var elapsedIntervals = Math.Floor((now - anchor).TotalHours / intervalHours) + 1;
-            return anchor.AddHours(elapsedIntervals * intervalHours);
+            return now.AddTicks(intervalTicks - remainder);
         }
 
         private async Task UpdateEpgDataAsync(CancellationToken cancellationToken)
