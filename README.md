@@ -67,8 +67,11 @@
 ### 启动方式
 
 1. 从 [GitHub Releases](https://github.com/nilaoda/RtspRecServer/releases/latest) 下载并解压程序包。
-2. 双击运行主程序（`Server` 或 `Server.exe`）。
-3. 在浏览器中访问管理页面（默认为 `http://localhost:8080`，端口可在设置页或 `recsettings.json` 中修改）。
+2. 默认监听所有 IPv4 网卡，且不启用认证。如果只在本机使用，请先在程序同目录创建 `recsettings.json`，内容为 `{"host":["127.0.0.1"]}`。已有配置只需修改 `host`，不要覆盖其他设置。
+3. 双击运行主程序（`Server` 或 `Server.exe`）。
+4. 在浏览器中访问管理页面（默认为 `http://localhost:8080`，端口可在设置页或 `recsettings.json` 中修改）。
+
+如需从其他设备访问，请先在本机设置页启用认证并设置独立的强密码，再按需开放监听地址并重启。不要将明文 HTTP 管理端口直接暴露到互联网，远程访问应使用 HTTPS 反向代理或 VPN。
 
 ## ⚙️ 简单配置
 
