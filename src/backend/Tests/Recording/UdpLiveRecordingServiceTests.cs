@@ -483,6 +483,48 @@ public class UdpLiveRecordingServiceTests
     }
 
     [Fact]
+    public async Task FailsWhenValidStreamTurnsIntoSustainedInvalidData()
+    {
+        var port = GetFreeUdpPort();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var sink = new PausedWriteStream();
+        using var sender = new UdpClient(AddressFamily.InterNetwork);
+        var service = new UdpLiveRecordingService(
+            TimeSpan.FromSeconds(2), maxIdleRecoveries: 0, invalidDataTimeout: TimeSpan.FromMilliseconds(100));
+        var recording = service.RecordAsync(
+            new RecordingTask { Url = $"udp://127.0.0.1:{port}", IsLive = true },
+            string.Empty, null, "MP2T/TCP", _ => { }, deadline.Token, sink);
+
+        var endpoint = new IPEndPoint(IPAddress.Loopback, port);
+        var payload = CreateTsPayload();
+        var invalidPayload = new byte[188];
+        try
+        {
+            await sender.SendAsync(payload, endpoint, deadline.Token);
+            await sink.FirstWrite.Task.WaitAsync(deadline.Token);
+            sink.Resume.TrySetResult();
+
+            for (var attempt = 0; attempt < 30 && !recording.IsCompleted; attempt++)
+            {
+                await sender.SendAsync(invalidPayload, endpoint, deadline.Token);
+                await Task.Delay(30, deadline.Token);
+            }
+
+            Assert.True(recording.IsCompleted, "持续收到非 TS 数据时录制应结束");
+            var result = await recording;
+            Assert.False(result.Success);
+            Assert.Equal("直播源返回内容不是 MPEG-TS", result.ErrorMessage);
+            Assert.Equal(payload, sink.ToArray());
+        }
+        finally
+        {
+            deadline.Cancel();
+            sink.Resume.TrySetResult();
+            await recording;
+        }
+    }
+
+    [Fact]
     public async Task FailsAfterExhaustingIdleRecoveries()
     {
         var directory = Path.Combine(Path.GetTempPath(), $"rtsp-udp-budget-{Guid.NewGuid():N}");

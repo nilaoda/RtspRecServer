@@ -128,10 +128,11 @@ internal static class DirectUdpSourceParser
 
 public sealed class UdpLiveRecordingService : IRecordingService
 {
-    private static readonly TimeSpan InvalidDataTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan DefaultInvalidDataTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan DefaultRetryDelayBase = TimeSpan.FromSeconds(2);
     private readonly UdpReceiveHub _receiverHub;
     private readonly TimeSpan _idleTimeout;
+    private readonly TimeSpan _invalidDataTimeout;
     private readonly int _maxIdleRecoveries;
     private readonly TimeSpan _retryDelayBase;
 
@@ -141,10 +142,12 @@ public sealed class UdpLiveRecordingService : IRecordingService
     }
 
     internal UdpLiveRecordingService(
-        TimeSpan idleTimeout, int maxIdleRecoveries, TimeSpan? retryDelayBase = null, UdpReceiveHub? receiverHub = null)
+        TimeSpan idleTimeout, int maxIdleRecoveries, TimeSpan? retryDelayBase = null,
+        UdpReceiveHub? receiverHub = null, TimeSpan? invalidDataTimeout = null)
     {
         _receiverHub = receiverHub ?? new UdpReceiveHub();
         _idleTimeout = idleTimeout;
+        _invalidDataTimeout = invalidDataTimeout ?? DefaultInvalidDataTimeout;
         _maxIdleRecoveries = maxIdleRecoveries;
         _retryDelayBase = retryDelayBase ?? DefaultRetryDelayBase;
     }
@@ -206,9 +209,7 @@ public sealed class UdpLiveRecordingService : IRecordingService
             await using var buffered = ownedFile is null ? null : new BufferedStream(ownedFile, 128 * 1024);
             var sink = output ?? buffered!;
 
-            var startedAt = DateTime.UtcNow;
-            var lastProgress = startedAt;
-            var validTsSeen = false;
+            var lastProgress = DateTime.UtcNow;
             var idleRecoveries = 0;
 
             async ValueTask WritePayloadAsync(ReadOnlyMemory<byte> payload)
@@ -239,6 +240,7 @@ public sealed class UdpLiveRecordingService : IRecordingService
                 IPAddress? lastSourceAddress = null;
                 var idleTimedOut = false;
                 var draining = false;
+                long? invalidDataSince = null;
 
                 async ValueTask WriteReorderedAsync(IReadOnlyList<BufferedRtpPacket> packets)
                 {
@@ -354,7 +356,8 @@ public sealed class UdpLiveRecordingService : IRecordingService
                                 out var rtpSequence,
                                 out var ssrc))
                         {
-                            if (!draining && !validTsSeen && DateTime.UtcNow - startedAt > InvalidDataTimeout)
+                            invalidDataSince ??= datagram.ReceivedTimestamp;
+                            if (!draining && Stopwatch.GetElapsedTime(invalidDataSince.Value, datagram.ReceivedTimestamp) >= _invalidDataTimeout)
                             {
                                 Log.Warning("UDP 直播源未返回有效的 MPEG-TS 数据: {Url}", task.Url);
                                 await FlushReorderedAsync();
@@ -368,7 +371,7 @@ public sealed class UdpLiveRecordingService : IRecordingService
                             continue;
                         }
 
-                        validTsSeen = true;
+                        invalidDataSince = null;
 
                         var sourceAddress = datagram.SourceAddress;
                         if (sourceAddress is not null && !sourceAddress.Equals(lastSourceAddress))
