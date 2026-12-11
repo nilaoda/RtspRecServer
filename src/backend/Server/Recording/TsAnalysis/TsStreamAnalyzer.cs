@@ -57,6 +57,8 @@ public sealed partial class TsStreamAnalyzer : IDisposable
     private int _warningCount;
     private long _startupContinuityGaps;
     private long _startupAnomalies;
+    private TsPcrClock? _startupGapWarmupClock;
+    private long? _startupGapWarmupWallEndOffset;
     private int _globalErrorCount;
     private int _globalWarningCount;
     private TsCheckEvent? _pendingProgressEvent;
@@ -133,6 +135,13 @@ public sealed partial class TsStreamAnalyzer : IDisposable
         if (!_sessionActive)
             throw new InvalidOperationException("The incremental check session is not active.");
         cancellationToken.ThrowIfCancellationRequested();
+        if (!data.IsEmpty && _startupGapWarmupClock is { ElapsedSeconds: null } &&
+            _startupGapWarmupWallEndOffset is null && _dataStarted &&
+            _stopwatch.Elapsed.TotalSeconds >= _options.ContinuityWarmupSeconds)
+        {
+            // 记录到达预热边界的写入位置，避免缓冲区里先到的包因之后才解析而被算到窗口外。
+            _startupGapWarmupWallEndOffset = _sessionTotalBytes;
+        }
         _sessionTotalBytes += data.Length;
         if (_stopRequested)
             return;
@@ -288,6 +297,12 @@ public sealed partial class TsStreamAnalyzer : IDisposable
         _globalWarningCount = 0;
         _pendingProgressEvent = null;
         _options = options ?? new TsStreamAnalyzeOptions();
+        _startupGapWarmupClock = _options.StartupWarmupContinuityGapsOnly &&
+                                 _options.ContinuityWarmupSeconds > 0 && !_options.InventoryOnly &&
+                                 HasFeature(TsStreamAnalyzeFeatures.ContinuityValidation)
+            ? new TsPcrClock()
+            : null;
+        _startupGapWarmupWallEndOffset = null;
         const TsStreamAnalyzeFeatures segmentFeatures = TsStreamAnalyzeFeatures.ContinuityValidation |
             TsStreamAnalyzeFeatures.TimestampValidation | TsStreamAnalyzeFeatures.PesSizeValidation |
             TsStreamAnalyzeFeatures.Timeline;
@@ -412,6 +427,8 @@ public sealed partial class TsStreamAnalyzer : IDisposable
     private void ProcessPacket(ReadOnlySpan<byte> packet, long fileOffset)
     {
         var info = TsPacketParser.Parse(packet);
+        if (_startupGapWarmupClock is { } warmupClock)
+            ObserveStartupGapWarmup(warmupClock, packet, info, fileOffset);
         var transportError = info.TransportError;
         var payloadStart = info.PayloadStart;
         var pid = info.Pid;
@@ -444,7 +461,7 @@ public sealed partial class TsStreamAnalyzer : IDisposable
             {
                 damagedClock.ResetSync();
             }
-            if (!IsStartupWarmup(eventTime))
+            if (!IsLegacyStartupWarmup(eventTime))
                 state.Summary.TransportErrors++;
             if (!_options.InventoryOnly)
                 AddEvent(TsCheckSeverity.Error, TsCheckEventType.TransportError, pid, _packetIndex, fileOffset,
@@ -577,19 +594,9 @@ public sealed partial class TsStreamAnalyzer : IDisposable
                     if (_psiAssemblers.TryGetValue(pid, out var assembler))
                         assembler.DiscardUntilPayloadStart();
 
-                    if (IsStartupWarmup(GetPacketEventTime(state)))
-                    {
-                        _startupContinuityGaps++;
-                        _startupAnomalies++;
-                    }
-                    else
-                    {
-                        state.Summary.ContinuityErrors++;
-                        var missingModulo = (counter - expected + 16) & 0x0F;
-                        AddEvent(TsCheckSeverity.Error, TsCheckEventType.ContinuityGap, pid, _packetIndex, fileOffset,
-                            TsCheckMessageCode.ContinuityGap, [expected, counter, Math.Max(1, missingModulo)],
-                            GetPacketEventTime(state), true);
-                    }
+                    var eventTime = GetPacketEventTime(state);
+                    ReportContinuityGap(state, expected, counter, _packetIndex, fileOffset, eventTime,
+                        _startupGapWarmupClock is not null || IsLegacyStartupWarmup(eventTime));
                 }
             }
         }
@@ -600,14 +607,48 @@ public sealed partial class TsStreamAnalyzer : IDisposable
         return true;
     }
 
-    private bool IsStartupWarmup(double? timeSeconds)
+    private void ReportContinuityGap(PidState state, int expected, int counter, long packetIndex, long fileOffset,
+        double? timeSeconds, bool exemptStartupGap, double? timelineTimeSeconds = null)
+    {
+        if (exemptStartupGap)
+        {
+            _startupContinuityGaps++;
+            _startupAnomalies++;
+            return;
+        }
+
+        state.Summary.ContinuityErrors++;
+        var missingModulo = (counter - expected + 16) & 0x0F;
+        AddEvent(TsCheckSeverity.Error, TsCheckEventType.ContinuityGap, state.Summary.Pid, packetIndex, fileOffset,
+            TsCheckMessageCode.ContinuityGap, [expected, counter, Math.Max(1, missingModulo)],
+            timeSeconds, true, timelineTimeSeconds);
+    }
+
+    private void ObserveStartupGapWarmup(TsPcrClock clock, ReadOnlySpan<byte> packet, TsPacketInfo info, long fileOffset)
+    {
+        if (clock.ElapsedSeconds is null && _startupGapWarmupWallEndOffset is { } wallEnd &&
+            fileOffset + PacketSize > wallEnd)
+        {
+            _startupGapWarmupClock = null;
+            return;
+        }
+
+        if (!info.IsValid || info.TransportError || (!info.HasPcr && !info.Discontinuity))
+            return;
+
+        // 门限用累计媒体时长而非事件显示时间；逐包更新，窗口关闭后不会因 PCR 重置再次打开。
+        clock.Append(packet);
+        if (clock.ElapsedSeconds is { } elapsed && elapsed >= _options.ContinuityWarmupSeconds)
+            _startupGapWarmupClock = null;
+    }
+
+    private bool IsLegacyStartupWarmup(double? timeSeconds)
     {
         var warmupSeconds = _options.ContinuityWarmupSeconds;
-        if (warmupSeconds <= 0)
+        if (warmupSeconds <= 0 || _options.StartupWarmupContinuityGapsOnly)
             return false;
 
-        // 优先用媒体时钟（PCR 相对首包 PCR 的秒数）判定，与码率无关；
-        // 还没有 PCR 时退回首包之后的真实经过时间。
+        // 保留 UDP、HTTP、HLS 原有的事件时间及墙钟判定方式。
         if (timeSeconds is { } seconds)
             return seconds < warmupSeconds;
 
@@ -1575,8 +1616,8 @@ public sealed partial class TsStreamAnalyzer : IDisposable
             }
         }
 
-        // 直播启动预热阶段的所有错误/警告都只单独计数，不进入错误统计、详情事件或最终判定。
-        if (severity != TsCheckSeverity.Info && IsStartupWarmup(timeSeconds))
+        // 原有全量豁免策略单独计数启动异常；RTSP 直播的 CC 缺口在按包检查时分类。
+        if (severity != TsCheckSeverity.Info && IsLegacyStartupWarmup(timeSeconds))
         {
             _startupAnomalies++;
             return;

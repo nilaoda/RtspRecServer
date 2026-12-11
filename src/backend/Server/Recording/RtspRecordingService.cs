@@ -111,7 +111,8 @@ internal sealed class RtspStreamRecorder
             ? null
             : new TsLiveAnalysisSession(
                 _displayName,
-                _live ? TsLiveAnalysisSession.StartupWarmupSeconds : 0);
+                _live ? TsLiveAnalysisSession.StartupWarmupSeconds : 0,
+                startupWarmupContinuityGapsOnly: _live);
         await ConnectAsync(cancellationToken);
         var stream = _client!.GetStream();
         // 握手和媒体共用读取缓冲，避免丢掉与 PLAY 响应同批到达的数据。

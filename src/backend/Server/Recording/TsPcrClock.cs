@@ -1,6 +1,6 @@
 namespace RtspRecServer.Server.Recording;
 
-// HLS 的 HTTP 读取块不一定对齐 TS 包，先拼接尾部再交给 PCR 解析器。
+// 录制媒体时钟累加相邻 PCR 的时长；HLS 的读取块不对齐 TS 包时先拼接尾部。
 internal sealed class TsPcrClock
 {
     private const int PacketSize = 188;

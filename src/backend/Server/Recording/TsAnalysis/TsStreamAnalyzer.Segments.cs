@@ -200,7 +200,7 @@ public sealed partial class TsStreamAnalyzer
         var conflict = counter == previous;
         candidate.Events.Add(new SegmentContinuityEvent(
             pid, _packetIndex, fileOffset, previous, counter, expected, conflict,
-            GetPacketEventTime(state), GetTimelineDisplayTime()));
+            GetPacketEventTime(state), GetTimelineDisplayTime(), !conflict && _startupGapWarmupClock is not null));
         return true;
     }
 
@@ -230,6 +230,14 @@ public sealed partial class TsStreamAnalyzer
 
         foreach (var item in candidate.Events)
         {
+            if (!item.Conflict && _options.StartupWarmupContinuityGapsOnly)
+            {
+                // 按缺口包的预热状态结算，而不是按候选失败时的状态结算。
+                ReportContinuityGap(GetPidState(item.Pid), item.Expected, item.Counter, item.PacketIndex,
+                    item.FileOffset, item.TimeSeconds, item.ExemptStartupGap, item.TimelineTimeSeconds);
+                continue;
+            }
+
             AddEvent(TsCheckSeverity.Error,
                 item.Conflict ? TsCheckEventType.ConflictingDuplicate : TsCheckEventType.ContinuityGap,
                 item.Pid, item.PacketIndex, item.FileOffset,
@@ -271,5 +279,6 @@ public sealed partial class TsStreamAnalyzer
         int Expected,
         bool Conflict,
         double? TimeSeconds,
-        double? TimelineTimeSeconds);
+        double? TimelineTimeSeconds,
+        bool ExemptStartupGap);
 }

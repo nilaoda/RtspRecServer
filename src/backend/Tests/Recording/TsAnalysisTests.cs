@@ -457,6 +457,58 @@ public class TsAnalysisTests
         Assert.DoesNotContain(summary.AnomalyEvents, line => line.Contains("音画漂移"));
     }
 
+    [Fact]
+    public async Task GapOnlyWarmup_UsesFirstWriteWallClockUntilPcrAndKeepsBufferedPacketClassification()
+    {
+        const int dataPid = 0x0102;
+        using var analyzer = new TsStreamAnalyzer();
+        analyzer.BeginSession("rtsp-live.ts", new TsStreamAnalyzeOptions
+        {
+            ContinuityWarmupSeconds = 0.01,
+            StartupWarmupContinuityGapsOnly = true
+        });
+
+        // Not enough packets to acquire sync yet. The gap is received before the wall-clock boundary.
+        analyzer.AppendOutput([.. CreatePacket(dataPid, 0), .. CreatePacket(dataPid, 2)]);
+        await Task.Delay(100);
+        analyzer.AppendOutput([.. CreatePacket(0x0101, 0, pcrBase: 900_000), .. CreatePacket(dataPid, 4)]);
+
+        var result = analyzer.CompleteSession();
+
+        Assert.Equal(1, result.StartupContinuityGaps);
+        Assert.Equal(1, result.StartupAnomalies);
+        Assert.Equal(1, result.Pids[dataPid].ContinuityErrors);
+        var gap = Assert.Single(result.Events, item => item.Type == TsCheckEventType.ContinuityGap);
+        Assert.Equal(3, gap.StartPacket);
+    }
+
+    [Theory]
+    [InlineData(0.15, true)]
+    [InlineData(0.10, false)]
+    public void GapOnlyWarmup_UsesDeferredGapPacketTimeAtSettlement(double warmupSeconds, bool exemptGaps)
+    {
+        var packets = CreateCounterResetSegments(2);
+        // Only PAT/PMT have reset. Advance the clock past both warmup durations without confirming the new segment.
+        var crossingPcr = CreatePacket(0x0101, 7, pcrBase: 900_000 + 8 * 1_800);
+        crossingPcr[3] = 0x27; // Adaptation-only: this packet does not affect payload continuity.
+        crossingPcr[4] = 183;
+        using var analyzer = new TsStreamAnalyzer();
+        analyzer.BeginSession("rtsp-live.ts", new TsStreamAnalyzeOptions
+        {
+            ContinuityWarmupSeconds = warmupSeconds,
+            StartupWarmupContinuityGapsOnly = true
+        });
+        analyzer.AppendOutput([.. packets.Take(31).SelectMany(packet => packet), .. crossingPcr]);
+
+        var result = analyzer.CompleteSession();
+
+        Assert.Equal(exemptGaps ? 2 : 0, result.StartupContinuityGaps);
+        Assert.Equal(exemptGaps ? 2 : 0, result.StartupAnomalies);
+        Assert.Equal(exemptGaps ? 0 : 2, result.Pids.Values.Sum(pid => pid.ContinuityErrors));
+        Assert.Equal(exemptGaps ? 0 : 2, Count(result, TsCheckEventType.ContinuityGap));
+        Assert.Equal(0, Count(result, TsCheckEventType.SegmentContinuityReset));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

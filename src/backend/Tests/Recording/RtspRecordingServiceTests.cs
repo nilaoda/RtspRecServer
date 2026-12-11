@@ -64,34 +64,118 @@ public class RtspRecordingServiceTests
         Assert.Equal(payload, output.ToArray());
     }
 
-    [Fact]
-    public async Task RecordAsync_ExemptsStartupContinuityGapsForLiveRtsp()
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task RecordAsync_ExemptsStartupContinuityGapsOnlyForLiveRtsp(bool live, bool useRtp)
     {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        using var output = new MemoryStream();
+        var result = await RecordMediaPayloadAsync(TsPacketBuilder.Concatenate(CreateStartupGapPackets()), live, useRtp);
+
+        var check = Assert.IsType<TsCheckSummary>(result.TsCheck);
+        Assert.Equal(live ? "pass" : "error", check.Verdict);
+        Assert.Equal(live ? 1 : 0, check.StartupContinuityGaps);
+        Assert.Equal(live ? 1 : 0, check.StartupAnomalies);
+        Assert.Equal(live ? 0 : 1, check.ContinuityErrors);
+        Assert.Equal(live ? 0 : 1, check.ErrorCount);
+    }
+
+    [Fact]
+    public async Task RecordAsync_LiveRtspWithNoValidTsReportsSyncError()
+    {
+        var result = await RecordMediaPayloadAsync(new byte[4 * TsPacketBuilder.PacketSize]);
+
+        var check = Assert.IsType<TsCheckSummary>(result.TsCheck);
+        Assert.Equal(0, check.PacketCount);
+        Assert.Equal("error", check.Verdict);
+        Assert.Equal(0, check.StartupAnomalies);
+        Assert.Contains(check.AnomalyEvents, line => line.Contains("TS 同步丢失"));
+    }
+
+    [Theory]
+    [InlineData(0, 0x0000)]
+    [InlineData(1, WarmupPmtPid)]
+    public async Task RecordAsync_LiveRtspWithMissingProgramTableReportsError(int missingPacket, int tablePid)
+    {
+        var packets = CreateStartupGapPackets().Where((_, index) => index != missingPacket).ToArray();
+        var result = await RecordMediaPayloadAsync(TsPacketBuilder.Concatenate(packets));
+
+        var check = Assert.IsType<TsCheckSummary>(result.TsCheck);
+        Assert.Equal("error", check.Verdict);
+        Assert.Equal(1, check.ErrorCount);
+        Assert.Equal(1, check.StartupContinuityGaps);
+        Assert.Equal(1, check.StartupAnomalies);
+        Assert.Equal(0, check.ContinuityErrors);
+        Assert.Contains(check.AnomalyEvents, line => line.Contains("缺少节目表") && line.Contains($"PID 0x{tablePid:X4}"));
+    }
+
+    [Fact]
+    public async Task RecordAsync_LiveRtspKeepsNonGapAnomaliesDuringStartup()
+    {
+        var conflictingDuplicate = CreatePayloadPacket(WarmupDataPid, 2);
+        conflictingDuplicate[4] ^= 1;
+        var tei = CreatePayloadPacket(WarmupDataPid, 3);
+        tei[1] |= 0x80;
+        var invalidHeader = CreatePayloadPacket(WarmupDataPid, 4);
+        invalidHeader[3] = 0;
+        var corruptPat = CreateWarmupPatPacket();
+        corruptPat[3] |= 1;
+        corruptPat[20] ^= 1; // Last byte of the PAT CRC.
         var payload = TsPacketBuilder.Concatenate(
-            CreatePayloadPacket(0x1020, 0),
-            CreatePayloadPacket(0x1020, 2));
-        var recording = new RtspRecordingService().RecordAsync(
-            new RecordingTask { Url = $"rtsp://127.0.0.1:{port}/test", IsLive = true },
-            string.Empty, null, "MP2T/TCP", _ => { }, deadline.Token, output);
+            [.. CreateStartupGapPackets(), conflictingDuplicate, tei, invalidHeader, corruptPat, new byte[13]]);
+        var result = await RecordMediaPayloadAsync(payload);
 
-        using var client = await AcceptAndHandshakeAsync(listener, deadline.Token);
-        await SendMediaAsync(client.GetStream(), payload, useRtp: false, deadline.Token);
-        client.Client.Shutdown(SocketShutdown.Send);
+        var check = Assert.IsType<TsCheckSummary>(result.TsCheck);
+        Assert.Equal("error", check.Verdict);
+        Assert.Equal(4, check.ErrorCount);
+        Assert.Equal(1, check.WarningCount);
+        Assert.Equal(1, check.StartupContinuityGaps);
+        Assert.Equal(1, check.StartupAnomalies);
+        foreach (var label in new[] { "冲突重复包", "传输错误", "TS 包头异常", "节目表 CRC 错误", "尾部残留字节" })
+        {
+            Assert.Contains(check.AnomalyEvents, line => line.Contains(label));
+        }
+    }
 
-        var result = await recording.WaitAsync(deadline.Token);
+    [Fact]
+    public async Task RecordAsync_LiveRtspUsesPacketPcrAndDoesNotReopenWarmupAfterReset()
+    {
+        const long ticksPerSecond = 27_000_000;
+        const long interval = ticksPerSecond / 4;
+        var packets = new List<byte[]> { CreateWarmupPatPacket(), CreateWarmupPmtPacket(), CreatePayloadPacket(WarmupDataPid, 0) };
+        void AddPcr(long ticks, bool reset = false)
+        {
+            var packet = WithPid(TsPacketBuilder.WithPcr(ticks), WarmupPcrPid);
+            if (reset) packet[5] |= 0x80;
+            packets.Add(packet);
+        }
 
-        Assert.True(result.Success, result.ErrorMessage);
-        Assert.NotNull(result.TsCheck);
-        Assert.True(result.TsCheck!.StartupContinuityGaps > 0);
-        Assert.True(result.TsCheck.StartupAnomalies > 0);
-        Assert.Equal(0, result.TsCheck.ContinuityErrors);
-        Assert.Equal(0, result.TsCheck.ErrorCount);
-        Assert.DoesNotContain(result.TsCheck.AnomalyEvents, line => line.Contains("连续计数缺口"));
+        for (var step = 0; step <= 12; step++)
+        {
+            AddPcr(100 * ticksPerSecond + step * interval);
+        }
+        AddPcr(2 * ticksPerSecond, reset: true);
+        for (var step = 1; step <= 8; step++)
+        {
+            AddPcr(2 * ticksPerSecond + step * interval);
+            if (step == 7)
+                packets.Add(CreatePayloadPacket(WarmupDataPid, 2)); // At 4.75 s (accumulated).
+        }
+        packets.Add(CreatePayloadPacket(WarmupDataPid, 4)); // At exactly 5 s.
+        AddPcr(0, reset: true);
+        packets.Add(CreatePayloadPacket(WarmupDataPid, 6));
+
+        // All samples share one interleaved frame: using its final PCR for every gap is incorrect.
+        var result = await RecordMediaPayloadAsync(TsPacketBuilder.Concatenate(packets.ToArray()));
+
+        Assert.Equal(5d, result.PcrElapsedSeconds);
+        var check = Assert.IsType<TsCheckSummary>(result.TsCheck);
+        Assert.Equal("error", check.Verdict);
+        Assert.Equal(1, check.StartupContinuityGaps);
+        Assert.Equal(1, check.StartupAnomalies);
+        Assert.Equal(2, check.ContinuityErrors);
+        Assert.Equal(2, check.ErrorCount);
+        Assert.Equal(0, check.WarningCount);
     }
 
     [Fact]
@@ -701,6 +785,35 @@ public class RtspRecordingServiceTests
         }
     }
 
+    private const int WarmupPmtPid = 0x1000;
+    private const int WarmupPcrPid = 0x0100;
+    private const int WarmupDataPid = 0x1020;
+
+    private static byte[][] CreateStartupGapPackets() =>
+    [
+        CreateWarmupPatPacket(),
+        CreateWarmupPmtPacket(),
+        WithPid(TsPacketBuilder.WithPcr(0), WarmupPcrPid),
+        CreatePayloadPacket(WarmupDataPid, 0),
+        CreatePayloadPacket(WarmupDataPid, 2)
+    ];
+
+    // Program 1 points to a PMT with a PCR PID and a private-data elementary stream.
+    private static byte[] CreateWarmupPatPacket() =>
+        CreatePsiPacket(0, Convert.FromHexString("00B00D0001C100000001F0002AB104B2"));
+
+    private static byte[] CreateWarmupPmtPacket() =>
+        CreatePsiPacket(WarmupPmtPid, Convert.FromHexString("02B0120001C10000E100F00006F020F000AE1387A6"));
+
+    private static byte[] CreatePsiPacket(int pid, ReadOnlySpan<byte> section)
+    {
+        var packet = CreatePayloadPacket(pid, 0);
+        packet[1] |= 0x40;
+        packet[4] = 0;
+        section.CopyTo(packet.AsSpan(5));
+        return packet;
+    }
+
     private static TaskCompletionSource<RecordingProgress> NewProgressSignal() =>
         new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -758,6 +871,28 @@ public class RtspRecordingServiceTests
             .Select(index => index == 0 ? TsPacketBuilder.WithPcr(pcrTicks) : TsPacketBuilder.WithoutPcr())
             .ToArray();
         return TsPacketBuilder.Concatenate(packets);
+    }
+
+    private static async Task<RecordingResult> RecordMediaPayloadAsync(byte[] payload, bool live = true, bool useRtp = false)
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var output = new MemoryStream();
+        var recording = new RtspRecordingService().RecordAsync(
+            new RecordingTask { Url = $"rtsp://127.0.0.1:{port}/test", IsLive = live },
+            string.Empty, null, useRtp ? "MP2T/RTP/TCP" : "MP2T/TCP", _ => { }, deadline.Token, output);
+
+        using var client = await AcceptAndHandshakeAsync(listener, deadline.Token);
+        await SendMediaAsync(client.GetStream(), payload, useRtp, deadline.Token);
+        client.Client.Shutdown(SocketShutdown.Send);
+
+        var result = await recording.WaitAsync(deadline.Token);
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.Equal(payload.Length, result.BytesWritten);
+        Assert.Equal(payload, output.ToArray());
+        return result;
     }
 
     private static async Task<TcpClient> AcceptAndHandshakeAsync(TcpListener listener, CancellationToken cancellationToken)

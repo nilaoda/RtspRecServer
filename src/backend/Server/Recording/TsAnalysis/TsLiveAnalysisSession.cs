@@ -16,12 +16,14 @@ internal sealed class TsLiveAnalysisSession : IDisposable
     private long _appendedBytes;
     private bool _completed;
 
-    public TsLiveAnalysisSession(string displayName, double continuityWarmupSeconds = 0)
+    public TsLiveAnalysisSession(string displayName, double continuityWarmupSeconds = 0,
+        bool startupWarmupContinuityGapsOnly = false)
     {
         _analyzer.BeginSession(displayName, new TsStreamAnalyzeOptions
         {
             ProgressIntervalMilliseconds = 500,
             ContinuityWarmupSeconds = continuityWarmupSeconds,
+            StartupWarmupContinuityGapsOnly = startupWarmupContinuityGapsOnly,
             Features = TsStreamAnalyzeFeatures.ContinuityValidation |
                        TsStreamAnalyzeFeatures.TimestampValidation |
                        TsStreamAnalyzeFeatures.AvSyncValidation |

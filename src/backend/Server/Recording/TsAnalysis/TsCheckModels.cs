@@ -283,6 +283,8 @@ public sealed class TsStreamAnalyzeOptions
     // 这段丢包不代表录制内容质量，单独计数并从错误统计中排除。
     // 默认关闭：只有明确知道存在接收预热的调用方（直播录制）才需要开启。
     public double ContinuityWarmupSeconds { get; init; }
+    // RTSP 直播只豁免逐包判定的 CC 缺口，不豁免其他异常；其他来源仍用旧策略。
+    internal bool StartupWarmupContinuityGapsOnly { get; init; }
     public TsStreamAnalyzeFeatures Features { get; init; } = TsStreamAnalyzeFeatures.Default;
 }
 
