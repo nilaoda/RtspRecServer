@@ -200,7 +200,7 @@ export default function TaskFormDialog({
           : initialValues?.channelId != null &&
             (!lookbackOnly || selectableChannels.some((channel) => channel.id === initialValues.channelId))
             ? String(initialValues.channelId)
-            : lookbackOnly
+            : lookbackOnly || fromEpg
               ? ''
               : String(channels[0]?.id ?? ''),
         expectedChannelSourceKey: initialCopyChannel?.sourceKey,
@@ -307,8 +307,10 @@ export default function TaskFormDialog({
       form.setError('channelId', { message: '请重新选择频道并确认录制源' })
       return
     }
-    if (lookbackOnly && !channel) {
-      form.setError('channelId', { message: '所选频道不可用于回看，请重新选择频道' })
+    if ((lookbackOnly || fromEpg) && !channel) {
+      form.setError('channelId', {
+        message: lookbackOnly ? '所选频道不可用于回看，请重新选择频道' : '所选频道已不可用，请重新选择频道',
+      })
       return
     }
     const startTime = copying
@@ -387,7 +389,7 @@ export default function TaskFormDialog({
               : lookbackOnly
                 ? '已排除明确仅支持直播的 UDP、RTP 及其 HTTP 转发源；未匹配时请手动选择。所选源仍需支持回看，否则可能录制失败或录到当前直播。时间为本地时区。'
                 : fromEpg
-                  ? '已按节目表预填频道和时间，默认前后各留 20 分钟；可调整冗余时长或手动修改起止时间。时间为本地时区。'
+                  ? '已按节目表预填时间，默认前后各留 20 分钟；可调整冗余时长或手动修改起止时间。时间为本地时区。'
                   : entry === 'retry'
                     ? '原直播时段已结束，请选择新的录制时间。原任务记录会保留。'
                     : '请设置录制频道和时间段。时间为本地时区。'}
@@ -497,6 +499,7 @@ export default function TaskFormDialog({
                       </PopoverContent>
                     </Popover>
                     {copyChannelWarning && <FormDescription>{copyChannelWarning}</FormDescription>}
+                    {fromEpg && !selectedChannel && <FormDescription>未自动选中录制频道，请手动选择。</FormDescription>}
                     <FormMessage />
                   </FormItem>
                 )
