@@ -267,7 +267,15 @@ public sealed class AutoRecService
                         if (Math.Abs((existing.StartTime - start).TotalSeconds) >= 1 ||
                             Math.Abs((existing.EndTime - plannedEnd).TotalSeconds) >= 1)
                         {
-                            await _recordingManager.UpdateAutoRecTaskTimeAsync(existing.Id, start, plannedEnd, cancellationToken);
+                            try
+                            {
+                                await _recordingManager.UpdateAutoRecTaskTimeAsync(existing.Id, start, plannedEnd, cancellationToken);
+                            }
+                            catch (InvalidOperationException ex)
+                            {
+                                _logger.LogWarning("自动录制规则 {RuleId} 的任务 {TaskId} 未能改期，保留原时段：{Message}",
+                                    rule.Id, existing.Id, ex.Message);
+                            }
                         }
                         continue;
                     }

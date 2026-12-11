@@ -126,6 +126,49 @@ public class AutoRecServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Scan_ContinuesWithOtherSourcesAndProgramsAfterRescheduleConflict()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var programStart = now.AddHours(1);
+        var programEnd = programStart.AddHours(1);
+        _epg.SetPrograms("epg1", "新闻联播", programStart, programEnd);
+        var rule = _service.Create(new AutoRecRuleUpsertRequest
+        {
+            Name = "新闻",
+            Keywords = ["新闻"],
+            Bindings =
+            [
+                new AutoRecBinding { EpgChannelId = "epg1", EpgChannelName = "CCTV1", ChannelIds = [_channelId1, _channelId2] }
+            ]
+        });
+
+        await _service.ScanAndSyncAsync(now, CancellationToken.None);
+        var firstSource = Assert.Single(_manager.GetAllTasks(), task => task.ChannelId == _channelId1);
+        var secondSource = Assert.Single(_manager.GetAllTasks(), task => task.ChannelId == _channelId2);
+        var newEnd = programEnd.AddMinutes(15);
+        var manual = await _manager.CreateTaskAsync(new RecordingTaskCreateRequest
+        {
+            ChannelId = _channelId1,
+            StartTime = programStart,
+            EndTime = newEnd
+        }, CancellationToken.None);
+        var nextStart = newEnd.AddHours(1);
+        _epg.SetPrograms("epg1",
+            ("epg1_news", "新闻联播", programStart, newEnd),
+            ("epg1_late_news", "晚间新闻", nextStart, nextStart.AddHours(1)));
+        var nextScan = now.AddMinutes(1);
+
+        await _service.ScanAndSyncAsync(nextScan, CancellationToken.None);
+
+        Assert.Equal(programEnd, _manager.GetTask(firstSource.Id)!.EndTime);
+        Assert.Equal(newEnd, _manager.GetTask(secondSource.Id)!.EndTime);
+        Assert.Equal(newEnd, _manager.GetTask(manual.Id)!.EndTime);
+        var laterTasks = _manager.GetAllTasks().Where(task => task.AutoRecProgramId == "epg1_late_news").ToArray();
+        Assert.Equal(new[] { _channelId1, _channelId2 }, laterTasks.Select(task => task.ChannelId).Order());
+        Assert.Equal(nextScan, _ruleStore.GetById(rule.Id)!.LastSyncAt);
+    }
+
+    [Fact]
     public async Task Scan_UpdatesEndTimeOfRecordingLiveTask()
     {
         var now = DateTimeOffset.UtcNow;
@@ -233,24 +276,24 @@ public class AutoRecServiceTests : IDisposable
     {
         private List<EpgChannelWithPrograms> _channels = [];
 
-        public void SetPrograms(string channelId, string title, DateTimeOffset start, DateTimeOffset end)
+        public void SetPrograms(string channelId, string title, DateTimeOffset start, DateTimeOffset end) =>
+            SetPrograms(channelId, ("epg1_news", title, start, end));
+
+        public void SetPrograms(string channelId, params (string Id, string Title, DateTimeOffset Start, DateTimeOffset End)[] programs)
         {
             _channels =
             [
                 new EpgChannelWithPrograms
                 {
                     Channel = new EpgChannel { Id = channelId, Name = "CCTV1" },
-                    Programs =
-                    [
-                        new EpgProgram
-                        {
-                            Id = "epg1_news",
-                            ChannelId = channelId,
-                            Title = title,
-                            StartTime = start.UtcDateTime,
-                            EndTime = end.UtcDateTime
-                        }
-                    ]
+                    Programs = programs.Select(program => new EpgProgram
+                    {
+                        Id = program.Id,
+                        ChannelId = channelId,
+                        Title = program.Title,
+                        StartTime = program.Start.UtcDateTime,
+                        EndTime = program.End.UtcDateTime
+                    }).ToList()
                 }
             ];
         }
