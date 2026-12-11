@@ -30,6 +30,7 @@ export type AppContextValue = {
   autoRecRules: AutoRecRule[]
   systemStatus: SystemStatus | null
   appConfig: AppConfig | null
+  configLoading: boolean
   taskErrorLog: TaskErrorLogEntry[]
   wsConnectionStatus: ConnectionStatus
   browserOnline: boolean

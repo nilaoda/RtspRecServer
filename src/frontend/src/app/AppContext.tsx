@@ -69,6 +69,8 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
   const [autoRecRules, setAutoRecRules] = useState<AutoRecRule[]>([])
   const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null)
   const [appConfig, setAppConfig] = useState<AppConfig | null>(null)
+  const [configLoading, setConfigLoading] = useState(true)
+  const configRequestRef = useRef<Promise<void> | null>(null)
   const [taskErrorLog, setTaskErrorLog] = useState<TaskErrorLogEntry[]>([])
   const taskErrorLogGenerationRef = useRef(0)
   const [wsConnectionStatus, setWsConnectionStatus] = useState<'connecting' | 'connected' | 'reconnecting' | 'disconnected'>('connecting')
@@ -163,13 +165,19 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
     }
   }, [notifyError])
 
-  const reloadConfig = useCallback(async () => {
-    try {
-      const data = await getConfig()
-      setAppConfig(data)
-    } catch {
-      notifyError('加载配置失败')
-    }
+  const reloadConfig = useCallback(() => {
+    if (configRequestRef.current) return configRequestRef.current
+
+    setConfigLoading(true)
+    const request = getConfig()
+      .then(setAppConfig)
+      .catch(() => notifyError('加载配置失败'))
+      .finally(() => {
+        configRequestRef.current = null
+        setConfigLoading(false)
+      })
+    configRequestRef.current = request
+    return request
   }, [notifyError])
 
   const reloadTaskErrorLog = useCallback(async () => {
@@ -698,6 +706,7 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
       autoRecRules,
       systemStatus,
       appConfig,
+      configLoading,
       taskErrorLog,
       wsConnectionStatus,
       browserOnline,
@@ -745,6 +754,7 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
       autoRecRules,
       systemStatus,
       appConfig,
+      configLoading,
       taskErrorLog,
       wsConnectionStatus,
       browserOnline,

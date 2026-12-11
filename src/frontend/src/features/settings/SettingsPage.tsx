@@ -4,6 +4,8 @@ import * as z from 'zod'
 import { AlertTriangle, Lightbulb } from 'lucide-react'
 
 import { useAppContext } from '../../app/context'
+import type { AppConfig } from '../../types'
+import Loading from '../shared/Loading'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -94,32 +96,51 @@ function RestartBadge() {
 }
 
 const SettingsPage = () => {
-  const { appConfig, updateConfig } = useAppContext()
-  const restartFields = appConfig?.restartRequiredFields ?? []
+  const { appConfig, configLoading, reloadConfig } = useAppContext()
+
+  if (appConfig) return <SettingsForm appConfig={appConfig} />
+  if (configLoading) return <Loading tip="正在加载配置…" />
+
+  return (
+    <Card className="max-w-4xl">
+      <CardHeader>
+        <CardTitle>加载配置失败</CardTitle>
+        <CardDescription>请重试。读取服务端配置后才能修改设置。</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <Button type="button" variant="outline" onClick={() => void reloadConfig()}>重试</Button>
+      </CardContent>
+    </Card>
+  )
+}
+
+const SettingsForm = ({ appConfig }: { appConfig: AppConfig }) => {
+  const { updateConfig } = useAppContext()
+  const restartFields = appConfig.restartRequiredFields ?? []
 
   const initialValues: SettingsFormValues = {
-    siteName: appConfig?.siteName ?? 'RTSP Hub',
-    timeZone: appConfig?.timeZone ?? 'Asia/Shanghai',
-    huaweiTimeOffsetHours: appConfig?.huaweiTimeOffsetHours ?? 8,
-    zteTimeOffsetHours: appConfig?.zteTimeOffsetHours ?? 0,
-    port: appConfig?.port ?? 8080,
-    host: (appConfig?.host ?? ['0.0.0.0']).join(', '),
-    recordPath: appConfig?.recordPath ?? './records',
-    useAuth: appConfig?.useAuth ?? false,
-    username: appConfig?.username ?? 'admin',
+    siteName: appConfig.siteName,
+    timeZone: appConfig.timeZone,
+    huaweiTimeOffsetHours: appConfig.huaweiTimeOffsetHours,
+    zteTimeOffsetHours: appConfig.zteTimeOffsetHours,
+    port: appConfig.port,
+    host: appConfig.host.join(', '),
+    recordPath: appConfig.recordPath,
+    useAuth: appConfig.useAuth,
+    username: appConfig.username,
     password: '',
-    maxRecordingTasks: appConfig?.maxRecordingTasks ?? 5,
-    maxRecordingWriters: appConfig?.maxRecordingWriters ?? 0,
-    hlsPlaybackConcurrency: appConfig?.hlsPlaybackConcurrency ?? 2,
-    recordingTransport: appConfig?.recordingTransport ?? 'MP2T/TCP',
-    allowRtspPlaybackExtension: appConfig?.allowRtspPlaybackExtension ?? true,
-    preferRtspLiveRecording: appConfig?.preferRtspLiveRecording ?? true,
-    writeRecordingLog: appConfig?.writeRecordingLog ?? true,
-    taskErrorLogMaxEntries: appConfig?.taskErrorLogMaxEntries ?? 10_000,
-    epgUrl: appConfig?.epg?.url ?? '',
-    epgUpdateTime: appConfig?.epg?.updateTime ?? '08:00',
-    epgRefreshIntervalHours: appConfig?.epg?.refreshIntervalHours ?? 24,
-    epgCacheDurationHours: appConfig?.epg?.cacheDurationHours ?? 24,
+    maxRecordingTasks: appConfig.maxRecordingTasks,
+    maxRecordingWriters: appConfig.maxRecordingWriters,
+    hlsPlaybackConcurrency: appConfig.hlsPlaybackConcurrency,
+    recordingTransport: appConfig.recordingTransport,
+    allowRtspPlaybackExtension: appConfig.allowRtspPlaybackExtension,
+    preferRtspLiveRecording: appConfig.preferRtspLiveRecording,
+    writeRecordingLog: appConfig.writeRecordingLog,
+    taskErrorLogMaxEntries: appConfig.taskErrorLogMaxEntries,
+    epgUrl: appConfig.epg.url,
+    epgUpdateTime: appConfig.epg.updateTime,
+    epgRefreshIntervalHours: appConfig.epg.refreshIntervalHours,
+    epgCacheDurationHours: appConfig.epg.cacheDurationHours,
   }
 
   const form = useForm<SettingsFormValues>({
@@ -372,7 +393,7 @@ const SettingsPage = () => {
                         <Input
                           type="password"
                           autoComplete="new-password"
-                          placeholder={appConfig?.hasPassword ? '已设置，留空则不修改' : '留空则不修改'}
+                          placeholder={appConfig.hasPassword ? '已设置，留空则不修改' : '留空则不修改'}
                           {...field}
                         />
                       </FormControl>
