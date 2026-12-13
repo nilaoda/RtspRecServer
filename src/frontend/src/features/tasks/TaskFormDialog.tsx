@@ -109,8 +109,8 @@ export default function TaskFormDialog({
     })
   }, [selectableChannels])
   const [openCombobox, setOpenCombobox] = useState(false)
-  const [preferRtspLive, setPreferRtspLive] = useState(true)
-  const [allowRtspExtension, setAllowRtspExtension] = useState(true)
+  const [preferRtspLive, setPreferRtspLive] = useState(false)
+  const [allowRtspExtension, setAllowRtspExtension] = useState(false)
   const [copyRtspOverrides, setCopyRtspOverrides] = useState<TaskRtspOptions>({})
   const defaultStartIsNow = useRef(false)
   const optionsInitialized = useRef(false)
@@ -156,7 +156,7 @@ export default function TaskFormDialog({
     : { preferRtspLiveRecording: preferRtspLive, allowRtspPlaybackExtension: allowRtspExtension }
   const rtspLiveOption = selectedChannel != null && isRtspSource(selectedChannel.url) &&
     !/[?&](?:playseek|starttime|endtime)=/i.test(selectedChannel.url) &&
-    (huaweiRtsp ? rtspOptions.preferRtspLiveRecording ?? true : appConfig?.preferRtspLiveRecording ?? true)
+    (huaweiRtsp ? rtspOptions.preferRtspLiveRecording === true : appConfig?.preferRtspLiveRecording === true)
   const submitting = form.formState.isSubmitting
 
   // 仅在弹窗从关闭到打开的那次渲染重置表单。打开期间 initialValues/channels 等引用
@@ -176,8 +176,8 @@ export default function TaskFormDialog({
       optionsInitialized.current = appConfig != null
       // 与表单 reset 同步，在每次打开时读取当时的全局默认值。
       // eslint-disable-next-line react-hooks/set-state-in-effect
-      setPreferRtspLive(initialValues?.preferRtspLiveRecording ?? appConfig?.preferRtspLiveRecording ?? true)
-      setAllowRtspExtension(initialValues?.allowRtspPlaybackExtension ?? appConfig?.allowRtspPlaybackExtension ?? true)
+      setPreferRtspLive(initialValues?.preferRtspLiveRecording ?? appConfig?.preferRtspLiveRecording ?? false)
+      setAllowRtspExtension(initialValues?.allowRtspPlaybackExtension ?? appConfig?.allowRtspPlaybackExtension ?? false)
     }
     defaultStartIsNow.current = false
 
@@ -514,7 +514,7 @@ export default function TaskFormDialog({
                   </div>
                   <Switch
                     id="task-rtsp-live"
-                    checked={rtspOptions.preferRtspLiveRecording ?? true}
+                    checked={rtspOptions.preferRtspLiveRecording === true}
                     disabled={copying ? rtspOptions.preferRtspLiveRecording === undefined : !appConfig}
                     onCheckedChange={copying
                       ? (checked) => setCopyRtspOverrides((current) => ({ ...current, preferRtspLiveRecording: checked }))
@@ -528,7 +528,7 @@ export default function TaskFormDialog({
                   </div>
                   <Switch
                     id="task-rtsp-extension"
-                    checked={rtspOptions.allowRtspPlaybackExtension ?? true}
+                    checked={rtspOptions.allowRtspPlaybackExtension === true}
                     disabled={copying ? rtspOptions.allowRtspPlaybackExtension === undefined : !appConfig}
                     onCheckedChange={copying
                       ? (checked) => setCopyRtspOverrides((current) => ({ ...current, allowRtspPlaybackExtension: checked }))

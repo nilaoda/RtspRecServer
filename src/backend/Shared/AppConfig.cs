@@ -20,8 +20,8 @@ public sealed record AppConfig
     public int MaxRecordingWriters { get; init; }
     public int HlsPlaybackConcurrency { get; init; } = 2;
     public string RecordingTransport { get; init; } = "MP2T/TCP";
-    public bool AllowRtspPlaybackExtension { get; init; } = true;
-    public bool PreferRtspLiveRecording { get; init; } = true;
+    public bool AllowRtspPlaybackExtension { get; init; }
+    public bool PreferRtspLiveRecording { get; init; }
     public bool WriteRecordingLog { get; init; } = true;
     /// <summary>实时错误日志的内存环形缓冲上限（条）</summary>
     public int TaskErrorLogMaxEntries { get; init; } = 10_000;

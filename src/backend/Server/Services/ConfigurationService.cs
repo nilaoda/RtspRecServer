@@ -673,15 +673,6 @@ public sealed class ConfigurationService
             config = config with { WriteRecordingLog = true };
         }
 
-        if (!json.Contains("\"allowRtspPlaybackExtension\"", StringComparison.OrdinalIgnoreCase))
-        {
-            config = config with { AllowRtspPlaybackExtension = true };
-        }
-        if (!json.Contains("\"preferRtspLiveRecording\"", StringComparison.OrdinalIgnoreCase))
-        {
-            config = config with { PreferRtspLiveRecording = true };
-        }
-
         // 兼容旧配置缺失或为空的字段，避免运行期拿到 null/0
         if (config.Port is < 1 or > 65535)
         {

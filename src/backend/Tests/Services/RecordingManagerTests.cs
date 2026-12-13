@@ -127,7 +127,7 @@ public class RecordingManagerTests : IDisposable
             }, CancellationToken.None);
 
             Assert.Contains("广东卫视_20261203191219_20261203191335", task.TaskName);
-            Assert.Contains("playseek=20261203191219-20991231235959", task.Url);
+            Assert.Contains("playseek=20261203191219-20261203191335", task.Url);
         }
         finally
         {
@@ -184,6 +184,10 @@ public class RecordingManagerTests : IDisposable
         try
         {
             var configuration = new ConfigurationService(directory.FullName);
+            configuration.UpdateAppConfig(new AppConfigUpdateRequest
+            {
+                PreferRtspLiveRecording = true, AllowRtspPlaybackExtension = true
+            });
             var channel = configuration.AddChannel(new ChannelConfig { Name = "Huawei", Url = "rtsp://host/PLTV/1" });
             var manager = new RecordingManager(_store, configuration, new NoopRecordingService(), _notifier,
                 new TaskErrorLogService(_notifier), NullLogger<RecordingManager>.Instance);
@@ -236,6 +240,10 @@ public class RecordingManagerTests : IDisposable
                     PreferRtspLiveRecording = false, AllowRtspPlaybackExtension = false
                 });
             }
+            configuration.UpdateAppConfig(new AppConfigUpdateRequest
+            {
+                PreferRtspLiveRecording = true, AllowRtspPlaybackExtension = true
+            });
             using var reloadedStore = new RecordingTaskStore(NullLogger<RecordingTaskStore>.Instance, tasksPath);
             var manager = new RecordingManager(reloadedStore, configuration, new NoopRecordingService(), _notifier,
                 new TaskErrorLogService(_notifier), NullLogger<RecordingManager>.Instance);
@@ -1919,7 +1927,7 @@ public class RecordingManagerTests : IDisposable
             Assert.Equal(end, retry.EndTime);
             var expectedUrl = platform == "hls"
                 ? $"{retrySource}&starttime={start:yyyyMMddHHmmss}&endtime={end:yyyyMMddHHmmss}"
-                : $"{retrySource}?playseek={start.ToOffset(TimeSpan.FromHours(8)):yyyyMMddHHmmss}-20991231235959";
+                : $"{retrySource}?playseek={start.ToOffset(TimeSpan.FromHours(8)):yyyyMMddHHmmss}-{end.ToOffset(TimeSpan.FromHours(8)):yyyyMMddHHmmss}";
             Assert.Equal(expectedUrl, retry.Url);
             Assert.Equal(original, _store.GetById(original.Id));
             Assert.Equal(2, _store.GetAll().Count);

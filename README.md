@@ -92,8 +92,8 @@
     "maxRecordingWriters": 0,  // 最大同时写盘任务数，0 自动取 2 和收流上限中的较大值
     "hlsPlaybackConcurrency": 2, // 每个 HLS 回放任务的分片并发数，范围 1-8
     "recordingTransport": "MP2T/TCP", // RTSP 录制封装方式
-    "preferRtspLiveRecording": true, // 优先直接录制 RTSP 直播
-    "allowRtspPlaybackExtension": true, // 允许延长录制中的 RTSP 回放
+    "preferRtspLiveRecording": false, // 优先直接录制 RTSP 直播
+    "allowRtspPlaybackExtension": false, // 允许延长录制中的 RTSP 回放
     "writeRecordingLog": true, // 是否在录像旁写入同名 .log
     "taskErrorLogMaxEntries": 10000, // 实时错误日志内存上限（条）
     "epg": {
