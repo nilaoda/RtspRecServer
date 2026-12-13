@@ -206,9 +206,10 @@ namespace RtspRecServer.Server.Services.Epg
                     await decoded.Stream.DisposeAsync();
                 }
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 _logger.LogInformation("EPG 数据刷新已取消");
+                throw;
             }
             catch (Exception ex)
             {

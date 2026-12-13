@@ -81,7 +81,7 @@ namespace RtspRecServer.Server.Services.Epg
                         await epgService.RefreshEpgDataAsync(stoppingToken);
                     }
                 }
-                catch (TaskCanceledException)
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {
                     _logger.LogInformation("EPG更新后台服务被取消");
                     break;
