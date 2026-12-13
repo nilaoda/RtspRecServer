@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Loader2, Plus, EllipsisVertical, Copy, Info, Download, Trash2, StopCircle, Ban, RefreshCw, CalendarClock, ChevronLeft, ChevronRight, FileText, Pencil, Sparkles } from 'lucide-react'
+import { Loader2, Plus, EllipsisVertical, Copy, Info, Download, Trash2, StopCircle, Ban, RefreshCw, CalendarClock, ChevronLeft, ChevronRight, FileText, Pencil, Sparkles, GanttChart, List } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { useAppContext } from '../../app/context'
@@ -12,6 +12,7 @@ import { getRecordedDurationMs, normalizeStatus, waitReasonLabel, type Recording
 import { useRecordingRuntime } from '../shared/useRecordingRuntime'
 import { ChannelProtocolBadge } from '@/components/channel-protocol-badge'
 import TaskFormDialog from './TaskFormDialog'
+import TaskTimeline from './TaskTimeline'
 import {
   canEditTaskEndTime,
   canEditTaskTime,
@@ -317,9 +318,15 @@ const TasksPage = () => {
   const detailsRequest = useRef(0)
   const [logModal, setLogModal] = useState<{ title: string; content: string; truncated: boolean } | null>(null)
   const [logLoading, setLogLoading] = useState(false)
-  const range = searchParams.get('range')
+  const timeline = searchParams.get('view') === 'timeline' && searchParams.get('tab') !== 'completed'
+  const showTimeline = timeline && linkedTaskId === null
+  const range = timeline ? null : searchParams.get('range')
   const filterTime = range === 'next' ? now.getTime() : new Date(now).setHours(0, 0, 0, 0)
-  const filters = useMemo(() => taskFilters(searchParams, new Date(filterTime)), [searchParams, filterTime])
+  const filters = useMemo(() => {
+    const params = new URLSearchParams(searchParams)
+    if (timeline) params.delete('range')
+    return taskFilters(params, new Date(filterTime))
+  }, [searchParams, filterTime, timeline])
   const requestedPage = Number(searchParams.get('page'))
   const page = Number.isInteger(requestedPage) && requestedPage > 0 ? Math.min(requestedPage, 2147483647) : 1
   const isHistory = linkedTaskId === null && filters.tab === 'completed'
@@ -345,6 +352,19 @@ const TasksPage = () => {
     else next.delete(key)
     setSearchParams(next, { replace: true })
   }
+  const toggleView = () => {
+    const next = new URLSearchParams(searchParams)
+    next.delete('page')
+    if (timeline) {
+      next.delete('view')
+      next.delete('date')
+    } else {
+      next.set('view', 'timeline')
+      if (filters.start) next.set('date', filters.start)
+      if (filters.range === 'yesterday' && filters.from != null) next.set('date', formatDateTime(new Date(filters.from)).slice(0, 10))
+    }
+    setSearchParams(next)
+  }
   const setPage = (value: number) => updateFilter('page', String(value))
   const resetFilters = (tab: string) => setSearchParams(tab === 'completed' ? { tab } : {})
   const [selectedTaskIds, setSelectedTaskIds] = useState<Set<number>>(() => new Set())
@@ -358,6 +378,7 @@ const TasksPage = () => {
     if (linkedTaskId !== null) return linkedTask ? [linkedTask] : []
     if (isHistory) return remote?.items ?? []
     const filtered = tasks.filter(task => matchesActiveTask(task, normalizeStatus(task.status), filters))
+    if (showTimeline) return filtered
     return filtered.sort((left, right) => {
       const leftStatus = normalizeStatus(left.status)
       const rightStatus = normalizeStatus(right.status)
@@ -367,7 +388,7 @@ const TasksPage = () => {
       const rightStart = parseTaskTime(right.startTime)
       return (Number.isFinite(leftStart) ? leftStart : 0) - (Number.isFinite(rightStart) ? rightStart : 0) || right.id - left.id
     })
-  }, [tasks, linkedTask, linkedTaskId, filters, isHistory, remote])
+  }, [tasks, linkedTask, linkedTaskId, filters, isHistory, remote, showTimeline])
 
   const total = isHistory ? remote?.total ?? 0 : visibleTasks.length
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
@@ -435,7 +456,7 @@ const TasksPage = () => {
     clearSelection()
     setBulkStopConfirmOpen(false)
     setBulkDeleteConfirmOpen(false)
-  }, [clearSelection, linkedTaskId, activeTab, filters.query, filters.status, filters.source, filters.range, filters.start, filters.end])
+  }, [clearSelection, linkedTaskId, activeTab, showTimeline, filters.query, filters.status, filters.source, filters.range, filters.start, filters.end])
 
   useEffect(() => {
     if (isHistory) return
@@ -749,7 +770,7 @@ const TasksPage = () => {
           onValueChange={resetFilters}
         >
           <CardHeader className="flex flex-row flex-nowrap items-center gap-2 space-y-0 border-b p-2 sm:flex-wrap sm:gap-3 sm:px-6 sm:py-3">
-            <CardTitle className="hidden text-lg font-medium sm:block">任务列表</CardTitle>
+            <CardTitle className="hidden text-lg font-medium sm:block">{showTimeline ? '录制时间轴' : '任务列表'}</CardTitle>
             <span className="hidden text-xs text-muted-foreground sm:order-last sm:ml-auto sm:block">共 {tasks.length + historyTotal} 条</span>
             <TabsList className="grid h-auto w-full grid-cols-2 gap-1 sm:order-none sm:inline-flex sm:w-auto">
               {(Object.keys(taskTabs) as TaskTab[]).map((tab) => (
@@ -772,7 +793,7 @@ const TasksPage = () => {
                 </TabsTrigger>
               ))}
             </TabsList>
-            <TableLayoutMenu layout={layout} />
+            {!showTimeline && <TableLayoutMenu layout={layout} />}
             <Button size="icon" className="h-9 w-9 shrink-0 sm:hidden" aria-label="新建录制任务" onClick={() => setCreateOpen(true)}>
               <Plus className="h-4 w-4" />
             </Button>
@@ -787,6 +808,11 @@ const TasksPage = () => {
                     aria-expanded={showFilters} onClick={() => setShowFilters(!showFilters)}>
                     筛选{filterCount > 0 && ` (${filterCount})`}
                   </Button>
+                  {activeTab === 'active' && (
+                    <Button size="sm" variant="outline" onClick={toggleView} className="sm:order-last sm:ml-auto">
+                      {showTimeline ? <><List />列表</> : <><GanttChart />时间轴</>}
+                    </Button>
+                  )}
                   <div className={cn('w-full flex-wrap items-center gap-2 sm:contents', showFilters ? 'flex' : 'hidden')}>
                     <select aria-label="任务状态" className="h-9 rounded-md border bg-card px-2 text-sm"
                       value={filters.status ?? ''} onChange={event => updateFilter('status', event.target.value)}>
@@ -800,16 +826,23 @@ const TasksPage = () => {
                       <option value="timer">定时规则</option>
                       <option value="auto">EPG 自动录制</option>
                     </select>
-                    <select aria-label="任务时间" className="h-9 rounded-md border bg-card px-2 text-sm"
-                      value={filters.range ?? ''} onChange={event => updateFilter('range', event.target.value)}>
-                      <option value="">全部时间</option>
-                      {activeTab === 'active' ? <option value="next">24 小时内开录</option> : <option value="recent">近 24 小时结束</option>}
-                      <option value="today">今天</option>
-                      <option value="yesterday">昨天</option>
-                      <option value="week">近 7 天</option>
-                      <option value="custom">自定义日期</option>
-                    </select>
-                    {hasFilters && <Button size="sm" variant="ghost" onClick={() => resetFilters(activeTab)}>重置</Button>}
+                    {!showTimeline && (
+                      <select aria-label="任务时间" className="h-9 rounded-md border bg-card px-2 text-sm"
+                        value={filters.range ?? ''} onChange={event => updateFilter('range', event.target.value)}>
+                        <option value="">全部时间</option>
+                        {activeTab === 'active' ? <option value="next">24 小时内开录</option> : <option value="recent">近 24 小时结束</option>}
+                        <option value="today">今天</option>
+                        <option value="yesterday">昨天</option>
+                        <option value="week">近 7 天</option>
+                        <option value="custom">自定义日期</option>
+                      </select>
+                    )}
+                    {hasFilters && <Button size="sm" variant="ghost" onClick={() => {
+                      if (!showTimeline) return resetFilters(activeTab)
+                      const next = new URLSearchParams(searchParams)
+                      for (const key of ['q', 'source', 'status', 'range', 'start', 'end']) next.delete(key)
+                      setSearchParams(next, { replace: true })
+                    }}>重置</Button>}
                     {filters.range === 'custom' && (
                       <div className="flex w-full flex-wrap items-center gap-2 text-xs text-muted-foreground">
                         {activeTab === 'active' ? '计划开始' : '任务结束'}
@@ -825,9 +858,14 @@ const TasksPage = () => {
               )}
               {linkedTaskId !== null && (
                 <div className="border-b px-4 py-2">
-                  <Button size="sm" variant="outline" onClick={() => resetFilters(activeTab)}>返回全部任务</Button>
+                  <Button size="sm" variant="outline" onClick={() => timeline ? updateFilter('task', '') : resetFilters(activeTab)}>
+                    {timeline ? '返回时间轴' : '返回全部任务'}
+                  </Button>
                 </div>
               )}
+              {showTimeline ? (
+                <TaskTimeline tasks={visibleTasks} now={now} onDate={date => updateFilter('date', date)} />
+              ) : <>
               <div className={cn('flex flex-wrap items-center justify-between gap-2 border-b bg-muted/20 px-4 py-2',
                 !selectedCount && (pagedTasks.length ? 'lg:hidden' : 'hidden'))}>
                 <div className="flex items-center gap-3">
@@ -1417,6 +1455,7 @@ const TasksPage = () => {
               </Button>
             </div>
           </div>
+              </>}
           </TabsContent>
           </CardContent>
         </Tabs>
