@@ -1184,6 +1184,7 @@ public sealed class RecordingManager
                     }
                 }, session.Cancellation.Token);
 
+                var finishedAt = DateTimeOffset.UtcNow;
                 var finalPcrElapsedSeconds = result.PcrElapsedSeconds ?? session.GetPcrElapsedSeconds();
                 var fileBytes = File.Exists(outputPath) ? new FileInfo(outputPath).Length : 0L;
                 var finalBytesWritten = Math.Max(result.BytesWritten, fileBytes);
@@ -1213,6 +1214,13 @@ public sealed class RecordingManager
                     completed = _taskStore.TryUpdate(started.Id, current =>
                     {
                         previousForFinal = current;
+                        // RTSP 播放和回放允许自然 EOF；直播录制只有到达计划结束时间才算完成。
+                        if (finalStatus == RecordingStatus.Completed && current.IsLive && LiveSourceClassifier.IsRtsp(current.Url) &&
+                            !session.ScheduledStopRequested && finishedAt < current.EndTime)
+                        {
+                            finalStatus = RecordingStatus.Failed;
+                            finalErrorMessage = "RTSP 直播源提前断流，未到计划结束时间";
+                        }
                         if (finalStatus == RecordingStatus.Completed && !current.IsLive && !current.IsHls)
                         {
                             var plannedDurationSeconds = (current.EndTime - current.StartTime).TotalSeconds;
@@ -1230,7 +1238,7 @@ public sealed class RecordingManager
                             Status = finalStatus,
                             BytesWritten = finalBytesWritten,
                             ErrorMessage = finalErrorMessage ?? (finalStatus == RecordingStatus.Failed ? "录制异常停止" : null),
-                            FinishedAt = DateTimeOffset.UtcNow,
+                            FinishedAt = finishedAt,
                             PcrElapsedSeconds = finalPcrElapsedSeconds,
                             TsCheck = result.TsCheck ?? current.TsCheck
                         };

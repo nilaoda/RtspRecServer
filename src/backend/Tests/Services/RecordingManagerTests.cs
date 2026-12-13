@@ -996,6 +996,35 @@ public class RecordingManagerTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(0L)]
+    [InlineData(188L)]
+    public async Task LiveRtsp_EarlyEndOfStreamFailsAndPreservesBytes(long bytesWritten)
+    {
+        var service = new ControlledCompletionRecordingService();
+        var manager = CreateManager(new ConfigurationService(), service);
+        var start = DateTimeOffset.UtcNow;
+        var task = _store.Add(new RecordingTask
+        {
+            Url = "rtsp://host/live",
+            TaskName = "early-eof",
+            IsLive = true,
+            StartTime = start,
+            EndTime = start.AddMinutes(30)
+        });
+
+        // RTSP 收流层遇到正常 EOF 时返回成功，是否提前结束由任务管理器判断。
+        service.Result.SetResult(new RecordingResult { Success = true, BytesWritten = bytesWritten });
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        Assert.True(await manager.TryStartTaskAsync(task, deadline.Token, new AppConfig { WriteRecordingLog = false }));
+        await WaitForConditionAsync(() => !manager.IsActive(task.Id), deadline.Token);
+
+        var finished = _store.GetById(task.Id)!;
+        Assert.Equal(RecordingStatus.Failed, finished.Status);
+        Assert.Contains("提前断流", finished.ErrorMessage);
+        Assert.Equal(bytesWritten, finished.BytesWritten);
+    }
+
     [Fact]
     public async Task UpdateTaskEndTime_RejectsExtensionAfterCompletionDecision()
     {
