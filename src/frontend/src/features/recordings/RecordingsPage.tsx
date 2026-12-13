@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ClipboardList, Info, Loader2, Lock, LockOpen, RefreshCw, Trash2 } from 'lucide-react'
+import { ClipboardList, EllipsisVertical, Info, Loader2, Lock, LockOpen, RefreshCw, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { useAppContext } from '../../app/context'
@@ -13,6 +13,14 @@ import PlayLinkMenu from '../shared/play-link-menu'
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import {
   Card,
   CardContent,
@@ -55,7 +63,7 @@ const recordingColumns: readonly TableColumnWidth[] = [
   { id: 'fileSize', label: '大小', hideable: true, collapsePriority: 2, width: 120, resize: { min: 96, max: 240 } },
   { id: 'recordedAt', label: '录制时间', hideable: true, width: 180, resize: { min: 160, max: 320 } },
   { id: 'filePath', label: '路径', hideable: true, collapsePriority: 1, width: 240, grow: true, resize: { min: 128, max: 1024 } },
-  { id: 'actions', width: 320 },
+  { id: 'actions', width: 124 },
 ]
 
 const getRecordingPlayPath = (fileName: string) => `/api/recordings/play/${encodeURIComponent(fileName)}`
@@ -65,10 +73,10 @@ const recordingPathKey = (path: string) => /^[a-z]:[/\\]|^\\\\/i.test(path)
   : path
 
 const RecordingTaskLink = ({ taskId }: { taskId?: number }) => taskId === undefined ? null : (
-  <Button asChild variant="ghost" size="sm">
-    <Link to={`/tasks?task=${taskId}`}>
-      <ClipboardList className="mr-1.5 h-4 w-4" />
-      查看任务
+  <Button asChild variant="ghost" size="sm" className="h-8 lg:w-8 lg:px-0">
+    <Link to={`/tasks?task=${taskId}`} title="查看任务" aria-label={`查看任务 #${taskId}`}>
+      <ClipboardList />
+      <span className="lg:hidden">查看任务</span>
     </Link>
   </Button>
 )
@@ -227,36 +235,44 @@ const RecordingsPage = () => {
     </div>
   )
 
-  const renderActions = (record: RecordingFileInfo, mobile = false) => (
-    <div className="flex flex-wrap justify-end gap-1">
-      <PlayLinkMenu path={getRecordingPlayPath(record.fileName)} name={record.fileName} withLabel={mobile} className={mobile ? undefined : 'h-8 w-8'} />
-      <RecordingTaskLink taskId={record.taskId ?? undefined} />
-      <Button
-        variant="ghost" size="sm" className="lg:w-8 lg:px-0"
-        title="查看媒体信息" aria-label={`查看媒体信息 ${record.fileName}`}
-        onClick={() => onViewInfo(record.filePath, record.fileName)}
-      >
-        <Info />{mobile && '信息'}
-      </Button>
-      <Button
-        variant="ghost" size="sm" className="lg:px-2"
-        disabled={changingProtection || deleting}
-        aria-label={`${record.isProtected ? '解除保护' : '保护'} ${record.fileName}`}
-        onClick={() => changeProtection(record)}
-      >
-        {record.isProtected ? <LockOpen /> : <Lock />}
-        {record.isProtected ? '解除保护' : '保护'}
-      </Button>
-      <Button
-        variant="ghost" size="sm" className="text-destructive hover:text-destructive lg:w-8 lg:px-0"
-        disabled={record.isProtected || deleting || changingProtection}
-        onClick={() => setDeleteTarget({ records: [record], totalBytes: record.fileSizeBytes })}
-        aria-label={`删除 ${record.fileName}`}
-      >
-        <Trash2 />{mobile && '删除'}
-      </Button>
-    </div>
-  )
+  const renderActions = (record: RecordingFileInfo, mobile = false) => {
+    const hasRecording = record.fileSizeBytes > 0 && Boolean(record.filePath.trim())
+    return (
+      <div className="flex items-center justify-end gap-1">
+        {hasRecording && (
+          <PlayLinkMenu path={getRecordingPlayPath(record.fileName)} name={record.fileName} withLabel={mobile} className="h-8" />
+        )}
+        <RecordingTaskLink taskId={record.taskId ?? undefined} />
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="icon" className="h-8 w-8" aria-label={`录像 ${record.fileName} 更多操作`} title="更多操作">
+              <EllipsisVertical />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="max-w-[min(85vw,20rem)]">
+            <DropdownMenuLabel className="break-words">{record.fileName}</DropdownMenuLabel>
+            {hasRecording && (
+              <DropdownMenuItem onSelect={() => void onViewInfo(record.filePath, record.fileName)}>
+                <Info />查看媒体信息
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuItem disabled={changingProtection || deleting} onSelect={() => void changeProtection(record)}>
+              {record.isProtected ? <LockOpen /> : <Lock />}
+              {record.isProtected ? '解除保护' : '保护录像'}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              className="text-destructive focus:text-destructive"
+              disabled={record.isProtected || deleting || changingProtection}
+              onSelect={() => setDeleteTarget({ records: [record], totalBytes: record.fileSizeBytes })}
+            >
+              <Trash2 />删除录像
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    )
+  }
 
   return (
     <div className="space-y-6">

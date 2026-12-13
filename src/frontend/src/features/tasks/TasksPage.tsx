@@ -29,6 +29,7 @@ import {
   type TaskEditorSession,
 } from './task-edit-policy'
 import { getTaskFormInitialValues, type TaskFormInitialValues } from './task-form-values'
+import { canUseRecording } from './task-actions.ts'
 import { historyQuery, matchesActiveTask, tabStatuses, taskFilters } from './task-filters'
 import { useTaskPage } from './useTaskPage'
 import TsCheckDialog from './TsCheckDialog'
@@ -71,7 +72,7 @@ import { Badge } from "@/components/ui/badge"
 import { Progress } from "@/components/ui/progress"
 import { DateTimePicker } from "@/components/ui/date-time-picker"
 import { Input } from "@/components/ui/input"
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import {
   Tabs,
   TabsContent,
@@ -135,8 +136,7 @@ const taskColumns: readonly TableColumnWidth[] = [
   { id: 'duration', label: '时长 / 进度', hideable: true, width: 164, resize: { min: 156, max: 320 } },
   { id: 'size', label: '写入速率 / 大小', hideable: true, collapsePriority: 2, width: 128, resize: { min: 120, max: 300 } },
   { id: 'tsCheck', label: 'TS 检测', hideable: true, collapsePriority: 1, width: 156, grow: true, resize: { min: 128, max: 480 } },
-  // 历史任务最多同时显示五个操作按钮。
-  { id: 'actions', width: 196 },
+  { id: 'actions', width: 124 },
 ]
 
 const taskTabs: Record<TaskTab, { label: string; empty: string }> = {
@@ -168,7 +168,7 @@ type TaskDisplay = {
   recordedDuration: number | null
   progress: number
   bitrateDisplay: string
-  showInfoActions: boolean
+  isFinished: boolean
   canEditEndTime: boolean
   canEditTaskTime: boolean
   canFollowAutoRec: boolean
@@ -227,7 +227,7 @@ const getTaskDisplay = (task: RecordingTaskDto, nowMs: number, retries: Map<numb
     recordedDuration,
     progress,
     bitrateDisplay,
-    showInfoActions: ['Completed', 'Failed', 'Stopped'].includes(normalizedStatus),
+    isFinished: tabStatuses.completed.includes(normalizedStatus),
     canEditEndTime: canEditTaskEndTime(normalizedStatus, task.isHls, task.isLive),
     canEditTaskTime: canEditTaskTime(normalizedStatus),
     canFollowAutoRec: task.autoRecRuleId != null && task.autoRecOverride === true && normalizedStatus === 'Pending',
@@ -724,64 +724,79 @@ const TasksPage = () => {
     setSelectedTaskIds(new Set())
   }
 
-  const renderMobileActions = (task: RecordingTaskDto, display: TaskDisplay) => {
-    const { normalizedStatus, showInfoActions, canEditEndTime, canEditTaskTime, canFollowAutoRec, canRetry } = display
+  const renderActions = (task: RecordingTaskDto, display: TaskDisplay) => {
+    const { normalizedStatus, isFinished, canEditEndTime, canEditTaskTime, canFollowAutoRec, canRetry } = display
+    const hasRecording = canUseRecording(task)
+    const title = task.displayName || task.taskName || `#${task.id}`
     return (
-      <div className="flex shrink-0 items-center gap-1">
+      <div className="flex shrink-0 items-center justify-end gap-1">
         {canEditTaskTime && (
-          <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => openTaskTimeEditor(task)} aria-label="编辑待启动任务">
-            <Pencil className="h-4 w-4" />
+          <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => openTaskTimeEditor(task)}
+            aria-label="编辑待启动任务" title="编辑时间和任务名称">
+            <Pencil />
           </Button>
         )}
-        {normalizedStatus === 'Recording' && (
-          <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" aria-label="停止任务"
-            onClick={() => setStopConfirmOpen({ isOpen: true, taskId: task.id })}>
-            <StopCircle className="h-4 w-4" />
+        {normalizedStatus === 'Recording' && canEditEndTime && (
+          <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => openEndTimeEditor(task)}
+            aria-label="修改结束时间" title="修改结束时间">
+            <CalendarClock />
           </Button>
         )}
         {canRetry && (
-          <Button variant="ghost" size="sm" className="h-8 gap-1 px-1.5 text-xs" onClick={() => openRetry(task)}>
-            <RefreshCw className="h-3.5 w-3.5" />重试
+          <Button variant="ghost" size="sm" className="h-8 gap-1 px-1.5 text-xs lg:w-8 lg:px-0" onClick={() => openRetry(task)}
+            aria-label="重试任务" title="重试任务">
+            <RefreshCw /><span className="lg:hidden">重试</span>
           </Button>
         )}
-        {showInfoActions && !task.isSkipped && (
-          <PlayLinkMenu path={getTaskPlayPath(task)} name={getTaskDownloadFileName(task)} />
-        )}
-        {(showInfoActions || canEditEndTime || normalizedStatus === 'Pending') && (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" className="h-8 w-8" aria-label={`任务 #${task.id} 更多操作`}>
-                <EllipsisVertical className="h-4 w-4" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="max-w-[85vw]">
-              <DropdownMenuLabel className="break-words">#{task.id} · {task.displayName || task.taskName}</DropdownMenuLabel>
-              {canFollowAutoRec && <DropdownMenuItem onSelect={() => void onFollowAutoRec(task)}>恢复跟随节目表</DropdownMenuItem>}
-              {canEditEndTime && <DropdownMenuItem onSelect={() => openEndTimeEditor(task)}>修改结束时间</DropdownMenuItem>}
-              {normalizedStatus === 'Pending' && (
-                <DropdownMenuItem onSelect={() => setCancelTarget(task)}>
-                  {isAutoRetry(task) ? '取消自动重试' : '取消任务'}
+        {hasRecording && <PlayLinkMenu path={getTaskPlayPath(task)} name={getTaskDownloadFileName(task)} />}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="icon" className="h-8 w-8" aria-label={`任务 #${task.id} 更多操作`} title="更多操作">
+              <EllipsisVertical />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="max-w-[min(85vw,20rem)]">
+            <DropdownMenuLabel className="break-words">#{task.id} · {title}</DropdownMenuLabel>
+            {normalizedStatus === 'Pending' && canEditEndTime && (
+              <DropdownMenuItem onSelect={() => openEndTimeEditor(task)}><CalendarClock />修改结束时间</DropdownMenuItem>
+            )}
+            {canFollowAutoRec && (
+              <DropdownMenuItem onSelect={() => void onFollowAutoRec(task)}><RefreshCw />恢复跟随节目表</DropdownMenuItem>
+            )}
+            {hasRecording && (
+              <>
+                <DropdownMenuItem asChild>
+                  <a href={getTaskDownloadUrl(task)} target="_blank" rel="noreferrer"><Download />下载文件</a>
                 </DropdownMenuItem>
-              )}
-              {normalizedStatus === 'Completed' && !task.isSkipped && (
-                <DropdownMenuItem onSelect={() => openTaskCopy(task)}>使用相同参数新建任务</DropdownMenuItem>
-              )}
-              {showInfoActions && !task.isSkipped && (
-                <>
-                  <DropdownMenuItem onSelect={() => void onViewInfo(task.id, task.displayName || `Task ${task.id}`)}>查看详情</DropdownMenuItem>
-                  <DropdownMenuItem asChild>
-                    <a href={getTaskDownloadUrl(task)} target="_blank" rel="noreferrer">下载文件</a>
-                  </DropdownMenuItem>
-                </>
-              )}
-              {showInfoActions && (
-                <DropdownMenuItem className="text-destructive" onSelect={() => setDeleteConfirmOpen({ isOpen: true, taskId: task.id })}>
-                  删除记录
-                </DropdownMenuItem>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
+                <DropdownMenuItem onSelect={() => void onViewInfo(task.id, title)}><Info />查看媒体信息</DropdownMenuItem>
+              </>
+            )}
+            {normalizedStatus !== 'Pending' && !task.isSkipped && (
+              <DropdownMenuItem onSelect={() => void onViewLog(task.id, title)}><FileText />查看录制日志</DropdownMenuItem>
+            )}
+            {normalizedStatus === 'Completed' && !task.isSkipped && (
+              <DropdownMenuItem onSelect={() => openTaskCopy(task)}><Copy />使用相同参数新建任务</DropdownMenuItem>
+            )}
+            <DropdownMenuSeparator />
+            {normalizedStatus === 'Pending' && (
+              <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => setCancelTarget(task)}>
+                <Ban />{isAutoRetry(task) ? '取消自动重试' : '取消任务'}
+              </DropdownMenuItem>
+            )}
+            {normalizedStatus === 'Recording' && (
+              <DropdownMenuItem className="text-destructive focus:text-destructive"
+                onSelect={() => setStopConfirmOpen({ isOpen: true, taskId: task.id })}>
+                <StopCircle />停止任务
+              </DropdownMenuItem>
+            )}
+            {isFinished && (
+              <DropdownMenuItem className="text-destructive focus:text-destructive"
+                onSelect={() => setDeleteConfirmOpen({ isOpen: true, taskId: task.id })}>
+                <Trash2 />删除记录
+              </DropdownMenuItem>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
     )
   }
@@ -1014,6 +1029,7 @@ const TasksPage = () => {
                         </TableRow>
                     ) : (
                         pagedTasks.map((task) => {
+                            const display = getTaskDisplay(task, now.getTime(), retries)
                             const {
                                 normalizedStatus,
                                 start,
@@ -1023,13 +1039,8 @@ const TasksPage = () => {
                                 recordedDuration,
                                 progress,
                                 bitrateDisplay,
-                                showInfoActions,
-                                canEditEndTime,
-                                canEditTaskTime,
-                                canFollowAutoRec,
-                                canRetry,
                                 activeRetry,
-                            } = getTaskDisplay(task, now.getTime(), retries)
+                            } = display
                             const channel = channels.find((item) => item.id === task.channelId)
                             const autoRecRule = autoRecRules.find((rule) => rule.id === task.autoRecRuleId)
                             const selected = selectedTaskIds.has(task.id)
@@ -1178,196 +1189,7 @@ const TasksPage = () => {
                                         </TooltipProvider>
                                     </ResizableTableCell>
                                     <TableCell className="sticky right-0 z-10 bg-inherit text-right shadow-[-1px_0_hsl(var(--border))]">
-                                        <div className="flex justify-end gap-1">
-                                            {canEditEndTime && (
-                                                <TooltipProvider>
-                                                    <Tooltip>
-                                                        <TooltipTrigger asChild>
-                                                            <Button
-                                                                variant="ghost"
-                                                                size="icon"
-                                                                className="h-8 w-8"
-                                                                onClick={() => openEndTimeEditor(task)}
-                                                            >
-                                                                <CalendarClock className="h-4 w-4" />
-                                                                <span className="sr-only">修改结束时间</span>
-                                                            </Button>
-                                                        </TooltipTrigger>
-                                                        <TooltipContent>
-                                                            <p>修改结束时间</p>
-                                                        </TooltipContent>
-                                                    </Tooltip>
-                                                </TooltipProvider>
-                                            )}
-                                            {canEditTaskTime && (
-                                                <TooltipProvider>
-                                                    <Tooltip>
-                                                        <TooltipTrigger asChild>
-                                                            <Button
-                                                                variant="ghost"
-                                                                size="icon"
-                                                                className="h-8 w-8"
-                                                                onClick={() => openTaskTimeEditor(task)}
-                                                            >
-                                                                <Pencil className="h-4 w-4" />
-                                                                <span className="sr-only">编辑待启动任务</span>
-                                                            </Button>
-                                                        </TooltipTrigger>
-                                                        <TooltipContent>
-                                                            <p>编辑时间和任务名称</p>
-                                                        </TooltipContent>
-                                                    </Tooltip>
-                                                </TooltipProvider>
-                                            )}
-                                            {canFollowAutoRec && (
-                                                <TooltipProvider>
-                                                    <Tooltip>
-                                                        <TooltipTrigger asChild>
-                                                            <Button
-                                                                variant="ghost"
-                                                                size="icon"
-                                                                className="h-8 w-8"
-                                                                onClick={() => void onFollowAutoRec(task)}
-                                                            >
-                                                                <RefreshCw className="h-4 w-4" />
-                                                                <span className="sr-only">恢复跟随节目表</span>
-                                                            </Button>
-                                                        </TooltipTrigger>
-                                                        <TooltipContent>
-                                                            <p>恢复跟随节目表</p>
-                                                        </TooltipContent>
-                                                    </Tooltip>
-                                                </TooltipProvider>
-                                            )}
-                                            {normalizedStatus === 'Recording' && (
-                                                <TooltipProvider>
-                                                    <Tooltip>
-                                                        <TooltipTrigger asChild>
-                                                            <Button
-                                                                variant="ghost"
-                                                                size="icon"
-                                                                className="h-8 w-8 text-destructive hover:text-destructive hover:bg-destructive/10"
-                                                                onClick={() => setStopConfirmOpen({ isOpen: true, taskId: task.id })}
-                                                            >
-                                                                <StopCircle className="h-4 w-4" />
-                                                                <span className="sr-only">Stop</span>
-                                                            </Button>
-                                                        </TooltipTrigger>
-                                                        <TooltipContent>
-                                                            <p>停止任务</p>
-                                                        </TooltipContent>
-                                                    </Tooltip>
-                                                </TooltipProvider>
-                                            )}
-                                            {normalizedStatus === 'Pending' && (
-                                                <TooltipProvider>
-                                                    <Tooltip>
-                                                        <TooltipTrigger asChild>
-                                                            <Button
-                                                                variant="ghost"
-                                                                size="icon"
-                                                                className="h-8 w-8 text-destructive hover:text-destructive hover:bg-destructive/10"
-                                                                onClick={() => setCancelTarget(task)}
-                                                            >
-                                                                <Ban className="h-4 w-4" />
-                                                                <span className="sr-only">{isAutoRetry(task) ? '取消自动重试' : '取消任务'}</span>
-                                                            </Button>
-                                                        </TooltipTrigger>
-                                                        <TooltipContent>
-                                                            <p>{isAutoRetry(task) ? '取消自动重试' : '取消任务'}</p>
-                                                        </TooltipContent>
-                                                    </Tooltip>
-                                                </TooltipProvider>
-                                            )}
-                                            {showInfoActions && (
-                                                <>
-                                                    {canRetry && (
-                                                        <TooltipProvider>
-                                                            <Tooltip>
-                                                                <TooltipTrigger asChild>
-                                                                    <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => openRetry(task)}>
-                                                                        <RefreshCw className="h-4 w-4" />
-                                                                        <span className="sr-only">Retry</span>
-                                                                    </Button>
-                                                                </TooltipTrigger>
-                                                                <TooltipContent>
-                                                                    <p>重试任务</p>
-                                                                </TooltipContent>
-                                                            </Tooltip>
-                                                        </TooltipProvider>
-                                                    )}
-                                                    {normalizedStatus === 'Completed' && !task.isSkipped && (
-                                                        <TooltipProvider>
-                                                            <Tooltip>
-                                                                <TooltipTrigger asChild>
-                                                                    <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => openTaskCopy(task)}>
-                                                                        <Copy className="h-4 w-4" />
-                                                                        <span className="sr-only">使用相同参数新建任务</span>
-                                                                    </Button>
-                                                                </TooltipTrigger>
-                                                                <TooltipContent>
-                                                                    <p>使用相同参数新建任务</p>
-                                                                </TooltipContent>
-                                                            </Tooltip>
-                                                        </TooltipProvider>
-                                                    )}
-                                                    {!task.isSkipped && (
-                                                        <>
-                                                            <TooltipProvider>
-                                                                <Tooltip>
-                                                                    <TooltipTrigger asChild>
-                                                                        <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => onViewInfo(task.id, task.displayName || `Task ${task.id}`)}>
-                                                                            <Info className="h-4 w-4" />
-                                                                            <span className="sr-only">Info</span>
-                                                                        </Button>
-                                                                    </TooltipTrigger>
-                                                                    <TooltipContent>
-                                                                        <p>查看详情</p>
-                                                                    </TooltipContent>
-                                                                </Tooltip>
-                                                            </TooltipProvider>
-
-                                                            <PlayLinkMenu path={getTaskPlayPath(task)} name={getTaskDownloadFileName(task)} />
-
-                                                            <TooltipProvider>
-                                                                <Tooltip>
-                                                                    <TooltipTrigger asChild>
-                                                                        <Button variant="ghost" size="icon" className="h-8 w-8" asChild>
-                                                                            <a href={getTaskDownloadUrl(task)} target="_blank" rel="noreferrer">
-                                                                                <Download className="h-4 w-4" />
-                                                                                <span className="sr-only">Download</span>
-                                                                            </a>
-                                                                        </Button>
-                                                                    </TooltipTrigger>
-                                                                    <TooltipContent>
-                                                                        <p>下载文件</p>
-                                                                    </TooltipContent>
-                                                                </Tooltip>
-                                                            </TooltipProvider>
-                                                        </>
-                                                    )}
-
-                                                    <TooltipProvider>
-                                                        <Tooltip>
-                                                            <TooltipTrigger asChild>
-                                                                <Button 
-                                                                    variant="ghost" 
-                                                                    size="icon" 
-                                                                    className="h-8 w-8 text-destructive hover:text-destructive hover:bg-destructive/10"
-                                                                    onClick={() => setDeleteConfirmOpen({ isOpen: true, taskId: task.id })}
-                                                                >
-                                                                    <Trash2 className="h-4 w-4" />
-                                                                    <span className="sr-only">Delete</span>
-                                                                </Button>
-                                                            </TooltipTrigger>
-                                                            <TooltipContent>
-                                                                <p>删除记录</p>
-                                                            </TooltipContent>
-                                                        </Tooltip>
-                                                    </TooltipProvider>
-                                                </>
-                                            )}
-                                        </div>
+                                        {renderActions(task, display)}
                                     </TableCell>
                                 </TableRow>
                             )
@@ -1440,7 +1262,7 @@ const TasksPage = () => {
                           ) : (
                             <>
                               {normalizedStatus === 'Recording' && <span>{display.bitrateDisplay}</span>}
-                              {display.showInfoActions && display.recordedDuration != null && display.recordedDuration > 0 && (
+                              {display.isFinished && display.recordedDuration != null && display.recordedDuration > 0 && (
                                 <span>{formatDuration(display.recordedDuration)}</span>
                               )}
                               {task.bytesWritten > 0 && <span>{formatBytes(task.bytesWritten)}</span>}
@@ -1453,7 +1275,7 @@ const TasksPage = () => {
                             </>
                           )}
                         </div>
-                        {renderMobileActions(task, display)}
+                        {renderActions(task, display)}
                       </div>
                     </div>
                   )
