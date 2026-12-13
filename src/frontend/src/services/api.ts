@@ -208,13 +208,13 @@ export const deleteTasks = (ids: number[]) =>
     body: JSON.stringify({ taskIds: ids }),
   })
 
-export const getTaskMediaInfo = async (id: number) => {
-  const data = await fetchJson<{ content?: string }>(`/api/tasks/${id}/mediainfo`)
+export const getTaskMediaInfo = async (id: number, options?: Pick<FetchOptions, 'signal' | 'silent'>) => {
+  const data = await fetchJson<{ content?: string }>(`/api/tasks/${id}/mediainfo`, options)
   return data?.content ?? ''
 }
 
-export const getTaskLog = (id: number) =>
-  fetchJson<LogFileContent>(`/api/tasks/${id}/log`, { silent: true })
+export const getTaskLog = (id: number, signal?: AbortSignal) =>
+  fetchJson<LogFileContent>(`/api/tasks/${id}/log`, { silent: true, signal })
 
 // ---- 定时录制规则 ----
 

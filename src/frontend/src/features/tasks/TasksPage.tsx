@@ -16,6 +16,7 @@ import { CancelTaskDialog, TaskRetryInfo } from '../shared/TaskRetry'
 import { useRecordingRuntime } from '../shared/useRecordingRuntime'
 import { ConflictWarning } from '../shared/ConflictWarning'
 import { ChannelProtocolBadge } from '@/components/channel-protocol-badge'
+import TaskDetailsSheet from './TaskDetailsSheet'
 import TaskFormDialog from './TaskFormDialog'
 import TaskTimeline from './TaskTimeline'
 import {
@@ -414,6 +415,36 @@ const TasksPage = () => {
   const rangeEnd = Math.min(currentPage * PAGE_SIZE, total)
   const tsDialogTask = tsDialogTaskId == null ? null : visibleTasks.find(task => task.id === tsDialogTaskId) ?? null
 
+  // 不修改列表 URL；重试跳转或浏览器返回时，不把抽屉带到新的查询页。
+  const [drawer, setDrawer] = useState<{ id: number; params: URLSearchParams } | null>(null)
+  const drawerTaskId = drawer?.params === searchParams ? drawer.id : null
+  const setDrawerTaskId = (id: number | null) => setDrawer(id === null ? null : { id, params: searchParams })
+  const drawerTrigger = useRef<HTMLButtonElement>(null)
+
+  // 优先使用实时任务和当前页，移出活动列表后再按 ID 读取终态或删除结果。深链已有单条查询。
+  const listedTask = drawerTaskId === null ? undefined
+    : tasks.find(task => task.id === drawerTaskId) ?? visibleTasks.find(task => task.id === drawerTaskId)
+  const isLinkedDetail = drawerTaskId !== null && String(drawerTaskId) === linkedTaskId
+  const missingId = drawerTaskId !== null && !listedTask && !isLinkedDetail ? String(drawerTaskId) : null
+  const fallback = useTaskPage(null, missingId, taskRevision)
+  const drawerPage = isLinkedDetail ? remote : fallback
+  const drawerTask = listedTask ?? drawerPage?.items[0]
+  const drawerDisplay = drawerTask && getTaskDisplay(drawerTask, now.getTime(), retries)
+
+  const renderTaskName = (task: RecordingTaskDto) => {
+    const name = task.displayName || task.taskName || `#${task.id}`
+    return (
+      <button type="button" aria-haspopup="dialog" title={name}
+        className="block min-w-0 max-w-full flex-1 truncate rounded-sm text-left text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+        onClick={event => {
+          drawerTrigger.current = event.currentTarget
+          setDrawerTaskId(task.id)
+        }}>
+        {name}
+      </button>
+    )
+  }
+
   const selectedTasks = useMemo(
     () => visibleTasks.filter((task) => selectedTaskIds.has(task.id)),
     [visibleTasks, selectedTaskIds],
@@ -769,7 +800,7 @@ const TasksPage = () => {
                 <DropdownMenuItem onSelect={() => void onViewInfo(task.id, title)}><Info />查看媒体信息</DropdownMenuItem>
               </>
             )}
-            {normalizedStatus !== 'Pending' && !task.isSkipped && (
+            {task.filePath?.trim() && !task.isSkipped && (
               <DropdownMenuItem onSelect={() => void onViewLog(task.id, title)}><FileText />查看录制日志</DropdownMenuItem>
             )}
             {normalizedStatus === 'Completed' && !task.isSkipped && (
@@ -1068,9 +1099,7 @@ const TasksPage = () => {
                                         <TaskStatusDetail task={task} status={normalizedStatus} runtime={runtime} onViewFailure={onViewFailure} />
                                     </TableCell>
                                     <TableCell>
-                                        <div className="font-medium truncate max-w-full" title={task.displayName || '--'}>
-                                            {task.displayName || '--'}
-                                        </div>
+                                        {renderTaskName(task)}
                                         <TaskRetryInfo task={task} linkParent activeRetry={activeRetry} />
                                         {task.autoRecRuleId != null && (
                                             <div className="mt-1 flex flex-wrap gap-1">
@@ -1228,7 +1257,7 @@ const TasksPage = () => {
                         <input type="checkbox" className="h-4 w-4 shrink-0 accent-primary" checked={selected}
                           onChange={() => toggleTaskSelection(task.id)} aria-label={`选择任务 ${task.displayName || task.id}`} />
                         <TaskStatusBadge status={normalizedStatus} skipped={task.isSkipped} />
-                        <span className="min-w-0 flex-1 truncate text-sm font-medium">{task.displayName || task.taskName}</span>
+                        {renderTaskName(task)}
                         <span className="text-muted-foreground">#{task.id}</span>
                       </div>
                       <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
@@ -1332,6 +1361,31 @@ const TasksPage = () => {
           </CardContent>
         </Tabs>
       </Card>
+
+      <TaskDetailsSheet
+        taskId={drawerTaskId}
+        task={drawerTask}
+        error={drawerPage?.error}
+        triggerRef={drawerTrigger}
+        onTaskChange={setDrawerTaskId}
+        status={drawerTask && drawerDisplay && (
+          <>
+            <TaskStatusBadge status={drawerDisplay.normalizedStatus} skipped={drawerTask.isSkipped} />
+            {(drawerDisplay.normalizedStatus === 'Pending' || drawerDisplay.normalizedStatus === 'Recording') && (
+              <TaskStatusDetail task={drawerTask} status={drawerDisplay.normalizedStatus} runtime={runtime} onViewFailure={onViewFailure} />
+            )}
+          </>
+        )}
+        progress={drawerDisplay && <TaskProgress {...drawerDisplay} status={drawerDisplay.normalizedStatus} />}
+        bitrate={drawerDisplay?.bitrateDisplay}
+        activeRetry={drawerDisplay?.activeRetry}
+        onEdit={drawerDisplay?.canEditTaskTime ? openTaskTimeEditor : undefined}
+        onChangeEnd={drawerDisplay?.canEditEndTime ? openEndTimeEditor : undefined}
+        onStop={task => setStopConfirmOpen({ isOpen: true, taskId: task.id })}
+        onCancel={setCancelTarget}
+        onRetry={drawerDisplay?.canRetry ? openRetry : undefined}
+        playback={drawerTask && <PlayLinkMenu withLabel path={getTaskPlayPath(drawerTask)} name={getTaskDownloadFileName(drawerTask)} />}
+      />
 
       <AlertDialog open={deleteConfirmOpen.isOpen} onOpenChange={(open) => !open && setDeleteConfirmOpen({ isOpen: false, taskId: null })}>
         <AlertDialogContent>
