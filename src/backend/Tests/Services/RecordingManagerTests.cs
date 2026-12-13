@@ -1821,11 +1821,18 @@ public class RecordingManagerTests : IDisposable
         try
         {
             await File.WriteAllTextAsync(originalPath, "已有录像");
+            var deletedPath = Path.Combine(directory.FullName, "_CON.同名_节目_4K_2.ts");
+            _store.Add(task with { Status = RecordingStatus.Stopped, FilePath = deletedPath });
             Assert.True(await manager.TryStartTaskAsync(first, CancellationToken.None));
             Assert.True(await manager.TryStartTaskAsync(second, CancellationToken.None));
 
-            Assert.Equal(Path.Combine(directory.FullName, "_CON.同名_节目_4K_2.ts"), _store.GetById(first.Id)!.FilePath);
-            Assert.Equal(Path.Combine(directory.FullName, "_CON.同名_节目_4K_3.ts"), _store.GetById(second.Id)!.FilePath);
+            var activePath = Path.Combine(directory.FullName, "_CON.同名_节目_4K_3.ts");
+            Assert.Equal(activePath, _store.GetById(first.Id)!.FilePath);
+            Assert.Equal(Path.Combine(directory.FullName, "_CON.同名_节目_4K_4.ts"), _store.GetById(second.Id)!.FilePath);
+            await File.WriteAllTextAsync(activePath, "正在录制");
+            var result = manager.DeleteRecordingFiles(directory.FullName, [Path.GetFileName(activePath)], null);
+            Assert.Equal("文件正在录制中", Assert.Single(result.FailedItems).Reason);
+            Assert.Equal("正在录制", await File.ReadAllTextAsync(activePath));
             Assert.Equal("已有录像", await File.ReadAllTextAsync(originalPath));
         }
         finally

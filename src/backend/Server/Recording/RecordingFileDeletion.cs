@@ -5,11 +5,7 @@ namespace RtspRecServer.Server.Recording;
 
 internal static class RecordingFileDeletion
 {
-    public static RecordingFileDeleteResult Delete(
-        string rootPath,
-        IEnumerable<string>? fileNames,
-        IReadOnlySet<string> activePaths,
-        string? clientIp)
+    public static RecordingFileDeleteResult Delete(IEnumerable<string>? fileNames, Func<string, string?> tryDelete)
     {
         var requested = (fileNames ?? [])
             .Where(name => !string.IsNullOrWhiteSpace(name))
@@ -19,11 +15,10 @@ internal static class RecordingFileDeletion
 
         var succeeded = new List<string>(requested.Length);
         var failures = new List<RecordingFileDeleteFailure>();
-        var fullRoot = Path.GetFullPath(rootPath);
 
         foreach (var fileName in requested)
         {
-            var error = TryDelete(fullRoot, fileName, activePaths, clientIp);
+            var error = tryDelete(fileName);
             if (error is null)
             {
                 succeeded.Add(fileName);
@@ -43,7 +38,7 @@ internal static class RecordingFileDeletion
         };
     }
 
-    private static string? TryDelete(string fullRoot, string fileName, IReadOnlySet<string> activePaths, string? clientIp)
+    public static string? TryDelete(string fullRoot, string fileName, IReadOnlySet<string> activePaths, string? clientIp)
     {
         var error = RecordingFileResolver.Resolve(fullRoot, fileName, out var fullPath) switch
         {
@@ -63,11 +58,15 @@ internal static class RecordingFileDeletion
             return "文件正在录制中";
         }
 
-        var info = new FileInfo(fullPath);
-        var size = info.Length;
+        long size;
         try
         {
+            size = new FileInfo(fullPath).Length;
             File.Delete(fullPath);
+        }
+        catch (FileNotFoundException)
+        {
+            return "文件不存在";
         }
         catch (IOException)
         {

@@ -871,7 +871,7 @@ try
         var config = configurationService.GetAppConfig();
         var recordPath = ResolveRecordPath(config.RecordPath);
         var clientIp = context.Connection.RemoteIpAddress?.ToString();
-        var result = RecordingFileDeletion.Delete(recordPath, request.FileNames, manager.GetActiveOutputPaths(), clientIp);
+        var result = manager.DeleteRecordingFiles(recordPath, request.FileNames, clientIp);
         return Results.Ok(result);
     });
 

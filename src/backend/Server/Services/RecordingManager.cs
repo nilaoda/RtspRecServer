@@ -1422,6 +1422,19 @@ public sealed class RecordingManager
         }
     }
 
+    internal RecordingFileDeleteResult DeleteRecordingFiles(string rootPath, IEnumerable<string>? fileNames, string? clientIp)
+    {
+        var fullRoot = Path.GetFullPath(rootPath);
+        return RecordingFileDeletion.Delete(fileNames, fileName =>
+        {
+            // 逐个文件与任务启动互斥，避免沿用整批开始时的活动路径快照。
+            lock (_taskTransitionLock)
+            {
+                return RecordingFileDeletion.TryDelete(fullRoot, fileName, GetActiveOutputPaths(), clientIp);
+            }
+        });
+    }
+
     public IReadOnlySet<string> GetActiveOutputPaths()
     {
         var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -1469,7 +1482,16 @@ public sealed class RecordingManager
         var hasExtension = name.EndsWith(".ts", StringComparison.OrdinalIgnoreCase);
         var extension = hasExtension ? name[^3..] : ".ts";
         var stem = hasExtension ? name[..^3] : name;
-        var activePaths = GetActiveOutputPaths();
+        // 历史任务仍按 FilePath 读取录像和日志，文件删除后也不能让重试任务复用该路径。
+        var reservedPaths = new HashSet<string>(GetActiveOutputPaths(), StringComparer.OrdinalIgnoreCase);
+        foreach (var task in _taskStore.GetAll())
+        {
+            if (!string.IsNullOrEmpty(task.FilePath))
+            {
+                reservedPaths.Add(task.FilePath);
+            }
+        }
+
         for (var collision = 1; ; collision++)
         {
             var suffix = collision == 1 ? string.Empty : string.Create(CultureInfo.InvariantCulture, $"_{collision}");
@@ -1482,7 +1504,7 @@ public sealed class RecordingManager
             }
 
             var path = Path.Combine(directory, $"{candidateStem}{suffix}{extension}");
-            if (!activePaths.Contains(path) && !Path.Exists(path) && !Path.Exists(Path.ChangeExtension(path, logExtension)))
+            if (!reservedPaths.Contains(path) && !Path.Exists(path) && !Path.Exists(Path.ChangeExtension(path, logExtension)))
             {
                 return path;
             }

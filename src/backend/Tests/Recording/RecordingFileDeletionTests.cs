@@ -15,7 +15,7 @@ public class RecordingFileDeletionTests
             File.WriteAllBytes(ts, new byte[16]);
             File.WriteAllText(log, "log");
 
-            var result = RecordingFileDeletion.Delete(root, ["节目_20260101120000.ts"], new HashSet<string>(), "127.0.0.1");
+            var result = Delete(root, ["节目_20260101120000.ts"], new HashSet<string>(), "127.0.0.1");
 
             Assert.Equal(1, result.Succeeded);
             Assert.Empty(result.FailedItems);
@@ -40,7 +40,7 @@ public class RecordingFileDeletionTests
         var root = CreateRoot();
         try
         {
-            var result = RecordingFileDeletion.Delete(root, [fileName], new HashSet<string>(), null);
+            var result = Delete(root, [fileName], new HashSet<string>(), null);
 
             Assert.Equal(0, result.Succeeded);
             Assert.Single(result.FailedItems);
@@ -61,7 +61,7 @@ public class RecordingFileDeletionTests
             File.WriteAllBytes(path, [1, 2, 3]);
             var active = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Path.GetFullPath(path) };
 
-            var result = RecordingFileDeletion.Delete(root, ["active.ts"], active, null);
+            var result = Delete(root, ["active.ts"], active, null);
 
             Assert.Equal(0, result.Succeeded);
             Assert.Single(result.FailedItems);
@@ -82,7 +82,7 @@ public class RecordingFileDeletionTests
         {
             File.WriteAllBytes(Path.Combine(root, "ok.ts"), [1]);
 
-            var result = RecordingFileDeletion.Delete(root, ["ok.ts", "missing.ts"], new HashSet<string>(), null);
+            var result = Delete(root, ["ok.ts", "missing.ts"], new HashSet<string>(), null);
 
             Assert.Equal(1, result.Succeeded);
             Assert.Equal(1, result.Failed);
@@ -103,7 +103,7 @@ public class RecordingFileDeletionTests
         {
             File.WriteAllBytes(Path.Combine(root, "a.ts"), [1]);
 
-            var result = RecordingFileDeletion.Delete(root, ["a.ts", " a.ts ", "", "   "], new HashSet<string>(), null);
+            var result = Delete(root, ["a.ts", " a.ts ", "", "   "], new HashSet<string>(), null);
 
             Assert.Equal(1, result.Succeeded);
             Assert.Equal(0, result.Failed);
@@ -131,7 +131,7 @@ public class RecordingFileDeletionTests
             File.WriteAllBytes(target, [1]);
             File.CreateSymbolicLink(Path.Combine(root, "link.ts"), target);
 
-            var result = RecordingFileDeletion.Delete(root, ["link.ts"], new HashSet<string>(), null);
+            var result = Delete(root, ["link.ts"], new HashSet<string>(), null);
 
             Assert.Equal(0, result.Succeeded);
             Assert.Single(result.FailedItems);
@@ -151,16 +151,22 @@ public class RecordingFileDeletionTests
         var root = CreateRoot();
         try
         {
-            var overlong = RecordingFileDeletion.Delete(root, [new string('a', 256) + ".ts"], new HashSet<string>(), null);
+            var overlong = Delete(root, [new string('a', 256) + ".ts"], new HashSet<string>(), null);
             Assert.Equal("文件名不合法", overlong.FailedItems[0].Reason);
 
-            var control = RecordingFileDeletion.Delete(root, ["evil\nname.ts"], new HashSet<string>(), null);
+            var control = Delete(root, ["evil\nname.ts"], new HashSet<string>(), null);
             Assert.Equal("文件名不合法", control.FailedItems[0].Reason);
         }
         finally
         {
             Directory.Delete(root, true);
         }
+    }
+
+    private static Shared.RecordingFileDeleteResult Delete(
+        string root, IEnumerable<string> names, IReadOnlySet<string> activePaths, string? clientIp)
+    {
+        return RecordingFileDeletion.Delete(names, name => RecordingFileDeletion.TryDelete(root, name, activePaths, clientIp));
     }
 
     private static string CreateRoot()
