@@ -114,11 +114,8 @@ const SettingsPage = () => {
   )
 }
 
-const SettingsForm = ({ appConfig }: { appConfig: AppConfig }) => {
-  const { updateConfig } = useAppContext()
-  const restartFields = appConfig.restartRequiredFields ?? []
-
-  const initialValues: SettingsFormValues = {
+function getSettingsValues(appConfig: AppConfig): SettingsFormValues {
+  return {
     siteName: appConfig.siteName,
     timeZone: appConfig.timeZone,
     huaweiTimeOffsetHours: appConfig.huaweiTimeOffsetHours,
@@ -142,13 +139,21 @@ const SettingsForm = ({ appConfig }: { appConfig: AppConfig }) => {
     epgRefreshIntervalHours: appConfig.epg.refreshIntervalHours,
     epgCacheDurationHours: appConfig.epg.cacheDurationHours,
   }
+}
 
+const SettingsForm = ({ appConfig }: { appConfig: AppConfig }) => {
+  const { updateConfig } = useAppContext()
+  const restartFields = appConfig.restartRequiredFields ?? []
+  const initialValues = getSettingsValues(appConfig)
   const form = useForm<SettingsFormValues>({
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     resolver: zodResolver(settingsSchema) as any,
     defaultValues: initialValues,
     values: initialValues,
+    resetOptions: { keepDirtyValues: true },
   })
+  // 订阅 dirtyFields，让后台刷新只回填未编辑的字段。
+  void form.formState.dirtyFields
 
   const onSave = async (values: SettingsFormValues) => {
     const hosts = values.host
@@ -161,7 +166,7 @@ const SettingsForm = ({ appConfig }: { appConfig: AppConfig }) => {
     }
 
     try {
-      await updateConfig({
+      const saved = await updateConfig({
         siteName: values.siteName.trim(),
         timeZone: values.timeZone.trim(),
         huaweiTimeOffsetHours: values.huaweiTimeOffsetHours,
@@ -187,6 +192,7 @@ const SettingsForm = ({ appConfig }: { appConfig: AppConfig }) => {
           cacheDurationHours: values.epgCacheDurationHours,
         },
       })
+      form.reset(getSettingsValues(saved), { keepDirtyValues: false })
     } catch {
       // 错误提示由 api 层统一处理
     }
@@ -211,7 +217,7 @@ const SettingsForm = ({ appConfig }: { appConfig: AppConfig }) => {
       )}
 
       <Form {...form}>
-        <form onSubmit={form.handleSubmit(onSave)} className="space-y-6">
+        <form onSubmit={form.handleSubmit(onSave)} inert={form.formState.isSubmitting} className="space-y-6">
           <Card>
             <CardHeader>
               <CardTitle>站点信息</CardTitle>

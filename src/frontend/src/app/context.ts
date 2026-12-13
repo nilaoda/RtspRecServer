@@ -64,7 +64,7 @@ export type AppContextValue = {
   updateAutoRecRule: (id: number, payload: AutoRecUpsertPayload) => Promise<void>
   deleteAutoRecRule: (id: number) => Promise<void>
   syncAutoRecRules: () => Promise<void>
-  updateConfig: (payload: UpdateConfigPayload) => Promise<void>
+  updateConfig: (payload: UpdateConfigPayload) => Promise<AppConfig>
   getTaskMediaInfo: (id: number) => Promise<string>
   getRecordingMediaInfo: (filePath: string) => Promise<string>
   totalBitrateKbps: number // 实时总码率

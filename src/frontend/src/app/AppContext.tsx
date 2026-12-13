@@ -170,9 +170,14 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
 
     setConfigLoading(true)
     const request = getConfig()
-      .then(setAppConfig)
-      .catch(() => notifyError('加载配置失败'))
+      .then((data) => {
+        if (configRequestRef.current === request) setAppConfig(data)
+      })
+      .catch(() => {
+        if (configRequestRef.current === request) notifyError('加载配置失败')
+      })
       .finally(() => {
+        if (configRequestRef.current !== request) return
         configRequestRef.current = null
         setConfigLoading(false)
       })
@@ -665,13 +670,13 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
   )
 
   const updateConfigAction = useCallback(async (payload: UpdateConfigPayload) => {
-    try {
-      const data = await updateConfig(payload)
-      setAppConfig(data)
-      notifySuccess('保存成功')
-    } catch {
-      return
-    }
+    const data = await updateConfig(payload)
+    // 保存前发起的刷新可能晚于保存响应返回，不能用旧快照覆盖新配置。
+    configRequestRef.current = null
+    setConfigLoading(false)
+    setAppConfig(data)
+    notifySuccess('保存成功')
+    return data
   }, [notifySuccess])
 
   // 计算实时总码率
