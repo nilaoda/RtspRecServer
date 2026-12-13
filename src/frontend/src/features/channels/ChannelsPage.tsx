@@ -101,7 +101,7 @@ const CHANNEL_TABLE_COLUMNS: readonly TableColumnWidth[] = [
   { id: 'protocol', label: '协议', hideable: true, collapsePriority: 1, width: 72 },
   { id: 'url', label: '地址', hideable: true, width: 260, grow: true, resize: { min: 180, max: 800 } },
   { id: 'probe', label: '检测', hideable: true, collapsePriority: 3, width: 230, resize: { min: 168, max: 520 } },
-  { id: 'actions', width: 230 },
+  { id: 'actions', width: 256 },
 ]
 
 const clampProbeSetting = (value: number, min: number, max: number) =>
@@ -767,7 +767,7 @@ const ChannelsPage = () => {
   ) => {
     const { hasChanged, checking, simulationActive, simulationStopping, wrap } = options
     return (
-      <div className={cn('flex items-center gap-1', wrap && 'flex-wrap')}>
+      <div className={cn('flex items-center gap-1 lg:gap-0.5', wrap && 'flex-wrap')}>
         {simulationActive && (
           <Button variant="ghost" size="sm" className="h-8 shrink-0 px-2 text-xs text-primary" onClick={() => setSimulationChannelId(channel.id)}>
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
