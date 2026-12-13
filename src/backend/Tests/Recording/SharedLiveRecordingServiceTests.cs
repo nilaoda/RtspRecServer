@@ -107,6 +107,7 @@ public class SharedLiveRecordingServiceTests
             resumeWriting.TrySetResult();
             var slowResult = await slow.WaitAsync(deadline.Token);
             Assert.Contains("录像写入缓冲已满", slowResult.ErrorMessage);
+            Assert.False(slowResult.RetryableSourceFailure);
             Assert.InRange(slowResult.BytesWritten, 48L * 1024 * 1024, (long)batches * payload.Length - 1);
 
             var finalPayload = CreatePayload(2);
@@ -151,15 +152,17 @@ public class SharedLiveRecordingServiceTests
             var failedResult = await failure.WaitAsync(deadline.Token);
             Assert.False(failedResult.Success);
             Assert.Equal("写盘失败", failedResult.ErrorMessage);
+            Assert.False(failedResult.RetryableSourceFailure);
             await upstreamClosed.Task.WaitAsync(deadline.Token);
 
             var next = service.RecordAsync(task, key, string.Empty, _ => { }, stop.Token, nextOutput);
             var payload = CreatePayload(2);
             Assert.True(input.Writer.TryWrite(payload));
             await nextOutput.WaitForBytesAsync(payload.Length, deadline.Token);
-            stop.Cancel();
+            input.Writer.TryComplete();
             var nextResult = await next.WaitAsync(deadline.Token);
-            Assert.Null(nextResult.ErrorMessage);
+            Assert.Equal("直播流已结束", nextResult.ErrorMessage);
+            Assert.True(nextResult.RetryableSourceFailure);
             Assert.Equal(payload, nextOutput.ToArray());
             Assert.Equal(2, Volatile.Read(ref requests));
         }

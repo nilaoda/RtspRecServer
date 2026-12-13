@@ -17,7 +17,8 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Progress } from '@/components/ui/progress'
 import { cn } from '@/lib/utils'
 import { formatBytes, formatDateTime } from '../shared/format'
-import { getRecordingBitrateKbps, normalizeStatus, waitReasonLabel } from '../shared/recording-task'
+import { getRecordingBitrateKbps, isAutoRetry, normalizeStatus, pendingLabel } from '../shared/recording-task'
+import { CancelTaskDialog, TaskRetryInfo } from '../shared/TaskRetry'
 import { formatRecordingTime, formatRemaining, readThresholdGiB, thresholdBytes, thresholdKey } from '../shared/storage-forecast'
 import { useRecordingRuntime } from '../shared/useRecordingRuntime'
 import { useStorageForecast } from '../shared/useStorageForecast'
@@ -172,6 +173,7 @@ export default function OverviewPage() {
   const app = useAppContext()
   const nowDate = useNow()
   const connectionStatus = resolveConnectionStatus(app, nowDate.getTime())
+  const [cancelTarget, setCancelTarget] = useState<RecordingTaskDto | null>(null)
   const [skipTarget, setSkipTarget] = useState<RecordingTaskDto | null>(null)
   const [skipping, setSkipping] = useState(false)
   const runtime = useRecordingRuntime(true)
@@ -279,6 +281,7 @@ export default function OverviewPage() {
                     <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                       <span>{task.channelName}</span>
                       {channel && <ChannelProtocolBadge url={channel.url} />}
+                      <TaskRetryInfo task={task} />
                       {shared > 1 && <span className="text-emerald-700 dark:text-emerald-300">共享收流 · {shared} 个任务</span>}
                     </div>
                   </div>
@@ -305,6 +308,7 @@ export default function OverviewPage() {
               {planned.slice(0, 5).map(task => {
                 const start = new Date(task.startTime)
                 const reason = runtime?.pendingReasons[task.id]
+                const automatic = isAutoRetry(task)
                 const waitingForCapacity = reason === 'sourceLimit' || reason === 'writerLimit'
                 const onSameDay = start.toDateString() === new Date(now).toDateString()
                 return (
@@ -316,16 +320,19 @@ export default function OverviewPage() {
                       </time>
                       <div className="min-w-0 flex-1 border-l pl-3">
                         <p className="truncate text-sm font-semibold" title={taskName(task)}>{taskName(task)}</p>
-                        <p className="mt-1 truncate text-xs text-muted-foreground">{task.channelName} {task.timerId && '· 定时规则'}</p>
+                        <p className="mt-1 truncate text-xs text-muted-foreground">
+                          {task.channelName}{task.timerId != null && ' · 定时规则'}{task.autoRecRuleId != null && ' · EPG 自动录制'}
+                        </p>
+                        <TaskRetryInfo task={task} />
                       </div>
-                      <span className={cn('max-w-[7rem] text-right text-xs leading-5', waitingForCapacity ? 'text-amber-700 dark:text-amber-300' : 'text-muted-foreground')}>
-                        {reason ? waitReasonLabel[reason] : '待录制'}
+                      <span className={cn('max-w-[7rem] shrink-0 text-right text-xs leading-5 tabular-nums', waitingForCapacity ? 'text-amber-700 dark:text-amber-300' : 'text-muted-foreground')}>
+                        {pendingLabel(task, reason, now) ?? '待录制'}
                       </span>
                     </OverviewRow>
-                    {task.timerId != null && (
+                    {(automatic || task.timerId != null) && (
                       <div className="flex shrink-0 justify-end px-2 pb-2 sm:pb-0">
-                        <Button type="button" variant="outline" size="sm" onClick={() => setSkipTarget(task)}>
-                          跳过本次
+                        <Button type="button" variant="outline" size="sm" onClick={() => automatic ? setCancelTarget(task) : setSkipTarget(task)}>
+                          {automatic ? '取消自动重试' : '跳过本次'}
                         </Button>
                       </div>
                     )}
@@ -354,6 +361,7 @@ export default function OverviewPage() {
                       </span>
                       <div className="min-w-0 flex-1">
                         <p className="text-sm font-semibold">{alert.title}</p>
+                        {alert.task && <TaskRetryInfo task={alert.task} />}
                         <p className="mt-1 line-clamp-2 text-xs leading-5 text-muted-foreground">{alert.message}</p>
                       </div>
                       {alert.timestamp !== undefined && <time dateTime={new Date(alert.timestamp).toISOString()} className="shrink-0 text-xs tabular-nums text-muted-foreground">{clock.format(alert.timestamp)}</time>}
@@ -365,6 +373,7 @@ export default function OverviewPage() {
           )}
         </section>
       </div>
+      {cancelTarget && <CancelTaskDialog task={cancelTarget} onClose={() => setCancelTarget(null)} />}
       <AlertDialog open={skipTarget !== null} onOpenChange={open => { if (!open && !skipping) setSkipTarget(null) }}>
         <AlertDialogContent className="max-w-[calc(100vw-2rem)] sm:max-w-md">
           <AlertDialogHeader>

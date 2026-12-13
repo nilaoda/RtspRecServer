@@ -12,6 +12,7 @@ namespace RtspRecServer.Server.Recording;
 public sealed record RecordingResult
 {
     public bool Success { get; init; }
+    public bool RetryableSourceFailure { get; init; }
     public string? ErrorMessage { get; init; }
     public long BytesWritten { get; init; }
     public string OutputPath { get; init; } = string.Empty;
@@ -55,6 +56,7 @@ public sealed class RtspRecordingService : IRecordingService
             return new RecordingResult
             {
                 Success = false,
+                RetryableSourceFailure = ex is RetryableSourceException && !cancellationToken.IsCancellationRequested,
                 ErrorMessage = ex is OperationCanceledException && cancellationToken.IsCancellationRequested ? null : ex.Message,
                 BytesWritten = recorder.BytesWritten,
                 OutputPath = outputPath,
@@ -166,7 +168,7 @@ internal sealed class RtspStreamRecorder
         {
             var statusLine = resp.Split("\r\n").FirstOrDefault() ?? "Unknown";
             Log.Error("RTSP DESCRIBE失败。状态行: {StatusLine}, URL: {Url}, 完整响应: {Response}", statusLine, _url, resp);
-            throw new InvalidOperationException($"RTSP DESCRIBE失败 ({statusLine})，请检查URL或服务器状态");
+            throw RtspMessage.ResponseError(statusLine, $"RTSP DESCRIBE失败 ({statusLine})，请检查URL或服务器状态");
         }
 
         var setup = RtspMessage.BuildSetup(_url, _seq++, _recordingTransport);
@@ -177,7 +179,7 @@ internal sealed class RtspStreamRecorder
         {
             var statusLine = setupResp.Split("\r\n").FirstOrDefault() ?? "Unknown";
             Log.Error("RTSP SETUP失败。状态行: {StatusLine}, URL: {Url}, 响应内容: {Response}", statusLine, _url, setupResp);
-            throw new InvalidOperationException($"RTSP SETUP失败 ({statusLine})，可能不支持 {_recordingTransport} 传输模式");
+            throw RtspMessage.ResponseError(statusLine, $"RTSP SETUP失败 ({statusLine})，可能不支持 {_recordingTransport} 传输模式");
         }
 
         var sessionHeader = RtspMessage.GetHeader(setupResp, "Session");
@@ -209,7 +211,7 @@ internal sealed class RtspStreamRecorder
         {
             var statusLine = playResp.Split("\r\n").FirstOrDefault() ?? "Unknown";
             Log.Error("RTSP PLAY失败。状态行: {StatusLine}, URL: {Url}, 响应内容: {Response}", statusLine, _url, playResp);
-            throw new InvalidOperationException($"RTSP PLAY失败 ({statusLine})，服务器拒绝播放请求");
+            throw RtspMessage.ResponseError(statusLine, $"RTSP PLAY失败 ({statusLine})，服务器拒绝播放请求");
         }
 
         if (_live && _sessionId is { Length: > 0 } sessionId)
@@ -286,7 +288,7 @@ internal sealed class RtspStreamRecorder
         {
             while (!cancellationToken.IsCancellationRequested)
             {
-                if (await reader.ReadAsync(header.AsMemory(0, 1), cancellationToken) == 0)
+                if (!await TryReadExactlyAsync(reader, header.AsMemory(0, 1), cancellationToken))
                 {
                     Log.Warning("RTSP录制：读取头数据失败，录制停止。已录制 {BytesWritten} 字节，耗时 {Duration} 秒",
                         BytesWritten, (DateTime.UtcNow - startTime).TotalSeconds);
@@ -508,27 +510,55 @@ internal sealed class RtspStreamRecorder
         {
             await _client.ConnectAsync(uri.Host, uri.Port > 0 ? uri.Port : 554, timeout.Token);
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException ex) when (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
-            throw new TimeoutException($"连接到 RTSP 服务器 {uri.Host} 超时 (10s)");
+            throw new RetryableSourceException($"连接到 RTSP 服务器 {uri.Host} 超时 (10s)", ex);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             Log.Error(ex, "连接 RTSP 服务器失败: {Url}", _url);
-            throw new InvalidOperationException($"无法连接到 RTSP 服务器: {ex.Message}", ex);
+            var message = $"无法连接到 RTSP 服务器: {ex.Message}";
+            if (RetryableSourceException.IsTransientNetworkError(ex))
+            {
+                throw new RetryableSourceException(message, ex);
+            }
+            throw new InvalidOperationException(message, ex);
         }
     }
 
     private static async Task SendAsync(Stream stream, string message, CancellationToken cancellationToken)
     {
         var data = Encoding.UTF8.GetBytes(message);
-        await stream.WriteAsync(data, cancellationToken);
+        try
+        {
+            await stream.WriteAsync(data, cancellationToken);
+        }
+        catch (Exception ex) when (RetryableSourceException.IsTransientNetworkError(ex))
+        {
+            throw new RetryableSourceException(ex.Message, ex);
+        }
     }
 
     private static async Task<string> ReceiveHeadAsync(Stream stream, CancellationToken cancellationToken, byte? firstByte = null)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromMinutes(5));
+        try
+        {
+            return await ReadHeadAsync(stream, timeout.Token, firstByte);
+        }
+        catch (OperationCanceledException ex) when (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            throw new RetryableSourceException(ex.Message, ex);
+        }
+        catch (Exception ex) when (RetryableSourceException.IsTransientNetworkError(ex))
+        {
+            throw new RetryableSourceException(ex.Message, ex);
+        }
+    }
+
+    private static async Task<string> ReadHeadAsync(Stream stream, CancellationToken cancellationToken, byte? firstByte)
+    {
         const int MaxHeaderBytes = 64 * 1024;
         const int MaxBodyBytes = 1024 * 1024;
         using var header = new MemoryStream();
@@ -541,7 +571,7 @@ internal sealed class RtspStreamRecorder
         var lineHasContent = firstByte.HasValue;
         while (header.Length < MaxHeaderBytes)
         {
-            await stream.ReadExactlyAsync(next.AsMemory(), timeout.Token);
+            await stream.ReadExactlyAsync(next.AsMemory(), cancellationToken);
             header.WriteByte(next[0]);
             if (next[0] == '\n')
             {
@@ -560,7 +590,7 @@ internal sealed class RtspStreamRecorder
                     }
 
                     var body = new byte[bodyLength];
-                    await stream.ReadExactlyAsync(body.AsMemory(), timeout.Token);
+                    await stream.ReadExactlyAsync(body.AsMemory(), cancellationToken);
                     return response + Encoding.UTF8.GetString(body);
                 }
 
@@ -589,7 +619,15 @@ internal sealed class RtspStreamRecorder
         var offset = 0;
         while (offset < buffer.Length)
         {
-            var read = await stream.ReadAsync(buffer.Slice(offset, buffer.Length - offset), cancellationToken);
+            int read;
+            try
+            {
+                read = await stream.ReadAsync(buffer[offset..], cancellationToken);
+            }
+            catch (Exception ex) when (RetryableSourceException.IsTransientNetworkError(ex))
+            {
+                throw new RetryableSourceException(ex.Message, ex);
+            }
             if (read == 0)
             {
                 return false;
@@ -607,6 +645,14 @@ internal static class RtspMessage
     private const string UserAgent = "Lavf58.20.100";
 
     public static bool IsOk(string response) => Regex.IsMatch(response, @"\ARTSP/\d+\.\d+[ \t]+200(?:[ \t\r\n]|$)");
+
+    public static Exception ResponseError(string statusLine, string message)
+    {
+        var match = Regex.Match(statusLine, @"\ARTSP/\d+\.\d+[ \t]+([0-9]{3})(?:[ \t\r\n]|$)");
+        return match.Success && RetryableSourceException.IsTransientStatus(int.Parse(match.Groups[1].Value))
+            ? new RetryableSourceException(message)
+            : new InvalidOperationException(message);
+    }
 
     public static string? GetHeader(string response, string name)
     {

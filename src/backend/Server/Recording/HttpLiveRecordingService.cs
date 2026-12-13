@@ -48,11 +48,12 @@ public sealed class HttpLiveRecordingService : IRecordingService
         Stream? sink = output;
         FileStream? ownedFile = null;
 
-        RecordingResult Finish(bool success, string? error, long bytes)
+        RecordingResult Finish(bool success, string? error, long bytes, bool retryableSourceFailure = false)
         {
             return new RecordingResult
             {
                 Success = success,
+                RetryableSourceFailure = retryableSourceFailure && !cancellationToken.IsCancellationRequested,
                 ErrorMessage = error,
                 BytesWritten = bytes,
                 OutputPath = outputPath,
@@ -70,13 +71,13 @@ public sealed class HttpLiveRecordingService : IRecordingService
                 EnsureOutputPath(outputPath);
             }
 
-            string? lastError = null;
+            AttemptResult lastAttempt = default;
             for (var attempt = 0; attempt <= MaxRetries; attempt++)
             {
                 if (attempt > 0)
                 {
                     Log.Warning("HTTP 直播源失败，{Delay} 秒后重试（{Attempt}/{MaxRetries}）: {Url} - {Error}",
-                        _retryDelay.TotalSeconds, attempt, MaxRetries, task.Url, lastError);
+                        _retryDelay.TotalSeconds, attempt, MaxRetries, task.Url, lastAttempt.Error);
 
                     try
                     {
@@ -99,7 +100,7 @@ public sealed class HttpLiveRecordingService : IRecordingService
                 if (attemptResult.Fatal)
                 {
                     ReportProgress();
-                    return Finish(false, attemptResult.Error, bytesWritten);
+                    return Finish(false, attemptResult.Error, bytesWritten, attemptResult.RetryableSourceFailure);
                 }
 
                 if (attemptResult.Success)
@@ -107,11 +108,12 @@ public sealed class HttpLiveRecordingService : IRecordingService
                     return Finish(true, null, bytesWritten);
                 }
 
-                lastError = attemptResult.Error ?? "未知错误";
+                lastAttempt = attemptResult;
             }
 
             ReportProgress();
-            return Finish(false, $"直播源重试 {MaxRetries} 次后仍失败: {lastError}", bytesWritten);
+            return Finish(false, $"直播源重试 {MaxRetries} 次后仍失败: {lastAttempt.Error ?? "未知错误"}", bytesWritten,
+                lastAttempt.RetryableSourceFailure);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -133,12 +135,16 @@ public sealed class HttpLiveRecordingService : IRecordingService
 
         async Task<AttemptResult> AttemptAsync()
         {
+            var requestingHeaders = true;
+            Exception? writeError = null;
             try
             {
                 using var response = await HttpClient.GetAsync(task.Url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+                requestingHeaders = false;
                 if (!response.IsSuccessStatusCode)
                 {
-                    return AttemptResult.Retry($"直播源返回 HTTP {(int)response.StatusCode} {response.ReasonPhrase}");
+                    return AttemptResult.Retry($"直播源返回 HTTP {(int)response.StatusCode} {response.ReasonPhrase}",
+                        RetryableSourceException.IsTransientStatus((int)response.StatusCode));
                 }
 
                 var mediaType = response.Content.Headers.ContentType?.MediaType;
@@ -169,7 +175,6 @@ public sealed class HttpLiveRecordingService : IRecordingService
                     useSynchronizationContext: false));
                 using var stopReading = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 var lastProgress = DateTime.UtcNow;
-                var attemptStartBytes = bytesWritten;
 
                 async Task WriteOutputAsync()
                 {
@@ -211,8 +216,7 @@ public sealed class HttpLiveRecordingService : IRecordingService
                 }
 
                 var writing = WriteOutputAsync();
-                SourceReadResult readResult;
-                Exception? writeError = null;
+                AttemptResult readResult;
                 try
                 {
                     readResult = await ReadSourceAsync(source, pipe.Writer, task.Url, stopReading.Token);
@@ -220,7 +224,7 @@ public sealed class HttpLiveRecordingService : IRecordingService
                 catch (OperationCanceledException) when (stopReading.IsCancellationRequested)
                 {
                     // 停录或写入端失败，先等待写入端退出，再汇报结果。
-                    readResult = SourceReadResult.Ok();
+                    readResult = AttemptResult.Ok();
                 }
                 finally
                 {
@@ -256,20 +260,7 @@ public sealed class HttpLiveRecordingService : IRecordingService
 
                 ReportProgress();
 
-                if (readResult.Error is null)
-                {
-                    return AttemptResult.Ok();
-                }
-
-                // 空响应（一包数据都没有）视为可恢复；已经写过数据的正常结束不重试。
-                if (readResult.Error == "直播流已结束" && bytesWritten == attemptStartBytes)
-                {
-                    return AttemptResult.Retry(readResult.Error);
-                }
-
-                return readResult.Retryable
-                    ? AttemptResult.Retry(readResult.Error)
-                    : AttemptResult.Fail(readResult.Error);
+                return readResult;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -277,13 +268,19 @@ public sealed class HttpLiveRecordingService : IRecordingService
             }
             catch (Exception ex)
             {
-                // 连接/读取阶段的异常可重试；写入异常已在上方标记为 Fatal。
-                return AttemptResult.Retry(ex.Message);
+                if (writeError is not null)
+                {
+                    return AttemptResult.Fail(writeError.Message);
+                }
+
+                // 保留原有的源内重试；只有明确的网络故障才允许调度器重新录制。
+                return AttemptResult.Retry(ex.Message, ex is RetryableSourceException ||
+                    requestingHeaders && RetryableSourceException.IsTransientNetworkError(ex));
             }
         }
     }
 
-    private static async Task<SourceReadResult> ReadSourceAsync(
+    private static async Task<AttemptResult> ReadSourceAsync(
         Stream source, PipeWriter writer, string url, CancellationToken cancellationToken)
     {
         using var idleCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -298,10 +295,14 @@ public sealed class HttpLiveRecordingService : IRecordingService
             {
                 read = await source.ReadAsync(buffer[..Math.Min(buffer.Length, ReadBufferBytes)], idleCts.Token);
             }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            catch (OperationCanceledException) when (idleCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
             {
                 Log.Warning("HTTP 直播流超过 {Seconds} 秒无数据: {Url}", IdleTimeout.TotalSeconds, url);
-                return SourceReadResult.Retry("直播流无数据超时");
+                return AttemptResult.Retry("直播流无数据超时", retryableSourceFailure: true);
+            }
+            catch (Exception ex) when (RetryableSourceException.IsTransientNetworkError(ex))
+            {
+                throw new RetryableSourceException(ex.Message, ex);
             }
             finally
             {
@@ -311,12 +312,15 @@ public sealed class HttpLiveRecordingService : IRecordingService
 
             if (read == 0)
             {
-                return SourceReadResult.Fail("直播流已结束");
+                // 空响应先在源内重试；已有数据时交给调度器决定是否另起一次录制。
+                return firstChunk
+                    ? AttemptResult.Retry("直播流已结束", retryableSourceFailure: true)
+                    : AttemptResult.Fail("直播流已结束", retryableSourceFailure: true);
             }
 
             if (firstChunk && !MpegTsValidator.LooksLikeMpegTs(buffer.Span[..read]))
             {
-                return SourceReadResult.Fail("直播源返回内容不是 MPEG-TS");
+                return AttemptResult.Fail("直播源返回内容不是 MPEG-TS");
             }
 
             firstChunk = false;
@@ -335,7 +339,7 @@ public sealed class HttpLiveRecordingService : IRecordingService
             }
         }
 
-        return SourceReadResult.Ok();
+        return AttemptResult.Ok();
     }
 
     private static HttpClient CreateHttpClient()
@@ -363,18 +367,12 @@ public sealed class HttpLiveRecordingService : IRecordingService
         }
     }
 
-    private readonly record struct AttemptResult(bool Success, bool Fatal, bool Cancelled, string? Error)
+    private readonly record struct AttemptResult(
+        bool Success, bool Fatal, bool Cancelled, string? Error, bool RetryableSourceFailure = false)
     {
         public static AttemptResult Ok() => new(true, false, false, null);
-        public static AttemptResult Retry(string error) => new(false, false, false, error);
-        public static AttemptResult Fail(string error) => new(false, true, false, error);
+        public static AttemptResult Retry(string error, bool retryableSourceFailure) => new(false, false, false, error, retryableSourceFailure);
+        public static AttemptResult Fail(string error, bool retryableSourceFailure = false) => new(false, true, false, error, retryableSourceFailure);
         public static AttemptResult Stopped() => new(false, false, true, null);
-    }
-
-    private readonly record struct SourceReadResult(string? Error, bool Retryable)
-    {
-        public static SourceReadResult Ok() => new(null, false);
-        public static SourceReadResult Retry(string error) => new(error, true);
-        public static SourceReadResult Fail(string error) => new(error, false);
     }
 }

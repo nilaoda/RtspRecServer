@@ -514,6 +514,7 @@ public class UdpLiveRecordingServiceTests
             var result = await recording;
             Assert.False(result.Success);
             Assert.Equal("直播源返回内容不是 MPEG-TS", result.ErrorMessage);
+            Assert.False(result.RetryableSourceFailure);
             Assert.Equal(payload, sink.ToArray());
         }
         finally
@@ -561,6 +562,7 @@ public class UdpLiveRecordingServiceTests
 
             Assert.False(result.Success);
             Assert.Equal("直播流无数据超时", result.ErrorMessage);
+            Assert.True(result.RetryableSourceFailure);
         }
         finally
         {

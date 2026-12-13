@@ -53,6 +53,7 @@ public class HttpLiveRecordingServiceTests
             Assert.Equal("直播流已结束", result.ErrorMessage);
             Assert.Equal(payload.Length, result.BytesWritten);
             Assert.Equal(payload.Length, reportedBytes);
+            Assert.True(result.RetryableSourceFailure);
             Assert.Equal(payload, await File.ReadAllBytesAsync(outputPath));
         }
         finally
@@ -87,6 +88,7 @@ public class HttpLiveRecordingServiceTests
 
         Assert.False(result.Success);
         Assert.Equal("模拟写入失败", result.ErrorMessage);
+        Assert.False(result.RetryableSourceFailure);
     }
 
     [Fact]
@@ -183,6 +185,7 @@ public class HttpLiveRecordingServiceTests
 
             Assert.False(result.Success);
             Assert.Contains("MPEG-TS", result.ErrorMessage ?? string.Empty);
+            Assert.False(result.RetryableSourceFailure);
         }
         finally
         {
@@ -259,8 +262,10 @@ public class HttpLiveRecordingServiceTests
         }
     }
 
-    [Fact]
-    public async Task RecordAsync_StopsAfterThreeRetries()
+    [Theory]
+    [InlineData(503, "Service Unavailable", true)]
+    [InlineData(401, "Unauthorized", false)]
+    public async Task RecordAsync_StopsAfterThreeRetries(int status, string reason, bool retryable)
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -276,7 +281,7 @@ public class HttpLiveRecordingServiceTests
                 using var stream = client.GetStream();
                 await ReadRequestHeadersAsync(stream);
                 Interlocked.Increment(ref requestCount);
-                await WriteResponseAsync(stream, 503, "Service Unavailable");
+                await WriteResponseAsync(stream, status, reason);
             }
         });
 
@@ -302,7 +307,8 @@ public class HttpLiveRecordingServiceTests
             Assert.Equal(4, requestCount);
             Assert.False(result.Success);
             Assert.Contains("重试 3 次后仍失败", result.ErrorMessage ?? string.Empty);
-            Assert.Contains("HTTP 503", result.ErrorMessage ?? string.Empty);
+            Assert.Contains($"HTTP {status}", result.ErrorMessage ?? string.Empty);
+            Assert.Equal(retryable, result.RetryableSourceFailure);
             Assert.False(File.Exists(outputPath));
         }
         finally

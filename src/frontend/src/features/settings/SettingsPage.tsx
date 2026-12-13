@@ -54,6 +54,7 @@ const settingsSchema = z
     password: z.string(),
     maxRecordingTasks: z.coerce.number().int('必须是整数').min(1, '最大并发收流数必须大于 0'),
     maxRecordingWriters: z.coerce.number().int('必须是整数').min(0, '最大同时写盘任务数不能小于 0'),
+    maxAutoRetries: z.coerce.number().int('必须是整数').min(0, '范围 0-5').max(5, '范围 0-5'),
     hlsPlaybackConcurrency: z.coerce.number().int('必须是整数').min(1, '范围 1-8').max(8, '范围 1-8'),
     recordingTransport: z.enum(['MP2T/TCP', 'MP2T/RTP/TCP']),
     allowRtspPlaybackExtension: z.boolean(),
@@ -128,6 +129,7 @@ function getSettingsValues(appConfig: AppConfig): SettingsFormValues {
     password: '',
     maxRecordingTasks: appConfig.maxRecordingTasks,
     maxRecordingWriters: appConfig.maxRecordingWriters,
+    maxAutoRetries: appConfig.maxAutoRetries ?? 0,
     hlsPlaybackConcurrency: appConfig.hlsPlaybackConcurrency,
     recordingTransport: appConfig.recordingTransport,
     allowRtspPlaybackExtension: appConfig.allowRtspPlaybackExtension,
@@ -179,6 +181,7 @@ const SettingsForm = ({ appConfig }: { appConfig: AppConfig }) => {
         password: values.password ? values.password : null,
         maxRecordingTasks: values.maxRecordingTasks,
         maxRecordingWriters: values.maxRecordingWriters,
+        maxAutoRetries: values.maxAutoRetries,
         hlsPlaybackConcurrency: values.hlsPlaybackConcurrency,
         recordingTransport: values.recordingTransport,
         allowRtspPlaybackExtension: values.allowRtspPlaybackExtension,
@@ -415,7 +418,7 @@ const SettingsForm = ({ appConfig }: { appConfig: AppConfig }) => {
           <Card>
             <CardHeader>
               <CardTitle>录制</CardTitle>
-              <CardDescription>并发、封装方式与录制日志。</CardDescription>
+              <CardDescription>并发、封装方式、失败重试与录制日志。</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="grid gap-4 md:grid-cols-2">
@@ -484,6 +487,24 @@ const SettingsForm = ({ appConfig }: { appConfig: AppConfig }) => {
                   )}
                 />
               </div>
+              <FormField
+                control={form.control}
+                name="maxAutoRetries"
+                render={({ field }) => (
+                  <FormItem className="rounded-lg border p-3">
+                    <div className="flex items-center justify-between gap-4">
+                      <FormLabel>录制失败后最多自动重试次数（0–5）</FormLabel>
+                      <FormControl>
+                        <Input className="w-20 shrink-0" type="number" min={0} max={5} step={1} required {...field} />
+                      </FormControl>
+                    </div>
+                    <FormDescription>
+                      默认 0 次（关闭）。每次失败后依次等待 10、30、60、120、300 秒再重试，每次另写新文件，保留原录像。修改仅影响之后的失败，不会取消已安排的重试。
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
               <FormField
                 control={form.control}
                 name="preferRtspLiveRecording"

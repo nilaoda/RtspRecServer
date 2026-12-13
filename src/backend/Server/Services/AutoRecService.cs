@@ -168,7 +168,8 @@ public sealed class AutoRecService
         var existingByKey = tasks
             .Where(task => task.AutoRecRuleId == rule.Id && !string.IsNullOrWhiteSpace(task.AutoRecProgramId))
             .GroupBy(task => ProgramKey(task.AutoRecProgramId!, task.ChannelId), StringComparer.Ordinal)
-            .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
+            // 同一节目可能保留多次失败记录，改期和清理要作用于仍在等待或录制的那次。
+            .ToDictionary(group => group.Key, group => group.FirstOrDefault(task => activeTasks.ContainsKey(task.Id)) ?? group.First(), StringComparer.Ordinal);
         var suppressed = rule.SuppressedProgramKeys.ToHashSet(StringComparer.Ordinal);
 
         foreach (var binding in rule.Bindings)

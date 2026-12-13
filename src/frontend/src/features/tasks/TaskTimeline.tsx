@@ -6,9 +6,10 @@ import { useConflictPreview } from '../shared/useConflictPreview'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
-import type { RecordingTaskDto } from '../../types'
+import type { RecordingTaskDto, RecordingTaskRuntimeSnapshot } from '../../types'
 import { formatDateTime } from '../shared/format'
-import { normalizeStatus } from '../shared/recording-task'
+import { normalizeStatus, pendingLabel } from '../shared/recording-task'
+import { TaskRetryInfo } from '../shared/TaskRetry'
 import { timelineDay, timelineEntries } from './task-timeline'
 
 const taskName = (task: RecordingTaskDto) => task.displayName || task.taskName || `#${task.id}`
@@ -21,7 +22,12 @@ function taskTime(task: RecordingTaskDto, date: string) {
   return `${time(task.startTime)} – ${time(task.endTime)}`
 }
 
-function TaskLabel({ task, date, conflict }: { task: RecordingTaskDto; date?: string; conflict: boolean }) {
+function TaskLabel({ task, date, conflict, waiting }: {
+  task: RecordingTaskDto
+  date?: string
+  conflict: boolean
+  waiting: string | null
+}) {
   const recording = normalizeStatus(task.status) === 'Recording'
   return (
     <div className="min-w-0 px-3 py-2">
@@ -29,17 +35,19 @@ function TaskLabel({ task, date, conflict }: { task: RecordingTaskDto; date?: st
         {conflict && <TriangleAlert role="img" aria-label="涉及并发冲突" className="size-4 shrink-0 text-amber-600 dark:text-amber-400" />}
         <span className="truncate font-medium">{task.channelName || `频道 ${task.channelId}`}</span>
         <span className={cn('shrink-0 text-xs', recording ? 'text-emerald-600 dark:text-emerald-400' : 'text-muted-foreground')}>
-          {recording ? '录制中' : '待录'}
+          {recording ? '录制中' : waiting ?? '待录'}
         </span>
       </div>
       <div className="truncate text-xs text-muted-foreground">{taskName(task)}</div>
+      <TaskRetryInfo task={task} />
       {date && <div className="mt-1 text-xs tabular-nums">{taskTime(task, date)}</div>}
     </div>
   )
 }
 
-export default function TaskTimeline({ tasks, now, onDate }: {
+export default function TaskTimeline({ tasks, now, runtime, onDate }: {
   tasks: RecordingTaskDto[]
+  runtime: RecordingTaskRuntimeSnapshot | null
   now: Date
   onDate: (date: string) => void
 }) {
@@ -54,6 +62,10 @@ export default function TaskTimeline({ tasks, now, onDate }: {
   } : null)
   const conflicts = preview?.conflicts ?? []
   const conflictIds = new Set(conflicts.flatMap(interval => interval.taskIds))
+  const taskLabel = (task: RecordingTaskDto, date?: string) => (
+    <TaskLabel task={task} date={date} conflict={conflictIds.has(task.id)}
+      waiting={task.retryOfTaskId != null ? pendingLabel(task, runtime?.pendingReasons[task.id], now.getTime()) : null} />
+  )
   const detailLink = (id: number) => {
     const next = new URLSearchParams(params)
     next.set('task', String(id))
@@ -110,7 +122,7 @@ export default function TaskTimeline({ tasks, now, onDate }: {
           <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
             {catchups.map(task => (
               <Link key={task.id} to={detailLink(task.id)} className="min-w-0 rounded-md border bg-card hover:bg-muted">
-                <TaskLabel task={task} conflict={conflictIds.has(task.id)} date={day.date} />
+                {taskLabel(task, day.date)}
               </Link>
             ))}
           </div>
@@ -137,7 +149,7 @@ export default function TaskTimeline({ tasks, now, onDate }: {
             {byChannel.map(({ task, start, end }) => (
               <Link key={task.id} to={detailLink(task.id)} title={`#${task.id} · ${taskName(task)}`}
                 className="grid grid-cols-[14rem_minmax(0,1fr)] items-center hover:bg-muted/40 focus-visible:bg-muted">
-                <TaskLabel task={task} conflict={conflictIds.has(task.id)} />
+                {taskLabel(task)}
                 <div className="relative mr-5 h-9">
                   <div className={cn('absolute h-4 min-w-1 rounded-sm', normalizeStatus(task.status) === 'Recording'
                     ? 'bg-emerald-600' : 'bg-sky-500/60 ring-1 ring-inset ring-sky-600/50')}
@@ -160,7 +172,7 @@ export default function TaskTimeline({ tasks, now, onDate }: {
             <div key={task.id}>
               {first && <h3 className="bg-muted/40 px-3 py-1 text-xs font-medium text-muted-foreground">{hour}:00</h3>}
               <Link className="flex items-center justify-between border-b pr-3 hover:bg-muted" to={detailLink(task.id)}>
-                <TaskLabel task={task} conflict={conflictIds.has(task.id)} date={day.date} />
+                {taskLabel(task, day.date)}
                 <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
               </Link>
             </div>

@@ -7,12 +7,35 @@ const statusKeys: RecordingStatusKey[] = ['Pending', 'Recording', 'Completed', '
 export const normalizeStatus = (status: RecordingStatus): RecordingStatusKey =>
   typeof status === 'number' ? statusKeys[status] ?? 'Pending' : statusKeys.includes(status) ? status : 'Pending'
 
+export const isAutoRetry = (task: RecordingTaskDto) => (task.autoRetryAttempt ?? 0) > 0
+
+export const retryRootId = (task: RecordingTaskDto) => task.retryRootTaskId ?? task.retryOfTaskId ?? task.id
+
+export function activeRetriesByRoot(tasks: RecordingTaskDto[]) {
+  const retries = new Map<number, RecordingTaskDto>()
+  for (const task of tasks) {
+    if (task.retryOfTaskId == null && task.retryRootTaskId == null) continue
+    const status = normalizeStatus(task.status)
+    if (status === 'Pending' || status === 'Recording') retries.set(retryRootId(task), task)
+  }
+  return retries
+}
+
 export const waitReasonLabel: Record<TaskWaitReason, string> = {
+  retryBackoff: '等待重试',
   scheduled: '未到开始时间',
   catchup: '等待回看片段生成',
   sourceLimit: '等待收流名额',
   writerLimit: '等待写盘名额',
   dispatch: '等待调度',
+}
+
+export function pendingLabel(task: RecordingTaskDto, reason: TaskWaitReason | undefined, now: number) {
+  const notBefore = Date.parse(task.retryNotBefore ?? '')
+  if (notBefore > now) return `${Math.ceil((notBefore - now) / 1000)} 秒后重试`
+  // 运行快照可能比校时后的倒计时晚一拍，截止后不再显示退避。
+  if (notBefore <= now && (!reason || reason === 'retryBackoff')) return waitReasonLabel.dispatch
+  return reason ? waitReasonLabel[reason] : null
 }
 
 export const getRecordedDurationMs = (task: RecordingTaskDto, now: number, startedAt: number, finishedAt: number) => {

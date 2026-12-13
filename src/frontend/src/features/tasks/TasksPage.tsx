@@ -8,7 +8,11 @@ import { useNow, useNowGetter } from '../shared/now-context'
 import { extendLiveTasks, getTaskLog, retryTask } from '../../services/api'
 import type { RecordingTaskDto, RecordingTaskRuntimeSnapshot } from '../../types'
 import { formatBytes, formatDateTime } from '../shared/format'
-import { getRecordedDurationMs, normalizeStatus, waitReasonLabel, type RecordingStatusKey } from '../shared/recording-task'
+import {
+  activeRetriesByRoot, getRecordedDurationMs, isAutoRetry, normalizeStatus, pendingLabel, retryRootId,
+  type RecordingStatusKey,
+} from '../shared/recording-task'
+import { CancelTaskDialog, TaskRetryInfo } from '../shared/TaskRetry'
 import { useRecordingRuntime } from '../shared/useRecordingRuntime'
 import { ConflictWarning } from '../shared/ConflictWarning'
 import { ChannelProtocolBadge } from '@/components/channel-protocol-badge'
@@ -124,7 +128,7 @@ const PAGE_SIZE = 20
 const taskColumns: readonly TableColumnWidth[] = [
   { id: 'selection', width: 36 },
   { id: 'id', label: 'ID', width: 52 },
-  { id: 'status', label: '状态', width: 80 },
+  { id: 'status', label: '状态', width: 96 },
   { id: 'displayName', label: '任务名称', width: 124, grow: true, resize: { min: 88, max: 600 } },
   { id: 'channel', label: '频道', hideable: true, width: 136, grow: true, resize: { min: 96, max: 480 } },
   { id: 'time', label: '时间', hideable: true, width: 144, resize: { min: 136, max: 320 } },
@@ -169,22 +173,28 @@ type TaskDisplay = {
   canEditTaskTime: boolean
   canFollowAutoRec: boolean
   canRetry: boolean
+  activeRetry?: RecordingTaskDto
 }
 
-const getTaskDisplay = (task: RecordingTaskDto, nowMs: number): TaskDisplay => {
+const getTaskDisplay = (task: RecordingTaskDto, nowMs: number, retries: Map<number, RecordingTaskDto>): TaskDisplay => {
   const normalizedStatus = normalizeStatus(task.status)
+  const retryable = normalizedStatus === 'Failed' || normalizedStatus === 'Stopped'
+  const activeRetry = retryable ? retries.get(retryRootId(task)) : undefined
   const start = parseTaskTime(task.startTime)
   const end = parseTaskTime(task.endTime)
   const startedAt = parseTaskTime(task.startedAt)
   const finishedAt = parseTaskTime(task.finishedAt)
   // 显示开始时间与计划时长必须使用同一个时间基准：
   // - 普通直播已实际开始：用 startedAt
-  // - 普通直播已过预约开始但还没开始：用当前时间（实际会立即开录剩余部分）
+  // - 待启动的普通直播：不早于当前时间、预约时间和重试允许时间
   // - 回看及其余任务：用预约开始时间
   let displayStart = start
   if (task.isLive && !task.isLookback) {
     if (Number.isFinite(startedAt)) displayStart = startedAt
-    else if (normalizedStatus === 'Pending') displayStart = Math.max(start, nowMs)
+    else if (normalizedStatus === 'Pending') {
+      const notBefore = Date.parse(task.retryNotBefore ?? '')
+      displayStart = Math.max(start, nowMs, Number.isFinite(notBefore) ? notBefore : nowMs)
+    }
   }
   // 统一按秒截断，和 formatDateTime/formatDuration 的显示精度保持一致
   const toWholeSecond = (value: number) => Math.floor(value / 1000) * 1000
@@ -221,7 +231,8 @@ const getTaskDisplay = (task: RecordingTaskDto, nowMs: number): TaskDisplay => {
     canEditEndTime: canEditTaskEndTime(normalizedStatus, task.isHls, task.isLive),
     canEditTaskTime: canEditTaskTime(normalizedStatus),
     canFollowAutoRec: task.autoRecRuleId != null && task.autoRecOverride === true && normalizedStatus === 'Pending',
-    canRetry: normalizedStatus === 'Failed' || normalizedStatus === 'Stopped',
+    canRetry: retryable && !activeRetry,
+    activeRetry,
   }
 }
 
@@ -259,6 +270,7 @@ const TaskStatusDetail = ({ task, status, runtime, onViewFailure }: {
   runtime: RecordingTaskRuntimeSnapshot | null
   onViewFailure: (task: RecordingTaskDto) => void
 }) => {
+  const now = useNow()
   if (status === 'Failed' && task.errorMessage) {
     return (
       <Button variant="link" className="mt-1 h-auto px-0 py-0 text-xs" onClick={() => onViewFailure(task)}>
@@ -269,7 +281,7 @@ const TaskStatusDetail = ({ task, status, runtime, onViewFailure }: {
 
   const reason = runtime?.pendingReasons[task.id]
   const sharedCount = runtime?.sharedTaskCounts[task.id] ?? 0
-  const detail = status === 'Pending' && reason ? waitReasonLabel[reason]
+  const detail = status === 'Pending' ? pendingLabel(task, reason, now.getTime())
     : status === 'Recording' && sharedCount > 1 ? `共享收流 · ${sharedCount} 个任务` : null
   return detail && <div className="mt-1 text-xs text-muted-foreground">{detail}</div>
 }
@@ -312,6 +324,8 @@ const TasksPage = () => {
   const [rescheduleTask, setRescheduleTask] = useState<RecordingTaskDto | null>(null)
   const [retryTarget, setRetryTarget] = useState<RecordingTaskDto | null>(null)
   const [retrySubmitting, setRetrySubmitting] = useState(false)
+  const retries = useMemo(() => activeRetriesByRoot(tasks), [tasks])
+  const existingRetry = retryTarget && retries.get(retryRootId(retryTarget))
   const [tsDialogTaskId, setTsDialogTaskId] = useState<number | null>(null)
   const [infoModal, setInfoModal] = useState<{ title: string; content: string; wrap?: boolean } | null>(null)
   const [infoTaskId, setInfoTaskId] = useState<number | null>(null)
@@ -479,13 +493,20 @@ const TasksPage = () => {
 
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState<{ isOpen: boolean; taskId: number | null }>({ isOpen: false, taskId: null })
   const [stopConfirmOpen, setStopConfirmOpen] = useState<{ isOpen: boolean; taskId: number | null }>({ isOpen: false, taskId: null })
-  const [cancelConfirmOpen, setCancelConfirmOpen] = useState<{ isOpen: boolean; taskId: number | null }>({ isOpen: false, taskId: null })
+  const [cancelTarget, setCancelTarget] = useState<RecordingTaskDto | null>(null)
   const [taskEditor, setTaskEditor] = useState<TaskEditorSession | null>(null)
   const timeEditor = taskEditor?.mode === 'time' ? taskEditor : null
   const endEditor = taskEditor?.mode === 'end' ? taskEditor : null
   const endEditTask = endEditor ? tasks.find((task) => task.id === endEditor.original.id) ?? endEditor.original : undefined
   const fixedRtspEnd = endEditTask && normalizeStatus(endEditTask.status) === 'Recording' &&
     endEditTask.canExtendRtspPlayback === false
+
+  useEffect(() => {
+    if (rescheduleTask && retries.has(retryRootId(rescheduleTask))) {
+      setRescheduleTask(null)
+      toast.info('已有同一录制的重试任务，已取消重新安排')
+    }
+  }, [rescheduleTask, retries])
 
   const openRetry = (task: RecordingTaskDto) => {
     if (task.isLive && !task.isLookback && parseTaskTime(task.endTime) <= now.getTime()) {
@@ -501,7 +522,7 @@ const TasksPage = () => {
   }
 
   const confirmRetry = async () => {
-    if (!retryTarget || retrySubmitting) return
+    if (!retryTarget || retrySubmitting || existingRetry) return
     if (retryTarget.isLive && !retryTarget.isLookback && parseTaskTime(retryTarget.endTime) <= now.getTime()) {
       openRetry(retryTarget)
       return
@@ -522,7 +543,8 @@ const TasksPage = () => {
       setSearchParams({ task: String(task.id) })
       void reloadTasks()
     } catch {
-      // 请求层会提示失败原因，保留弹窗供用户继续操作。
+      // 另一客户端可能已创建同链重试，请求层会提示失败原因。
+      void reloadTasks()
     } finally {
       setRetrySubmitting(false)
     }
@@ -737,7 +759,9 @@ const TasksPage = () => {
               {canFollowAutoRec && <DropdownMenuItem onSelect={() => void onFollowAutoRec(task)}>恢复跟随节目表</DropdownMenuItem>}
               {canEditEndTime && <DropdownMenuItem onSelect={() => openEndTimeEditor(task)}>修改结束时间</DropdownMenuItem>}
               {normalizedStatus === 'Pending' && (
-                <DropdownMenuItem onSelect={() => setCancelConfirmOpen({ isOpen: true, taskId: task.id })}>取消任务</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setCancelTarget(task)}>
+                  {isAutoRetry(task) ? '取消自动重试' : '取消任务'}
+                </DropdownMenuItem>
               )}
               {normalizedStatus === 'Completed' && !task.isSkipped && (
                 <DropdownMenuItem onSelect={() => openTaskCopy(task)}>使用相同参数新建任务</DropdownMenuItem>
@@ -878,7 +902,7 @@ const TasksPage = () => {
                 </div>
               )}
               {showTimeline ? (
-                <TaskTimeline tasks={visibleTasks} now={now} onDate={date => updateFilter('date', date)} />
+                <TaskTimeline tasks={visibleTasks} now={now} runtime={runtime} onDate={date => updateFilter('date', date)} />
               ) : <>
               <div className={cn('flex flex-wrap items-center justify-between gap-2 border-b bg-muted/20 px-4 py-2',
                 !selectedCount && (pagedTasks.length ? 'lg:hidden' : 'hidden'))}>
@@ -1004,7 +1028,8 @@ const TasksPage = () => {
                                 canEditTaskTime,
                                 canFollowAutoRec,
                                 canRetry,
-                            } = getTaskDisplay(task, now.getTime())
+                                activeRetry,
+                            } = getTaskDisplay(task, now.getTime(), retries)
                             const channel = channels.find((item) => item.id === task.channelId)
                             const autoRecRule = autoRecRules.find((rule) => rule.id === task.autoRecRuleId)
                             const selected = selectedTaskIds.has(task.id)
@@ -1029,6 +1054,7 @@ const TasksPage = () => {
                                         <div className="font-medium truncate max-w-full" title={task.displayName || '--'}>
                                             {task.displayName || '--'}
                                         </div>
+                                        <TaskRetryInfo task={task} linkParent activeRetry={activeRetry} />
                                         {task.autoRecRuleId != null && (
                                             <div className="mt-1 flex flex-wrap gap-1">
                                                 <Badge variant="outline" className="gap-1 px-1 py-0 text-[10px]">
@@ -1241,14 +1267,14 @@ const TasksPage = () => {
                                                                 variant="ghost"
                                                                 size="icon"
                                                                 className="h-8 w-8 text-destructive hover:text-destructive hover:bg-destructive/10"
-                                                                onClick={() => setCancelConfirmOpen({ isOpen: true, taskId: task.id })}
+                                                                onClick={() => setCancelTarget(task)}
                                                             >
                                                                 <Ban className="h-4 w-4" />
-                                                                <span className="sr-only">Cancel</span>
+                                                                <span className="sr-only">{isAutoRetry(task) ? '取消自动重试' : '取消任务'}</span>
                                                             </Button>
                                                         </TooltipTrigger>
                                                         <TooltipContent>
-                                                            <p>取消任务</p>
+                                                            <p>{isAutoRetry(task) ? '取消自动重试' : '取消任务'}</p>
                                                         </TooltipContent>
                                                     </Tooltip>
                                                 </TooltipProvider>
@@ -1358,7 +1384,7 @@ const TasksPage = () => {
             ) : (
               <div className="divide-y">
                 {pagedTasks.map((task) => {
-                  const display = getTaskDisplay(task, now.getTime())
+                  const display = getTaskDisplay(task, now.getTime(), retries)
                   const normalizedStatus = display.normalizedStatus
                   const channel = channels.find((item) => item.id === task.channelId)
                   const autoRecRule = autoRecRules.find((rule) => rule.id === task.autoRecRuleId)
@@ -1367,6 +1393,7 @@ const TasksPage = () => {
                   const end = formatDateTime(new Date(task.endTime))
                   const untilStart = display.start - now.getTime()
                   const reason = runtime?.pendingReasons[task.id]
+                  const showStartCountdown = untilStart > 0 && !isAutoRetry(task) && (!reason || reason === 'scheduled')
                   return (
                     <div key={task.id} className={cn('space-y-1 p-3 text-xs', selected && 'bg-primary/5')}>
                       <div className="flex items-center gap-2">
@@ -1385,6 +1412,7 @@ const TasksPage = () => {
                           <span className="truncate">自动 · {autoRecRule?.name ?? task.autoRecRuleId}{task.autoRecOverride && ' · 已手动调整'}</span>
                         )}
                       </div>
+                      <TaskRetryInfo task={task} linkParent activeRetry={display.activeRetry} />
                       <div className="tabular-nums text-muted-foreground" title={`${start} – ${end}`}>
                         {start.slice(0, 16)} – {start.slice(0, 10) === end.slice(0, 10) ? end.slice(11, 16) : end.slice(0, 16)}
                       </div>
@@ -1404,7 +1432,9 @@ const TasksPage = () => {
                         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 tabular-nums">
                           {normalizedStatus === 'Pending' ? (
                             <>
-                              <span>{untilStart > 0 ? `${formatDuration(untilStart)} 后开始` : waitReasonLabel[reason ?? 'dispatch']}</span>
+                              <span>{showStartCountdown
+                                ? `${formatDuration(untilStart)} 后开始`
+                                : pendingLabel(task, reason ?? 'dispatch', now.getTime())}</span>
                               <span className="text-muted-foreground">预计 {formatDuration(display.plannedDuration)}</span>
                             </>
                           ) : (
@@ -1561,41 +1591,22 @@ const TasksPage = () => {
         </AlertDialogContent>
       </AlertDialog>
 
-      <AlertDialog open={cancelConfirmOpen.isOpen} onOpenChange={(open) => !open && setCancelConfirmOpen({ isOpen: false, taskId: null })}>
-        <AlertDialogContent>
-            <AlertDialogHeader>
-                <AlertDialogTitle>确认取消任务？</AlertDialogTitle>
-                <AlertDialogDescription>
-                    此操作将取消排队中的任务。
-                </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-                <AlertDialogCancel>取消</AlertDialogCancel>
-                <AlertDialogAction
-                    onClick={() => {
-                        if (cancelConfirmOpen.taskId) deleteTask(cancelConfirmOpen.taskId)
-                        setCancelConfirmOpen({ isOpen: false, taskId: null })
-                    }}
-                    className="bg-destructive hover:bg-destructive/90"
-                >
-                    取消任务
-                </AlertDialogAction>
-            </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {cancelTarget && <CancelTaskDialog task={cancelTarget} onClose={() => setCancelTarget(null)} />}
 
       <AlertDialog open={retryTarget !== null} onOpenChange={(open) => { if (!open && !retrySubmitting) setRetryTarget(null) }}>
         <AlertDialogContent>
             <AlertDialogHeader>
                 <AlertDialogTitle>确认重试任务？</AlertDialogTitle>
                 <AlertDialogDescription>
-                    将按原时间段创建一个新任务，原任务记录和录像会保留。
+                    {existingRetry
+                      ? `已有重试任务 #${existingRetry.id} 在等待或录制，无需重复创建。`
+                      : '将按原时间段创建新任务并另写新文件，保留原任务记录和录像。'}
                 </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
                 <AlertDialogCancel disabled={retrySubmitting}>取消</AlertDialogCancel>
                 <AlertDialogAction
-                    disabled={retrySubmitting}
+                    disabled={retrySubmitting || Boolean(existingRetry)}
                     onClick={(event) => {
                       event.preventDefault()
                       void confirmRetry()

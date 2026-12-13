@@ -530,6 +530,19 @@ try
         }
     });
 
+    app.MapPost("/api/tasks/{id:long}/cancel-retry", async (RecordingManager manager, long id) =>
+    {
+        try
+        {
+            var cancelled = await manager.CancelAutoRetryAsync(id);
+            return cancelled is null ? Results.NotFound(ApiResponse.Create("任务不存在")) : Results.Ok(ToDto(cancelled));
+        }
+        catch (RecordingTaskStateConflictException ex)
+        {
+            return Results.Conflict(ApiResponse.Create(ex.Message));
+        }
+    });
+
     app.MapPost("/api/tasks/{id:long}/skip-once", async (RecordingManager manager, long id, CancellationToken cancellationToken) =>
     {
         try

@@ -142,6 +142,12 @@ public sealed class ConfigurationService
                 throw new InvalidOperationException("最大同时写盘任务数不能小于 0");
             }
 
+            var maxAutoRetries = request.MaxAutoRetries ?? current.MaxAutoRetries;
+            if (maxAutoRetries is < 0 or > 5)
+            {
+                throw new InvalidOperationException("最大自动重试次数必须在 0-5 之间");
+            }
+
             var hlsPlaybackConcurrency = request.HlsPlaybackConcurrency ?? current.HlsPlaybackConcurrency;
             if (hlsPlaybackConcurrency is < 1 or > 8)
             {
@@ -212,6 +218,7 @@ public sealed class ConfigurationService
                 Password = password,
                 MaxRecordingTasks = maxRecordingTasks,
                 MaxRecordingWriters = maxRecordingWriters,
+                MaxAutoRetries = maxAutoRetries,
                 HlsPlaybackConcurrency = hlsPlaybackConcurrency,
                 RecordingTransport = transport,
                 AllowRtspPlaybackExtension = request.AllowRtspPlaybackExtension ?? current.AllowRtspPlaybackExtension,
@@ -250,6 +257,7 @@ public sealed class ConfigurationService
             HasPassword = !string.IsNullOrEmpty(config.Password),
             MaxRecordingTasks = config.MaxRecordingTasks,
             MaxRecordingWriters = config.MaxRecordingWriters,
+            MaxAutoRetries = config.MaxAutoRetries,
             HlsPlaybackConcurrency = config.HlsPlaybackConcurrency,
             RecordingTransport = config.RecordingTransport,
             AllowRtspPlaybackExtension = config.AllowRtspPlaybackExtension,
@@ -739,6 +747,10 @@ public sealed class ConfigurationService
         if (config.MaxRecordingWriters < 0)
         {
             config = config with { MaxRecordingWriters = 0 };
+        }
+        if (config.MaxAutoRetries is < 0 or > 5)
+        {
+            config = config with { MaxAutoRetries = 0 };
         }
         if (config.HlsPlaybackConcurrency is < 1 or > 8)
         {

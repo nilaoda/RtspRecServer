@@ -106,8 +106,10 @@ public class AutoRecServiceTests : IDisposable
         Assert.Equal(first.Id, task.AutoRecRuleId);
     }
 
-    [Fact]
-    public async Task Scan_FollowsEpgTimeChangeUntilUserOverrides()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Scan_FollowsEpgTimeChangeUntilUserOverrides(bool retrying)
     {
         var now = DateTimeOffset.UtcNow;
         var programStart = now.AddHours(1);
@@ -124,6 +126,11 @@ public class AutoRecServiceTests : IDisposable
 
         await _service.ScanAndSyncAsync(now, CancellationToken.None);
         var task = Assert.Single(_manager.GetAllTasks());
+        if (retrying)
+        {
+            _taskStore.TryUpdate(task.Id, current => current with { Status = RecordingStatus.Failed });
+            task = _taskStore.Add(task with { RetryOfTaskId = task.Id, AutoRetryAttempt = 1, RetryNotBefore = now.AddSeconds(10) });
+        }
 
         _epg.SetPrograms("epg1", "新闻联播", programStart.AddMinutes(30), programStart.AddMinutes(90));
         await _service.ScanAndSyncAsync(now, CancellationToken.None);

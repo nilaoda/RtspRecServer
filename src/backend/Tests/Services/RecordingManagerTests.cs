@@ -1052,6 +1052,115 @@ public class RecordingManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task AutoRetry_RtspLiveKeepsModeAndWritesNewFilesUntilLimit()
+    {
+        var directory = Directory.CreateTempSubdirectory("rtsp-auto-retry-");
+        try
+        {
+            var config = new ConfigurationService(directory.FullName);
+            config.UpdateAppConfig(new AppConfigUpdateRequest
+            {
+                RecordPath = directory.FullName, MaxAutoRetries = 1, WriteRecordingLog = true
+            });
+            var channel = config.AddChannel(new ChannelConfig { Name = "直播", Url = "rtsp://host/live" });
+            var manager = CreateManager(config, new FileWritingRecordingService());
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var now = DateTimeOffset.UtcNow;
+            var original = _store.Add(new RecordingTask
+            {
+                TaskName = "断流", ChannelId = channel.Id, ChannelSourceKey = channel.SourceKey,
+                Url = channel.Url, RtspSourceUrl = channel.Url, IsLive = true, PreferRtspLiveRecording = true,
+                StartTime = now, EndTime = now.AddMinutes(5), TimerId = 7, TimerWindowStart = now
+            });
+            Assert.True(await manager.TryStartTaskAsync(original, deadline.Token));
+            await WaitForConditionAsync(() => !manager.IsActive(original.Id), deadline.Token);
+            var failed = _store.GetById(original.Id)!;
+            var originalLog = Path.ChangeExtension(failed.FilePath!, ".log");
+            var logBytes = await File.ReadAllBytesAsync(originalLog, deadline.Token);
+            Assert.Equal(RecordingStatus.Failed, failed.Status);
+            Assert.Equal(1, failed.BytesWritten);
+            var retry = Assert.Single(manager.GetPendingTasks());
+            Assert.Equal(original.Id, retry.RetryOfTaskId);
+            Assert.Equal(original.Id, retry.RetryRootTaskId);
+            Assert.Equal(original.TimerWindowStart, retry.TimerWindowStart);
+            Assert.Equal(failed.FinishedAt!.Value.AddSeconds(10), retry.RetryNotBefore);
+            Assert.Equal(1, retry.AutoRetryAttempt);
+            Assert.Null(retry.FilePath);
+            Assert.Equal(0, retry.BytesWritten);
+            Assert.False(await manager.TryStartTaskAsync(retry, deadline.Token));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => manager.RetryTaskAsync(original.Id, deadline.Token));
+            var until = retry.RetryNotBefore!.Value;
+            var preview = manager.PreviewConflicts(new() { From = now, Until = until }, now);
+            Assert.Equal(0, preview.PeakWriters);
+            Assert.True((await manager.PreparePendingRtspTaskAsync(retry.Id, until, deadline.Token))!.IsLive);
+
+            // 跳过真实退避，不改变原节目时段。
+            var ready = _store.TryUpdate(retry.Id, task => task with { RetryNotBefore = now })!;
+            Assert.True(await manager.TryStartTaskAsync(ready, deadline.Token));
+            await WaitForConditionAsync(() => !manager.IsActive(ready.Id), deadline.Token);
+            var second = _store.GetById(ready.Id)!;
+            Assert.Equal(RecordingStatus.Failed, second.Status);
+            Assert.Equal(Path.Combine(directory.FullName, "断流_2.ts"), second.FilePath);
+            Assert.True(File.Exists(Path.ChangeExtension(second.FilePath, ".log")));
+            Assert.Equal(new byte[] { 0x47 }, await File.ReadAllBytesAsync(failed.FilePath!, deadline.Token));
+            Assert.Equal(logBytes, await File.ReadAllBytesAsync(originalLog, deadline.Token));
+            Assert.Equal(failed, _store.GetById(original.Id));
+            Assert.Empty(manager.GetPendingTasks());
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task AutoRetry_PlaybackRequiresTransientFailureAndNoStopRequest(bool transient, bool stop)
+    {
+        var directory = Directory.CreateTempSubdirectory("rtsp-retry-playback-");
+        try
+        {
+            var config = new ConfigurationService(directory.FullName);
+            config.UpdateAppConfig(new AppConfigUpdateRequest { RecordPath = directory.FullName, MaxAutoRetries = 2 });
+            var channel = config.AddChannel(new ChannelConfig { Name = "回看", Url = "http://host/live.m3u8" });
+            var service = new ControlledCompletionRecordingService();
+            var manager = CreateManager(config, service);
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var original = await manager.CreateTaskAsync(new RecordingTaskCreateRequest
+            {
+                ChannelId = channel.Id, IsLookback = true,
+                StartTime = DateTimeOffset.UtcNow.AddHours(-2), EndTime = DateTimeOffset.UtcNow.AddHours(-1)
+            }, deadline.Token);
+            Assert.True(await manager.TryStartTaskAsync(original, deadline.Token));
+            await service.Started.Task.WaitAsync(deadline.Token);
+            var stopping = stop ? manager.StopTaskAsync(original.Id, deadline.Token) : Task.CompletedTask;
+            service.Result.SetResult(new RecordingResult { ErrorMessage = "失败", RetryableSourceFailure = transient });
+            await stopping;
+            await WaitForConditionAsync(() => !manager.IsActive(original.Id), deadline.Token);
+            if (stop || !transient)
+            {
+                Assert.Empty(manager.GetPendingTasks());
+                return;
+            }
+
+            var retry = Assert.Single(manager.GetPendingTasks());
+            Assert.Equal(original.Url, retry.Url);
+            Assert.Equal(original.StartTime, retry.StartTime);
+            Assert.Equal(original.EndTime, retry.EndTime);
+            Assert.Equal(RecordingStatus.Stopped, (await manager.CancelAutoRetryAsync(retry.Id))!.Status);
+            await Assert.ThrowsAsync<RecordingTaskStateConflictException>(() => manager.CancelAutoRetryAsync(retry.Id));
+            Assert.False(await manager.TryStartTaskAsync(retry, deadline.Token));
+            Assert.Empty(manager.GetPendingTasks());
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task UpdateTaskEndTime_RejectsExtensionAfterCompletionDecision()
     {
         var directory = Directory.CreateTempSubdirectory("rtsp-finalize-race-");

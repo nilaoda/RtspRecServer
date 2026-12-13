@@ -397,6 +397,11 @@ public sealed partial class RecordingManager
                 {
                     throw new InvalidOperationException("仅可重试已结束的失败或停止任务，请等待录制收尾完成");
                 }
+                if (HasActiveRetry(original))
+                {
+                    throw new InvalidOperationException("该任务已有排队或录制中的重试");
+                }
+                prepared = prepared with { RetryOfTaskId = original.Id, RetryRootTaskId = original.RetryRootTaskId ?? original.Id };
                 if (original.IsLookback != request.IsLookback)
                 {
                     throw new InvalidOperationException("原任务的回看状态已变化，请重新重试");
@@ -498,20 +503,34 @@ public sealed partial class RecordingManager
     /// </summary>
     public int RemovePendingTasksByTimer(long timerId)
     {
-        var removed = 0;
-        foreach (var task in _taskStore.GetPending().Where(t => t.TimerId == timerId))
-        {
-            if (DeleteTask(task.Id))
-            {
-                removed++;
-            }
-        }
+        var removed = RemovePendingByRule(t => t.TimerId == timerId);
 
         if (removed > 0)
         {
             _logger.LogInformation("已清理定时规则 {TimerId} 预生成的 {Count} 个待录任务", timerId, removed);
         }
         return removed;
+    }
+
+    private int RemovePendingByRule(Func<RecordingTask, bool> matches)
+    {
+        lock (_taskTransitionLock)
+        {
+            var removed = 0;
+            foreach (var task in _taskStore.GetActive().Tasks.Where(matches))
+            {
+                if (task.Status == RecordingStatus.Pending && _taskStore.Remove(task.Id))
+                {
+                    removed++;
+                }
+                else if (_activeSessions.TryGetValue(task.Id, out var session))
+                {
+                    // 规则删除或重建不打断当前录制，但失败后不能再按旧规则生成任务。
+                    session.SuppressAutoRetry = true;
+                }
+            }
+            return removed;
+        }
     }
 
     public async Task<bool> StopTaskAsync(long id, CancellationToken cancellationToken)
@@ -701,7 +720,9 @@ public sealed partial class RecordingManager
     }
 
     private static bool IsPendingRtspLive(RecordingTask task, DateTimeOffset now) =>
-        task.PreferRtspLiveRecording == true && !task.IsLookback && task.StartTime >= now;
+        task.AutoRetryAttempt > 0
+            ? task.IsLive
+            : task.PreferRtspLiveRecording == true && !task.IsLookback && task.StartTime >= now;
 
     private RecordingTask RebuildPendingRtspTask(RecordingTask task, DateTimeOffset now)
     {
@@ -837,14 +858,7 @@ public sealed partial class RecordingManager
     /// <summary>删除规则下尚未开始、且未被用户手动调整的自动任务。</summary>
     public int RemovePendingAutoRecTasksByRule(long ruleId)
     {
-        var removed = 0;
-        foreach (var task in _taskStore.GetPending().Where(t => t.AutoRecRuleId == ruleId && !t.AutoRecOverride))
-        {
-            if (DeleteTask(task.Id))
-            {
-                removed++;
-            }
-        }
+        var removed = RemovePendingByRule(t => t.AutoRecRuleId == ruleId && !t.AutoRecOverride);
 
         if (removed > 0)
         {
@@ -1097,7 +1111,7 @@ public sealed partial class RecordingManager
     }
 
     private static bool NeedsRtspFallback(RecordingTask task, DateTimeOffset now) =>
-        task is { Status: RecordingStatus.Pending, IsLive: true, RtspSourceUrl: not null } &&
+        task is { Status: RecordingStatus.Pending, IsLive: true, RtspSourceUrl: not null, AutoRetryAttempt: 0 } &&
         now > task.StartTime.AddSeconds(1);
 
     internal async Task<RecordingTask?> PreparePendingRtspTaskAsync(long id, DateTimeOffset now, CancellationToken cancellationToken)
@@ -1131,8 +1145,8 @@ public sealed partial class RecordingManager
         }
         config ??= _configurationService.GetAppConfig();
         RecordingTask? started = null;
-        RecordingTask? unsupportedLookbackFailure = null;
-        RecordingTask? previousForUnsupportedLookback = null;
+        RecordingTask? startFailure = null;
+        RecordingTask? previousForStartFailure = null;
         RecordingSession? session = null;
         string? outputPath = null;
         LiveRecordingSourceKey? sourceKey = null;
@@ -1165,16 +1179,25 @@ public sealed partial class RecordingManager
                 return false;
             }
 
+            var now = DateTimeOffset.UtcNow;
+            if (currentTask.AutoRetryAttempt > 0 &&
+                (GetTimeWaitReason(currentTask, now) is not null || (currentTask.IsLive && currentTask.EndTime <= now) ||
+                 (currentTask.RetryOfTaskId is { } parentId && IsActive(parentId))))
+            {
+                return false;
+            }
+
             DateTimeOffset startedAt = default;
             string? taskName = null;
-            if (!IsUnsupportedLookback(currentTask))
+            var unsupported = IsUnsupportedLookback(currentTask);
+            sourceKey = LiveRecordingSourceKey.FromTask(currentTask);
+            if (!unsupported && GetRecordingCapacity(config).GetWaitReason(sourceKey) is not null)
             {
-                sourceKey = LiveRecordingSourceKey.FromTask(currentTask);
-                if (GetRecordingCapacity(config).GetWaitReason(sourceKey) is not null)
-                {
-                    return false;
-                }
-
+                return false;
+            }
+            var sourceChanged = currentTask.AutoRetryAttempt > 0 && !HasOriginalSource(currentTask);
+            if (!unsupported && !sourceChanged)
+            {
                 startedAt = DateTimeOffset.UtcNow;
                 // 直播任务可能在预约时间之后才真正启动，文件名按实际启动时间生成。
                 taskName = currentTask.TaskName;
@@ -1206,10 +1229,15 @@ public sealed partial class RecordingManager
                 {
                     return null;
                 }
-                if (IsUnsupportedLookback(current))
+                if (unsupported || sourceChanged)
                 {
-                    previousForUnsupportedLookback = current;
-                    return FailUnsupportedLookback(current, DateTimeOffset.UtcNow);
+                    previousForStartFailure = current;
+                    return unsupported ? FailUnsupportedLookback(current, now) : current with
+                    {
+                        Status = RecordingStatus.Failed,
+                        ErrorMessage = "录制源已变化或无法核实，自动重试已终止",
+                        FinishedAt = now
+                    };
                 }
                 // 探测路径期间若任务发生变化，丢弃旧快照并等待下次调度。
                 if (!ReferenceEquals(current, currentTask) || taskName is null || outputPath is null)
@@ -1233,7 +1261,7 @@ public sealed partial class RecordingManager
 
             if (updated.Status == RecordingStatus.Failed)
             {
-                unsupportedLookbackFailure = updated;
+                startFailure = updated;
             }
             else
             {
@@ -1268,18 +1296,18 @@ public sealed partial class RecordingManager
             }
         }
 
-        if (unsupportedLookbackFailure is not null)
+        if (startFailure is not null)
         {
-            _errorLog.RecordTaskChange(previousForUnsupportedLookback, unsupportedLookbackFailure);
-            _logger.LogWarning("回看录制任务启动失败，任务ID: {TaskId}, 原因: {ErrorMessage}",
-                unsupportedLookbackFailure.Id, unsupportedLookbackFailure.ErrorMessage);
+            _errorLog.RecordTaskChange(previousForStartFailure, startFailure);
+            _logger.LogWarning("录制任务启动失败，任务ID: {TaskId}, 原因: {ErrorMessage}",
+                startFailure.Id, startFailure.ErrorMessage);
             try
             {
-                await _notifier.NotifyTaskUpdateAsync(ToDto(unsupportedLookbackFailure), CancellationToken.None);
+                await _notifier.NotifyTaskUpdateAsync(ToDto(startFailure), CancellationToken.None);
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "发送录制任务失败通知失败，任务ID: {TaskId}", unsupportedLookbackFailure.Id);
+                _logger.LogWarning(ex, "发送录制任务失败通知失败，任务ID: {TaskId}", startFailure.Id);
             }
             return false;
         }
@@ -1359,8 +1387,9 @@ public sealed partial class RecordingManager
                 var fileBytes = File.Exists(outputPath) ? new FileInfo(outputPath).Length : 0L;
                 var finalBytesWritten = Math.Max(result.BytesWritten, fileBytes);
                 var currentBitrate = session.GetCurrentBitrateKbps();
-                RecordingTask? previousForFinal = null;
-                RecordingTask? completed;
+                RecordingTask previousForFinal;
+                RecordingTask completed;
+                RecordingTask? retry;
                 RecordingStatus finalStatus;
                 string? finalErrorMessage;
 
@@ -1381,38 +1410,45 @@ public sealed partial class RecordingManager
                         finalErrorMessage = "到达计划结束时间，未录到数据";
                     }
 
-                    completed = _taskStore.TryUpdate(started.Id, current =>
+                    if (_taskStore.GetById(started.Id) is not { Status: RecordingStatus.Recording } current)
                     {
-                        previousForFinal = current;
-                        // RTSP 播放和回放允许自然 EOF；直播录制只有到达计划结束时间才算完成。
-                        if (finalStatus == RecordingStatus.Completed && current.IsLive && LiveSourceClassifier.IsRtsp(current.Url) &&
-                            !session.ScheduledStopRequested && finishedAt < current.EndTime)
+                        return;
+                    }
+                    previousForFinal = current;
+                    var retryable = result.RetryableSourceFailure;
+                    // RTSP 播放和回放允许自然 EOF；直播录制只有到达计划结束时间才算完成。
+                    if (finalStatus == RecordingStatus.Completed && current.IsLive && LiveSourceClassifier.IsRtsp(current.Url) &&
+                        !session.ScheduledStopRequested && finishedAt < current.EndTime)
+                    {
+                        finalStatus = RecordingStatus.Failed;
+                        retryable = true;
+                        finalErrorMessage = "RTSP 直播源提前断流，未到计划结束时间";
+                    }
+                    if (finalStatus == RecordingStatus.Completed && !current.IsLive && !current.IsHls)
+                    {
+                        var plannedDurationSeconds = (current.EndTime - current.StartTime).TotalSeconds;
+                        var actualPcrSeconds = finalPcrElapsedSeconds ?? 0;
+                        // 实际 PCR 比当前目标少超过一分钟时判定失败。
+                        if (plannedDurationSeconds > 60 && actualPcrSeconds < plannedDurationSeconds - 60)
                         {
                             finalStatus = RecordingStatus.Failed;
-                            finalErrorMessage = "RTSP 直播源提前断流，未到计划结束时间";
+                            finalErrorMessage = $"录制时长不足：预估 {plannedDurationSeconds:F1}s，实际 PCR {actualPcrSeconds:F1}s (差距 > 60s)";
                         }
-                        if (finalStatus == RecordingStatus.Completed && !current.IsLive && !current.IsHls)
-                        {
-                            var plannedDurationSeconds = (current.EndTime - current.StartTime).TotalSeconds;
-                            var actualPcrSeconds = finalPcrElapsedSeconds ?? 0;
-                            // 实际 PCR 比当前目标少超过一分钟时判定失败。
-                            if (plannedDurationSeconds > 60 && actualPcrSeconds < plannedDurationSeconds - 60)
-                            {
-                                finalStatus = RecordingStatus.Failed;
-                                finalErrorMessage = $"录制时长不足：预估 {plannedDurationSeconds:F1}s，实际 PCR {actualPcrSeconds:F1}s (差距 > 60s)";
-                            }
-                        }
+                    }
 
-                        return current with
-                        {
-                            Status = finalStatus,
-                            BytesWritten = finalBytesWritten,
-                            ErrorMessage = finalErrorMessage ?? (finalStatus == RecordingStatus.Failed ? "录制异常停止" : null),
-                            FinishedAt = finishedAt,
-                            PcrElapsedSeconds = finalPcrElapsedSeconds,
-                            TsCheck = result.TsCheck ?? current.TsCheck
-                        };
-                    });
+                    completed = current with
+                    {
+                        Status = finalStatus,
+                        BytesWritten = finalBytesWritten,
+                        ErrorMessage = finalErrorMessage ?? (finalStatus == RecordingStatus.Failed ? "录制异常停止" : null),
+                        FinishedAt = finishedAt,
+                        PcrElapsedSeconds = finalPcrElapsedSeconds,
+                        TsCheck = result.TsCheck ?? current.TsCheck
+                    };
+                    var plannedRetry = finalStatus == RecordingStatus.Failed && retryable
+                        ? PlanAutoRetry(completed, session, finishedAt)
+                        : null;
+                    retry = _taskStore.FinishRecording(completed, plannedRetry);
                 }
 
                 _logger.LogInformation("录制任务完成，任务ID: {TaskId}, 状态: {Status}, 写入字节数: {BytesWritten}",
@@ -1424,20 +1460,24 @@ public sealed partial class RecordingManager
                         started.Id, started.ChannelName, started.Url, outputPath, finalErrorMessage ?? "未知错误");
                 }
 
-                if (completed is not null)
-                {
-                    _errorLog.RecordTaskChange(previousForFinal, completed);
-                    await _notifier.NotifyTaskUpdateAsync(
-                        ToDto(completed) with { CurrentBitrateKbps = currentBitrate, PcrElapsedSeconds = finalPcrElapsedSeconds },
-                        CancellationToken.None);
-                }
-
                 recordingLog?.WriteFinal(
                     finalStatus,
                     finalBytesWritten,
                     finalPcrElapsedSeconds,
                     finalErrorMessage,
-                    completed?.TsCheck ?? result.TsCheck);
+                    completed.TsCheck);
+
+                _errorLog.RecordTaskChange(previousForFinal, completed);
+                await NotifyFinalTaskAsync(ToDto(completed) with { CurrentBitrateKbps = currentBitrate });
+                if (retry is not null)
+                {
+                    _logger.LogInformation("录制任务 {TaskId} 已安排第 {Attempt} 次自动重试，任务 {RetryId}，最早于 {RetryAt} 启动",
+                        completed.Id, retry.AutoRetryAttempt, retry.Id, retry.RetryNotBefore);
+                    if (_taskStore.GetById(retry.Id) is { Status: RecordingStatus.Pending } pending)
+                    {
+                        await NotifyFinalTaskAsync(ToDto(pending));
+                    }
+                }
             }
             catch (Exception ex)
             {
@@ -1451,6 +1491,10 @@ public sealed partial class RecordingManager
                 {
                     failed = _taskStore.TryUpdate(started.Id, current =>
                     {
+                        if (current.Status != RecordingStatus.Recording)
+                        {
+                            return null;
+                        }
                         previousForFailure = current;
                         return current with
                         {
@@ -1467,7 +1511,7 @@ public sealed partial class RecordingManager
                 if (failed is not null)
                 {
                     _errorLog.RecordTaskChange(previousForFailure, failed);
-                    await _notifier.NotifyTaskUpdateAsync(ToDto(failed) with { CurrentBitrateKbps = currentBitrate }, CancellationToken.None);
+                    await NotifyFinalTaskAsync(ToDto(failed) with { CurrentBitrateKbps = currentBitrate });
                 }
             }
             finally
@@ -1486,6 +1530,18 @@ public sealed partial class RecordingManager
 
         _logger.LogInformation("录制任务启动成功，任务ID: {TaskId}", started.Id);
         return true;
+    }
+
+    private async Task NotifyFinalTaskAsync(RecordingTaskDto task)
+    {
+        try
+        {
+            await _notifier.NotifyTaskUpdateAsync(task, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "发送录制任务收尾通知失败，任务ID: {TaskId}", task.Id);
+        }
     }
 
     public bool IsActive(long id)
@@ -1514,6 +1570,10 @@ public sealed partial class RecordingManager
 
     internal static string? GetTimeWaitReason(RecordingTask task, DateTimeOffset now)
     {
+        if (task.RetryNotBefore > now)
+        {
+            return "retryBackoff";
+        }
         if (now < task.StartTime)
         {
             return "scheduled";
@@ -1523,10 +1583,13 @@ public sealed partial class RecordingManager
     }
 
     // 近实时回放从节目开始后一分钟起录，给回放片段留出生成时间。
-    private static DateTimeOffset GetReadyTime(RecordingTask task) =>
-        !task.IsLive && task.StartTime >= task.CreatedAt.AddMinutes(-1)
+    private static DateTimeOffset GetReadyTime(RecordingTask task)
+    {
+        var ready = !task.IsLive && task.StartTime >= task.CreatedAt.AddMinutes(-1)
             ? task.StartTime.AddMinutes(1)
             : task.StartTime;
+        return task.RetryNotBefore is { } retryAt && retryAt > ready ? retryAt : ready;
+    }
 
     internal static bool? CanExtendRtspPlayback(RecordingTask task) =>
         !task.IsLive && !task.IsHls && LiveSourceClassifier.IsRtsp(task.Url)
@@ -1795,6 +1858,10 @@ public sealed partial class RecordingManager
             FinishedAt = task.FinishedAt,
             PcrElapsedSeconds = task.PcrElapsedSeconds,
             TsCheck = task.TsCheck,
+            RetryOfTaskId = task.RetryOfTaskId,
+            RetryRootTaskId = task.RetryRootTaskId,
+            AutoRetryAttempt = task.AutoRetryAttempt,
+            RetryNotBefore = task.RetryNotBefore,
             TimerId = task.TimerId,
             IsSkipped = task.IsSkipped,
             AutoRecRuleId = task.AutoRecRuleId,
@@ -1856,6 +1923,7 @@ public sealed partial class RecordingManager
         public Task Completion { get; set; } = Task.CompletedTask;
         public long BytesWritten { get; set; }
         public bool ManualStopRequested => _manualStopRequested;
+        public bool SuppressAutoRetry { get; set; }
 
         private volatile bool _manualStopRequested;
         private long _endTimeUtcTicks;

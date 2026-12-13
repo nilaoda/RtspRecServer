@@ -104,6 +104,17 @@ public sealed class RecordingTaskStore : IDisposable
         }
     }
 
+    // 快照不能只保存失败记录而漏掉同一次状态转换生成的待重试任务。
+    internal RecordingTask? FinishRecording(RecordingTask finished, RecordingTask? retry)
+    {
+        lock (_stateLock)
+        {
+            SetTask(finished.Id, finished);
+            _stateDirty = true;
+            return retry is null ? null : Add(retry);
+        }
+    }
+
     internal RecordingTask? UpdateProgress(long id, long bytesWritten, TsCheckSummary? tsCheck, out RecordingTask? previous)
     {
         lock (_stateLock)

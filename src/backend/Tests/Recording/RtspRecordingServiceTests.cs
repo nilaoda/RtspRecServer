@@ -606,6 +606,7 @@ public class RtspRecordingServiceTests
 
             Assert.False(result.Success);
             Assert.False(string.IsNullOrWhiteSpace(result.ErrorMessage));
+            Assert.True(result.RetryableSourceFailure);
             Assert.Equal(payload, output.ToArray());
             Assert.Equal(payload.Length, result.BytesWritten);
             Assert.Equal(1d, result.PcrElapsedSeconds);
@@ -650,6 +651,7 @@ public class RtspRecordingServiceTests
             Assert.Equal(expected.Length, result.BytesWritten);
             Assert.Equal(1d, result.PcrElapsedSeconds);
             Assert.Contains("injected tail write failure", result.ErrorMessage);
+            Assert.False(result.RetryableSourceFailure);
             Assert.Equal(1, output.WriteAttempts);
         }
         finally
@@ -684,6 +686,7 @@ public class RtspRecordingServiceTests
             Assert.False(stop.IsCancellationRequested);
             Assert.False(result.Success);
             Assert.Contains("internal timeout", result.ErrorMessage);
+            Assert.False(result.RetryableSourceFailure);
             Assert.Equal(payload, output.ToArray());
             Assert.Equal(payload.Length, result.BytesWritten);
             Assert.Equal(1d, result.PcrElapsedSeconds);

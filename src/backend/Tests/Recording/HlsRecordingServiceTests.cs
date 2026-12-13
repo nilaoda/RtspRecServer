@@ -75,6 +75,7 @@ public class HlsRecordingServiceTests
                 string.Empty, null, "MP2T/TCP", _ => { }, deadline.Token, Stream.Null).WaitAsync(deadline.Token);
 
             Assert.False(result.Success);
+            Assert.True(result.RetryableSourceFailure);
             Assert.Contains("HLS 播放列表响应体读取超时", result.ErrorMessage);
             Assert.Equal(0, result.BytesWritten);
             Assert.Equal(3, Volatile.Read(ref requests));
@@ -254,6 +255,7 @@ public class HlsRecordingServiceTests
             release.TrySetResult();
             await server;
             Assert.False(result.Success);
+            Assert.Equal(!cancelByCaller, result.RetryableSourceFailure);
             Assert.Equal(output.Length, result.BytesWritten);
             if (cancelByCaller)
             {
@@ -872,6 +874,7 @@ public class HlsRecordingServiceTests
             var result = await recordTask.WaitAsync(TimeSpan.FromSeconds(10));
 
             var expected = (previous ?? []).Concat(partial.Bytes.Take(prefixLength)).ToArray();
+            Assert.True(result.RetryableSourceFailure);
             Assert.False(result.Success);
             if (upstreamTimeout)
             {
@@ -1146,6 +1149,7 @@ public class HlsRecordingServiceTests
 
             Assert.False(result.Success);
             Assert.Equal(1, Volatile.Read(ref requests.SegmentRequests));
+            Assert.False(result.RetryableSourceFailure);
             Assert.Equal(segment.AsSpan(0, PacketSize).ToArray(), output.ToArray());
         }
         finally

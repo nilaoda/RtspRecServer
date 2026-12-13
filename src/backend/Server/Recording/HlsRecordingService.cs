@@ -61,11 +61,12 @@ public sealed class HlsRecordingService : IRecordingService
         FileStream? ownedFile = null;
         var lastProgress = DateTimeOffset.MinValue;
 
-        RecordingResult Finish(bool success, string? error)
+        RecordingResult Finish(bool success, string? error, bool retryableSourceFailure = false)
         {
             return new RecordingResult
             {
                 Success = success,
+                RetryableSourceFailure = retryableSourceFailure && !cancellationToken.IsCancellationRequested,
                 ErrorMessage = error,
                 BytesWritten = bytesWritten,
                 OutputPath = outputPath,
@@ -171,7 +172,7 @@ public sealed class HlsRecordingService : IRecordingService
                         }, cancellationToken);
                     if (!copy.Success)
                     {
-                        return Finish(false, copy.Error);
+                        return Finish(false, copy.Error, copy.RetryableSourceFailure);
                     }
 
                     firstSegment = false;
@@ -206,7 +207,7 @@ public sealed class HlsRecordingService : IRecordingService
         catch (Exception ex)
         {
             Log.Error(ex, "HLS 录制失败: {Url}", task.Url);
-            return Finish(false, ex.Message);
+            return Finish(false, ex.Message, ex is RetryableSourceException);
         }
         finally
         {
@@ -271,9 +272,8 @@ public sealed class HlsRecordingService : IRecordingService
             try
             {
                 using var response = prefetchedSource is null
-                    ? await HttpClient.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                    ? await GetSegmentResponseAsync(uri, cancellationToken)
                     : null;
-                response?.EnsureSuccessStatusCode();
                 await using var source = prefetchedSource ?? await response!.Content.ReadAsStreamAsync(cancellationToken);
                 // 预取流在读本地分块或等队列；它的网络读取由下载端单独计时。
                 ValueTask<int> ReadAsync(Memory<byte> buffer) => response is not null
@@ -465,7 +465,8 @@ public sealed class HlsRecordingService : IRecordingService
                 prefetchedSource = null;
                 if (writeAttempted)
                 {
-                    return new SegmentCopyResult(false, $"HLS 分片下载中断: {ex.Message}", written);
+                    return new SegmentCopyResult(false, $"HLS 分片下载中断: {ex.Message}", written,
+                        ex is RetryableSourceException);
                 }
 
                 if (attempt + 1 < MaxAttempts)
@@ -475,7 +476,8 @@ public sealed class HlsRecordingService : IRecordingService
             }
         }
 
-        return new SegmentCopyResult(false, $"下载 HLS 分片失败: {lastError?.Message}", 0);
+        return new SegmentCopyResult(false, $"下载 HLS 分片失败: {lastError?.Message}", 0,
+            lastError is RetryableSourceException);
     }
 
     private static long? TryGetPosition(Stream stream)
@@ -541,7 +543,12 @@ public sealed class HlsRecordingService : IRecordingService
             }
         }
 
-        throw new InvalidOperationException($"获取 HLS 播放列表失败: {lastError?.Message}", lastError);
+        var message = $"获取 HLS 播放列表失败: {lastError?.Message}";
+        if (RetryableSourceException.IsTransientNetworkError(lastError))
+        {
+            throw new RetryableSourceException(message, lastError);
+        }
+        throw new InvalidOperationException(message, lastError);
     }
 
     private async Task<string> ReadPlaylistBodyAsync(HttpContent content, CancellationToken cancellationToken)
@@ -556,6 +563,25 @@ public sealed class HlsRecordingService : IRecordingService
         catch (OperationCanceledException ex) when (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
             throw new TimeoutException("HLS 播放列表响应体读取超时", ex);
+        }
+    }
+
+    private static async Task<HttpResponseMessage> GetSegmentResponseAsync(Uri uri, CancellationToken cancellationToken)
+    {
+        HttpResponseMessage? response = null;
+        try
+        {
+            response = await HttpClient.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            return response.EnsureSuccessStatusCode();
+        }
+        catch (Exception ex)
+        {
+            response?.Dispose();
+            if (RetryableSourceException.IsTransientNetworkError(ex))
+            {
+                throw new RetryableSourceException(ex.Message, ex);
+            }
+            throw;
         }
     }
 
@@ -575,7 +601,11 @@ public sealed class HlsRecordingService : IRecordingService
         }
         catch (OperationCanceledException ex) when (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
-            throw new TimeoutException("HLS 分片响应体读取超时", ex);
+            throw new RetryableSourceException("HLS 分片响应体读取超时", ex);
+        }
+        catch (Exception ex) when (RetryableSourceException.IsTransientNetworkError(ex))
+        {
+            throw new RetryableSourceException(ex.Message, ex);
         }
     }
 
@@ -872,8 +902,7 @@ public sealed class HlsRecordingService : IRecordingService
             Task<int>? pendingRead = null;
             try
             {
-                using var response = await HttpClient.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-                response.EnsureSuccessStatusCode();
+                using var response = await GetSegmentResponseAsync(uri, cancellationToken);
                 await using var input = await response.Content.ReadAsStreamAsync(cancellationToken);
                 while (true)
                 {
@@ -985,7 +1014,7 @@ public sealed class HlsRecordingService : IRecordingService
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
-    private sealed record SegmentCopyResult(bool Success, string? Error, long BytesWritten);
+    private sealed record SegmentCopyResult(bool Success, string? Error, long BytesWritten, bool RetryableSourceFailure = false);
 
     private sealed record HlsVariant(Uri Uri, long Bandwidth);
 

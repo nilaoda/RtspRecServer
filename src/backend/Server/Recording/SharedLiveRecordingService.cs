@@ -28,9 +28,10 @@ internal sealed class SharedLiveRecordingService(
             task.TaskName,
             TsLiveAnalysisSession.StartupWarmupSeconds);
 
-        RecordingResult Finish(string? error) => new()
+        RecordingResult Finish(string? error, bool retryableSourceFailure = false) => new()
         {
             Success = error is null && !cancellationToken.IsCancellationRequested,
+            RetryableSourceFailure = retryableSourceFailure && !cancellationToken.IsCancellationRequested,
             ErrorMessage = error,
             BytesWritten = bytesWritten,
             OutputPath = outputPath,
@@ -70,7 +71,7 @@ internal sealed class SharedLiveRecordingService(
 
             await sink.FlushAsync(CancellationToken.None);
             onProgress(new RecordingProgress { BytesWritten = bytesWritten, TsCheck = analysis.GetSummary() });
-            return Finish(subscription.ErrorMessage);
+            return Finish(subscription.ErrorMessage, subscription.RetryableSourceFailure);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -117,6 +118,7 @@ internal sealed class SharedLiveRecordingService(
     private async Task ReceiveAsync(LiveRecordingSourceKey key, RecordingTask task, SourceSession source, Task previous)
     {
         string? error = null;
+        var retryableSourceFailure = false;
         try
         {
             // 上一批订阅刚退出时，等原连接关闭后再拉同一来源。
@@ -127,6 +129,7 @@ internal sealed class SharedLiveRecordingService(
                 ? await http.ForwardAsync(task with { Url = url }, source.Output, token)
                 : await udp.ForwardAsync(task, source.Output, token);
             error = result.ErrorMessage ?? (token.IsCancellationRequested ? null : "直播源已停止");
+            retryableSourceFailure = result.RetryableSourceFailure;
         }
         catch (OperationCanceledException) when (source.Cancellation.IsCancellationRequested)
         {
@@ -138,7 +141,7 @@ internal sealed class SharedLiveRecordingService(
         }
         finally
         {
-            source.Complete(error);
+            source.Complete(error, retryableSourceFailure);
             lock (_sync)
             {
                 if (_sources.GetValueOrDefault(key) == source)
@@ -233,7 +236,7 @@ internal sealed class SharedLiveRecordingService(
             }
         }
 
-        public void Complete(string? error)
+        public void Complete(string? error, bool retryableSourceFailure)
         {
             lock (Output.SyncRoot)
             {
@@ -241,7 +244,7 @@ internal sealed class SharedLiveRecordingService(
                 Output.Flush();
                 foreach (var subscription in _subscriptions)
                 {
-                    subscription.Complete(error);
+                    subscription.Complete(error, retryableSourceFailure);
                 }
                 _subscriptions.Clear();
             }
@@ -288,10 +291,12 @@ internal sealed class SharedLiveRecordingService(
             new BoundedChannelOptions(QueueCapacity) { SingleReader = true, FullMode = BoundedChannelFullMode.Wait });
 
         public string? ErrorMessage { get; private set; }
+        public bool RetryableSourceFailure { get; private set; }
 
-        public void Complete(string? error)
+        public void Complete(string? error, bool retryableSourceFailure = false)
         {
             ErrorMessage = error;
+            RetryableSourceFailure = retryableSourceFailure;
             Queue.Writer.TryComplete();
         }
 

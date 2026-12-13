@@ -161,6 +161,9 @@ export const stopTask = (id: number) =>
 export const retryTask = (id: number) =>
   fetchJson<RecordingTaskDto>(`/api/tasks/${id}/retry`, { method: 'POST' })
 
+export const cancelTaskRetry = (id: number) =>
+  fetchJson<RecordingTaskDto>(`/api/tasks/${id}/cancel-retry`, { method: 'POST' })
+
 export const skipTimerTask = (id: number) =>
   fetchJson<RecordingTaskDto>(`/api/tasks/${id}/skip-once`, { method: 'POST' })
 
@@ -366,6 +369,7 @@ export type UpdateConfigPayload = {
   password?: string | null
   maxRecordingTasks?: number
   maxRecordingWriters?: number
+  maxAutoRetries?: number
   hlsPlaybackConcurrency?: number
   recordingTransport?: AppConfig['recordingTransport']
   allowRtspPlaybackExtension?: boolean

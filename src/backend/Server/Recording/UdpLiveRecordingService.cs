@@ -172,11 +172,12 @@ public sealed class UdpLiveRecordingService : IRecordingService
             ? null
             : new TsLiveAnalysisSession(task.TaskName, TsLiveAnalysisSession.StartupWarmupSeconds);
 
-        RecordingResult Finish(bool success, string? error, long bytes)
+        RecordingResult Finish(bool success, string? error, long bytes, bool retryableSourceFailure = false)
         {
             return new RecordingResult
             {
                 Success = success,
+                RetryableSourceFailure = retryableSourceFailure && !cancellationToken.IsCancellationRequested,
                 ErrorMessage = error,
                 BytesWritten = bytes,
                 OutputPath = outputPath,
@@ -342,7 +343,8 @@ public sealed class UdpLiveRecordingService : IRecordingService
                     {
                         Log.Error(ex, "UDP 接收循环已停止: {Url}", task.Url);
                         await FlushReorderedAsync();
-                        return Finish(false, ex.InnerException?.Message ?? "UDP 接收已停止", bytesWritten);
+                        return Finish(false, ex.InnerException?.Message ?? "UDP 接收已停止", bytesWritten,
+                            RetryableSourceException.IsTransientNetworkError(ex.InnerException));
                     }
 
                     using (datagram)
@@ -449,7 +451,7 @@ public sealed class UdpLiveRecordingService : IRecordingService
                 if (idleRecoveries > _maxIdleRecoveries)
                 {
                     onProgress?.Invoke(new RecordingProgress { BytesWritten = bytesWritten, TsCheck = analysis?.GetSummary() });
-                    return Finish(false, "直播流无数据超时", bytesWritten);
+                    return Finish(false, "直播流无数据超时", bytesWritten, retryableSourceFailure: true);
                 }
 
                 var retryDelay = TimeSpan.FromSeconds(Math.Min(_retryDelayBase.TotalSeconds * idleRecoveries, 10));

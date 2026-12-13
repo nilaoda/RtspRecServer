@@ -20,6 +20,7 @@ export type AppConfig = {
   hasPassword: boolean
   maxRecordingTasks: number
   maxRecordingWriters: number
+  maxAutoRetries: number
   hlsPlaybackConcurrency: number
   recordingTransport: 'MP2T/TCP' | 'MP2T/RTP/TCP'
   allowRtspPlaybackExtension: boolean
@@ -143,6 +144,10 @@ export type RecordingTaskDto = {
   currentBitrateKbps?: number
   pcrElapsedSeconds?: number
   tsCheck?: TsCheckSummary
+  retryOfTaskId?: number | null
+  retryRootTaskId?: number | null
+  autoRetryAttempt?: number
+  retryNotBefore?: string | null
   timerId?: number
   isSkipped?: boolean
   autoRecRuleId?: number
@@ -152,7 +157,7 @@ export type RecordingTaskDto = {
   autoRecOverride?: boolean
 }
 
-export type TaskWaitReason = 'scheduled' | 'catchup' | 'sourceLimit' | 'writerLimit' | 'dispatch'
+export type TaskWaitReason = 'retryBackoff' | 'scheduled' | 'catchup' | 'sourceLimit' | 'writerLimit' | 'dispatch'
 
 export type RecordingSourceBitrate = {
   channelId: number

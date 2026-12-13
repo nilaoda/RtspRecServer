@@ -372,6 +372,7 @@ public class ConfigurationServiceTests
                 Username = " viewer ",
                 Password = null,
                 MaxRecordingTasks = 4,
+                MaxAutoRetries = 5,
                 RecordingTransport = "MP2T/RTP/TCP",
                 WriteRecordingLog = false,
                 TaskErrorLogMaxEntries = 5000,
@@ -394,6 +395,8 @@ public class ConfigurationServiceTests
             Assert.Equal("viewer", updated.Username);
             Assert.Equal("admin", updated.Password); // 空密码保持原值
             Assert.Equal(4, updated.MaxRecordingTasks);
+            Assert.Equal(5, updated.MaxAutoRetries);
+            Assert.Equal(5, service.GetAppConfigView().MaxAutoRetries);
             Assert.Equal("MP2T/RTP/TCP", updated.RecordingTransport);
             Assert.False(updated.WriteRecordingLog);
             Assert.Equal(5000, updated.TaskErrorLogMaxEntries);
@@ -404,10 +407,35 @@ public class ConfigurationServiceTests
 
             var reloaded = new ConfigurationService(directory).GetAppConfig();
             Assert.Equal(9090, reloaded.Port);
+            Assert.Equal(5, reloaded.MaxAutoRetries);
             Assert.Equal(6, reloaded.HuaweiTimeOffsetHours);
             Assert.Equal(-3, reloaded.ZteTimeOffsetHours);
             Assert.Equal("viewer", reloaded.Username);
             Assert.Equal(1, reloaded.Epg.RefreshIntervalHours);
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(6)]
+    public void MaxAutoRetries_InvalidFileValueDisablesRetriesAndInvalidUpdateKeepsCurrentValue(int invalid)
+    {
+        var directory = CreateTempDirectory();
+        try
+        {
+            File.WriteAllText(Path.Combine(directory, "recsettings.json"), $$"""{"maxAutoRetries":{{invalid}}}""");
+            var service = new ConfigurationService(directory);
+            Assert.Equal(0, service.GetAppConfigView().MaxAutoRetries);
+
+            service.UpdateAppConfig(new AppConfigUpdateRequest { MaxAutoRetries = 2 });
+            Assert.Throws<InvalidOperationException>(() =>
+                service.UpdateAppConfig(new AppConfigUpdateRequest { MaxAutoRetries = invalid }));
+            Assert.Equal(2, service.UpdateAppConfig(new AppConfigUpdateRequest()).MaxAutoRetries);
+            Assert.Equal(0, service.UpdateAppConfig(new AppConfigUpdateRequest { MaxAutoRetries = 0 }).MaxAutoRetries);
         }
         finally
         {
@@ -578,6 +606,7 @@ public class ConfigurationServiceTests
         {
             var config = new ConfigurationService(directory).GetAppConfig();
             Assert.Equal(5, config.MaxRecordingTasks);
+            Assert.Equal(0, config.MaxAutoRetries);
             Assert.Equal(8, config.HuaweiTimeOffsetHours);
             Assert.Equal(0, config.ZteTimeOffsetHours);
         }
@@ -612,6 +641,7 @@ public class ConfigurationServiceTests
             Assert.Equal(8, config.HuaweiTimeOffsetHours);
             Assert.Equal(0, config.ZteTimeOffsetHours);
             Assert.True(config.WriteRecordingLog);
+            Assert.Equal(0, config.MaxAutoRetries);
             Assert.Equal(10_000, config.TaskErrorLogMaxEntries);
             Assert.Equal("08:00", config.Epg.UpdateTime);
             Assert.Equal(24, config.Epg.RefreshIntervalHours);

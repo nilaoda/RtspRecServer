@@ -29,6 +29,15 @@ public sealed record RecordingTask
     public double? PcrElapsedSeconds { get; init; }
     public TsCheckSummary? TsCheck { get; init; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? RetryOfTaskId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? RetryRootTaskId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int AutoRetryAttempt { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? RetryNotBefore { get; init; }
+
     // 非空表示该任务由定时规则自动生成
     public long? TimerId { get; init; }
     public DateTimeOffset? TimerWindowStart { get; init; }
@@ -159,6 +168,15 @@ public sealed record RecordingTaskDto
     public double? CurrentBitrateKbps { get; init; }
     public double? PcrElapsedSeconds { get; init; }
     public TsCheckSummary? TsCheck { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? RetryOfTaskId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? RetryRootTaskId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int AutoRetryAttempt { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? RetryNotBefore { get; init; }
 
     // 非空表示该任务由定时规则自动生成
     public long? TimerId { get; init; }
