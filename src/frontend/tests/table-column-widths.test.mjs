@@ -7,18 +7,19 @@ import {
   parseColumnWidthOverrides,
   parseTablePreferences,
   resolveColumnWidths,
+  resolveTableLayout,
 } from '../src/components/ui/table-column-widths.ts'
 
 const columns = [
   { id: 'select', width: 40 },
   { id: 'name', width: 160, grow: true, resize: { min: 100, max: 400 } },
-  { id: 'url', hideable: true, width: 240, grow: true, resize: { min: 180, max: 800 } },
+  { id: 'url', hideable: true, collapsePriority: 2, width: 240, grow: true, resize: { min: 180, max: 800 } },
 ]
 
 test('table preferences cannot hide required or unknown columns', () => {
   const stored = '{"hidden":["select","name","url","obsolete","url"],"compact":true}'
-  assert.deepEqual(parseTablePreferences(stored, columns), { hidden: ['url'], compact: true })
-  const defaults = { hidden: [], compact: false }
+  assert.deepEqual(parseTablePreferences(stored, columns), { hidden: ['url'], shown: [], compact: true })
+  const defaults = { hidden: [], shown: [], compact: false }
   assert.deepEqual(parseTablePreferences('{"hidden":"url","compact":"true"}', columns), defaults)
   assert.deepEqual(parseTablePreferences('{invalid', columns), defaults)
 })
@@ -38,12 +39,43 @@ test('safely restores saved widths for known resizable columns only', () => {
   assert.deepEqual(parseColumnWidthOverrides('[]', columns), {})
 })
 
-test('resizing one column leaves its neighbours at their existing widths', () => {
+test('a committed manual width takes priority when allocating remaining space', () => {
   const defaults = resolveColumnWidths(columns, 540, {})
   assert.deepEqual(defaults, { select: 40, name: 200, url: 300 })
-  assert.deepEqual(resolveColumnWidths(columns, 540, { name: 260 }), { ...defaults, name: 260 })
+  assert.deepEqual(resolveColumnWidths(columns, 540, { name: 260 }), { select: 40, name: 260, url: 240 })
   assert.equal(clampColumnWidth(columns[1], 25), 100)
   assert.equal(clampColumnWidth(columns[1], 500), 400)
+})
+
+test('shrink to readable minima before folding by priority, then restore as space returns', () => {
+  const responsive = [
+    columns[0],
+    { ...columns[1], autoMin: 120 },
+    columns[2],
+    { id: 'protocol', width: 60, hideable: true, collapsePriority: 1 },
+    { id: 'actions', width: 80 },
+  ]
+  const preferences = parseTablePreferences(null, responsive)
+  const layout = width => resolveTableLayout(responsive, width, preferences, {})
+  assert.deepEqual(layout(0).visibleColumns, responsive)
+  assert.deepEqual(layout(480).widths, { select: 40, name: 120, url: 180, protocol: 60, actions: 80 })
+  assert.deepEqual([...layout(479).autoHidden], ['protocol'])
+  assert.deepEqual(layout(200).widths, { select: 40, name: 120, actions: 80 })
+  assert.deepEqual(layout(600).visibleColumns, responsive)
+  assert.deepEqual(preferences, { hidden: [], shown: [], compact: false })
+})
+
+test('manual visibility and saved widths override folding, but manual hiding wins', () => {
+  const shown = parseTablePreferences('{"shown":["url","name","obsolete"]}', columns)
+  assert.deepEqual(shown.shown, ['url'])
+  assert.deepEqual(resolveTableLayout(columns, 220, shown, {}).widths, { select: 40, name: 100, url: 180 })
+  const defaults = parseTablePreferences(null, columns)
+  const overrides = { url: 350 }
+  assert.equal(resolveTableLayout(columns, 220, defaults, overrides).widths.url, 350)
+  const hidden = parseTablePreferences('{"hidden":["url"],"shown":["url"]}', columns)
+  assert.deepEqual(hidden.shown, [])
+  assert.deepEqual(resolveTableLayout(columns, 400, hidden, overrides).widths, { select: 40, name: 360 })
+  assert.deepEqual([...resolveTableLayout(columns, 220, defaults, {}).autoHidden], ['url'])
 })
 
 test('reset removes only the requested override or all overrides for this table', () => {

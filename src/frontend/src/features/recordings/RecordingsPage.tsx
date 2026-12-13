@@ -51,10 +51,10 @@ type DeleteTarget = { records: RecordingFileInfo[]; totalBytes: number }
 
 const recordingColumns: readonly TableColumnWidth[] = [
   { id: 'selection', width: 36 },
-  { id: 'fileName', label: '文件名', width: 220, grow: true, resize: { min: 120, max: 720 } },
-  { id: 'fileSize', label: '大小', hideable: true, width: 120, resize: { min: 96, max: 240 } },
+  { id: 'fileName', label: '文件名', width: 220, autoMin: 176, grow: true, resize: { min: 120, max: 720 } },
+  { id: 'fileSize', label: '大小', hideable: true, collapsePriority: 2, width: 120, resize: { min: 96, max: 240 } },
   { id: 'recordedAt', label: '录制时间', hideable: true, width: 180, resize: { min: 160, max: 320 } },
-  { id: 'filePath', label: '路径', hideable: true, width: 240, grow: true, resize: { min: 128, max: 1024 } },
+  { id: 'filePath', label: '路径', hideable: true, collapsePriority: 1, width: 240, grow: true, resize: { min: 128, max: 1024 } },
   { id: 'actions', width: 320 },
 ]
 

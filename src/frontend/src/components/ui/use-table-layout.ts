@@ -4,6 +4,7 @@ import {
   clearColumnWidthOverrides,
   parseColumnWidthOverrides,
   parseTablePreferences,
+  resolveTableLayout,
   type TableColumnWidth,
   type TableColumnWidthOverrides,
   type TablePreferences,
@@ -33,12 +34,14 @@ export function useTableLayout(tableId: string, columns: readonly TableColumnWid
   // 始终按全部列读取宽度，隐藏列只退出布局计算，不丢失已保存的宽度。
   const [overrides, setOverrides] = useState(() => parseColumnWidthOverrides(readPreference(widthKey), columns))
   const overridesRef = useRef(overrides)
-  const visibleColumns = useMemo(() => columns.filter(column => !preferences.hidden.includes(column.id)),
-    [columns, preferences.hidden])
+  const [availableWidth, setAvailableWidth] = useState(0)
+  // 表头、空行、虚拟占位行和列设置都使用同一份实际布局。
+  const resolved = useMemo(() => resolveTableLayout(columns, availableWidth, preferences, overrides),
+    [columns, availableWidth, preferences, overrides])
 
   const savePreferences = (next: TablePreferences) => {
     setPreferences(next)
-    savePreference(layoutKey, next.compact || next.hidden.length ? next : null)
+    savePreference(layoutKey, next.compact || next.hidden.length || next.shown.length ? next : null)
   }
 
   const saveOverrides = (next: TableColumnWidthOverrides) => {
@@ -49,14 +52,18 @@ export function useTableLayout(tableId: string, columns: readonly TableColumnWid
 
   return {
     columns,
-    visibleColumns,
+    ...resolved,
+    setAvailableWidth,
     compact: preferences.compact,
+    shown: preferences.shown,
     overrides,
     setColumnVisible(column: TableColumnWidth, visible: boolean) {
       if (!column.hideable) return
       const hidden = preferences.hidden.filter(id => id !== column.id)
-      if (!visible) hidden.push(column.id)
-      savePreferences({ ...preferences, hidden })
+      const shown = preferences.shown.filter(id => id !== column.id)
+      if (visible) shown.push(column.id)
+      else hidden.push(column.id)
+      savePreferences({ ...preferences, hidden, shown })
     },
     setCompact(compact: boolean) {
       savePreferences({ ...preferences, compact })
@@ -68,7 +75,7 @@ export function useTableLayout(tableId: string, columns: readonly TableColumnWid
       saveOverrides(clearColumnWidthOverrides(overridesRef.current, columnId))
     },
     resetLayout() {
-      savePreferences({ hidden: [], compact: false })
+      savePreferences({ hidden: [], shown: [], compact: false })
       saveOverrides({})
     },
   }

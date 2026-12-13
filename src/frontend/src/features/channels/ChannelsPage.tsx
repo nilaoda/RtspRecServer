@@ -97,10 +97,10 @@ const CHANNEL_TABLE_COLUMNS: readonly TableColumnWidth[] = [
   { id: 'select', width: 40 },
   { id: 'id', label: 'ID', width: 64 },
   { id: 'name', label: '名称', width: 230, grow: true, resize: { min: 144, max: 520 } },
-  { id: 'group', label: '分组', hideable: true, width: 130, resize: { min: 112, max: 320 } },
-  { id: 'protocol', label: '协议', hideable: true, width: 72 },
+  { id: 'group', label: '分组', hideable: true, collapsePriority: 2, width: 130, resize: { min: 112, max: 320 } },
+  { id: 'protocol', label: '协议', hideable: true, collapsePriority: 1, width: 72 },
   { id: 'url', label: '地址', hideable: true, width: 260, grow: true, resize: { min: 180, max: 800 } },
-  { id: 'probe', label: '检测', hideable: true, width: 230, resize: { min: 168, max: 520 } },
+  { id: 'probe', label: '检测', hideable: true, collapsePriority: 3, width: 230, resize: { min: 168, max: 520 } },
   { id: 'actions', width: 230 },
 ]
 

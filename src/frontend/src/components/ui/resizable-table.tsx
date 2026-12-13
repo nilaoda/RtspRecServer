@@ -14,7 +14,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { Table, TableCell, TableHead } from '@/components/ui/table'
-import { clampColumnWidth, resolveColumnWidths, type TableColumnWidth } from '@/components/ui/table-column-widths'
+import { clampColumnWidth, type TableColumnWidth } from '@/components/ui/table-column-widths'
 import type { TableLayout } from '@/components/ui/use-table-layout'
 
 const dragTableWidth = '--rtsp-drag-table-width'
@@ -29,6 +29,7 @@ type ColumnDrag = {
   startX: number
   startWidth: number
   tableWidth: number
+  pendingContainerWidth?: number
 }
 
 type ResetMenu = {
@@ -71,6 +72,12 @@ function TableLayoutMenu({ layout }: { layout: TableLayout }) {
             onCheckedChange={checked => layout.setColumnVisible(column, checked)}
           >
             {column.label}
+            {layout.autoHidden.has(column.id) && (
+              <span className="ml-auto text-xs text-muted-foreground">自动折叠</span>
+            )}
+            {layout.shown.includes(column.id) && (
+              <span className="ml-auto text-xs text-muted-foreground">手动显示</span>
+            )}
           </DropdownMenuCheckboxItem>
         ))}
         <DropdownMenuSeparator />
@@ -111,12 +118,11 @@ type ResizableTableProps = React.ComponentPropsWithoutRef<typeof Table> & {
 
 const ResizableTable = React.forwardRef<HTMLTableElement, ResizableTableProps>(
   ({ layout, children, className, style, ...props }, ref) => {
-    const { visibleColumns: columns, overrides } = layout
+    const { visibleColumns: columns, widths, overrides, setAvailableWidth } = layout
     const tableRef = React.useRef<HTMLTableElement>(null)
     const dragRef = React.useRef<ColumnDrag | null>(null)
     const committedColumnRef = React.useRef<string | null>(null)
     const focusOnCloseRef = React.useRef<HTMLElement | null>(null)
-    const [availableWidth, setAvailableWidth] = React.useState(0)
     const [resetMenu, setResetMenu] = React.useState<ResetMenu | null>(null)
 
     React.useImperativeHandle(ref, () => tableRef.current!, [])
@@ -125,13 +131,16 @@ const ResizableTable = React.forwardRef<HTMLTableElement, ResizableTableProps>(
       const container = tableRef.current?.parentElement
       if (!container || typeof ResizeObserver === 'undefined') return
 
-      const observer = new ResizeObserver(([entry]) => setAvailableWidth(entry.contentRect.width))
+      const observer = new ResizeObserver(([entry]) => {
+        // 拖动中只预览列宽，避免滚动条变化导致拖动手柄所在的列被折叠。
+        const width = Math.floor(entry.contentRect.width)
+        if (dragRef.current) dragRef.current.pendingContainerWidth = width
+        else setAvailableWidth(width)
+      })
       observer.observe(container)
       return () => observer.disconnect()
-    }, [])
+    }, [setAvailableWidth])
 
-    const widths = React.useMemo(() => resolveColumnWidths(columns, availableWidth, overrides),
-      [columns, availableWidth, overrides])
     const totalWidth = columns.reduce((total, column) => total + widths[column.id], 0)
 
     // 松手时保留最后一帧，等正式宽度提交到 DOM 再移除预览样式。
@@ -170,6 +179,7 @@ const ResizableTable = React.forwardRef<HTMLTableElement, ResizableTableProps>(
       const drag = dragRef.current
       if (drag?.pointerId !== event.pointerId) return
       dragRef.current = null
+      if (drag.pendingContainerWidth !== undefined) setAvailableWidth(drag.pendingContainerWidth)
       if (event.currentTarget.hasPointerCapture(event.pointerId)) {
         event.currentTarget.releasePointerCapture(event.pointerId)
       }
