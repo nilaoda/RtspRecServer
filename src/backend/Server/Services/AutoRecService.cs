@@ -107,7 +107,7 @@ public sealed class AutoRecService
 
         try
         {
-            var rules = _ruleStore.GetAll();
+            var rules = GetAll();
             if (rules.Count == 0)
             {
                 return;
@@ -122,20 +122,21 @@ public sealed class AutoRecService
             var epgById = epgChannels.ToDictionary(item => item.Channel.Id, StringComparer.Ordinal);
             var configuredChannels = _configurationService.GetChannels();
             var channelById = configuredChannels.ToDictionary(channel => channel.Id);
-            var tasks = _recordingManager.GetAllTasks();
+            foreach (var rule in rules.Where(rule => !rule.Enabled))
+            {
+                _recordingManager.RemovePendingAutoRecTasksByRule(rule.Id);
+            }
 
-            foreach (var rule in rules)
+            var tasks = _recordingManager.GetAllTasks();
+            // 同一轮按规则 ID 依次匹配，后续规则也要看到本轮新建、改期和移除的任务。
+            var activeTasks = tasks.Where(task => task.Status is RecordingStatus.Pending or RecordingStatus.Recording)
+                .ToDictionary(task => task.Id);
+            foreach (var rule in rules.Where(rule => rule.Enabled))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 try
                 {
-                    if (!rule.Enabled)
-                    {
-                        _recordingManager.RemovePendingAutoRecTasksByRule(rule.Id);
-                        continue;
-                    }
-
-                    await SyncRuleAsync(rule, now, epgById, channelById, tasks, cancellationToken);
+                    await SyncRuleAsync(rule, now, epgById, channelById, tasks, activeTasks, cancellationToken);
                     _ruleStore.TryUpdate(rule.Id, current => current with { LastSyncAt = now });
                 }
                 catch (OperationCanceledException)
@@ -160,6 +161,7 @@ public sealed class AutoRecService
         IReadOnlyDictionary<string, EpgChannelWithPrograms> epgById,
         IReadOnlyDictionary<int, ChannelConfig> channelById,
         IReadOnlyCollection<RecordingTask> tasks,
+        Dictionary<long, RecordingTask> activeTasks,
         CancellationToken cancellationToken)
     {
         var desiredKeys = new HashSet<string>(StringComparer.Ordinal);
@@ -168,9 +170,6 @@ public sealed class AutoRecService
             .GroupBy(task => ProgramKey(task.AutoRecProgramId!, task.ChannelId), StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
         var suppressed = rule.SuppressedProgramKeys.ToHashSet(StringComparer.Ordinal);
-        var activeTasks = tasks
-            .Where(task => task.Status is RecordingStatus.Pending or RecordingStatus.Recording)
-            .ToList();
 
         foreach (var binding in rule.Bindings)
         {
@@ -249,7 +248,11 @@ public sealed class AutoRecService
                             {
                                 try
                                 {
-                                    await _recordingManager.UpdateAutoRecTaskEndTimeAsync(existing.Id, plannedEnd, cancellationToken);
+                                    var updated = await _recordingManager.UpdateAutoRecTaskEndTimeAsync(existing.Id, plannedEnd, cancellationToken);
+                                    if (updated is not null)
+                                    {
+                                        activeTasks[existing.Id] = updated;
+                                    }
                                 }
                                 catch (InvalidOperationException ex)
                                 {
@@ -269,7 +272,11 @@ public sealed class AutoRecService
                         {
                             try
                             {
-                                await _recordingManager.UpdateAutoRecTaskTimeAsync(existing.Id, start, plannedEnd, cancellationToken);
+                                var updated = await _recordingManager.UpdateAutoRecTaskTimeAsync(existing.Id, start, plannedEnd, cancellationToken);
+                                if (updated is not null)
+                                {
+                                    activeTasks[existing.Id] = updated;
+                                }
                             }
                             catch (InvalidOperationException ex)
                             {
@@ -281,7 +288,7 @@ public sealed class AutoRecService
                     }
 
                     // 同频道已有任务完整覆盖目标时段时，不再创建重复任务。
-                    if (activeTasks.Any(task =>
+                    if (activeTasks.Values.Any(task =>
                             task.ChannelId == channel.Id &&
                             task.StartTime <= start &&
                             task.EndTime >= plannedEnd))
@@ -298,7 +305,7 @@ public sealed class AutoRecService
                             EndTime = plannedEnd,
                             TaskName = program.Title.Trim()
                         }, new AutoRecTaskContext(rule.Id, program.Id, programStart, programEnd), cancellationToken);
-                        activeTasks.Add(created);
+                        activeTasks[created.Id] = created;
                         existingByKey[key] = created;
                         _logger.LogInformation(
                             "自动录制规则 {RuleId} 命中节目 {ProgramId}，任务 {TaskId}，源 {ChannelName}，时间 {Start} ~ {End}",
@@ -320,9 +327,9 @@ public sealed class AutoRecService
             }
 
             var key = ProgramKey(existing.AutoRecProgramId!, existing.ChannelId);
-            if (!desiredKeys.Contains(key))
+            if (!desiredKeys.Contains(key) && _recordingManager.DeleteTask(existing.Id))
             {
-                _recordingManager.DeleteTask(existing.Id);
+                activeTasks.Remove(existing.Id);
             }
         }
     }

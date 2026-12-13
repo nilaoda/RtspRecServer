@@ -86,6 +86,27 @@ public class AutoRecServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Scan_SkipsWindowCoveredByEarlierRuleInSameScan()
+    {
+        var now = DateTimeOffset.UtcNow;
+        _epg.SetPrograms("epg1", "新闻联播", now.AddHours(1), now.AddHours(2));
+        var request = new AutoRecRuleUpsertRequest
+        {
+            Name = "新闻",
+            Keywords = ["新闻"],
+            Bindings = [new AutoRecBinding { EpgChannelId = "epg1", ChannelIds = [_channelId1] }],
+            PreOffsetMinutes = 10
+        };
+        var first = _service.Create(request);
+        _service.Create(request with { Name = "联播", Keywords = ["联播"], PreOffsetMinutes = 5 });
+
+        await _service.ScanAndSyncAsync(now, CancellationToken.None);
+
+        var task = Assert.Single(_manager.GetAllTasks());
+        Assert.Equal(first.Id, task.AutoRecRuleId);
+    }
+
+    [Fact]
     public async Task Scan_FollowsEpgTimeChangeUntilUserOverrides()
     {
         var now = DateTimeOffset.UtcNow;
