@@ -131,6 +131,12 @@ export type RecordingTaskDto = {
 
 export type TaskWaitReason = 'scheduled' | 'catchup' | 'sourceLimit' | 'writerLimit' | 'dispatch'
 
+export type RecordingSourceBitrate = {
+  channelId: number
+  channelSourceKey: string
+  bitrateKbps: number
+}
+
 export type RecordingTaskRuntimeSnapshot = {
   activeSourceCount: number
   sourceLimit: number

@@ -15,6 +15,7 @@ import type {
   LogFileInfo,
   RecordingFileInfo,
   RecordingFileDeleteResult,
+  RecordingSourceBitrate,
   RecordingTaskDto,
   RecordingTaskRuntimeSnapshot,
   RecordingTimer,
@@ -124,6 +125,9 @@ export const getTask = (id: string, signal: AbortSignal) =>
 
 export const getTaskHistory = (query: URLSearchParams, signal: AbortSignal) =>
   fetchJson<{ items: RecordingTaskDto[]; total: number; page: number }>(`/api/tasks/history?${query}`, { silent: true, signal })
+
+export const getSourceBitrates = (signal: AbortSignal) =>
+  fetchJson<RecordingSourceBitrate[]>('/api/tasks/source-bitrates', { silent: true, cache: 'no-store', signal })
 
 export const getTaskRuntime = (signal: AbortSignal) =>
   fetchJson<RecordingTaskRuntimeSnapshot>('/api/tasks/runtime', { silent: true, cache: 'no-store', signal })

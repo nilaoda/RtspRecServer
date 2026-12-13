@@ -30,6 +30,7 @@ namespace RtspRecServer.Shared;
 [JsonSerializable(typeof(RecordingTaskDto))]
 [JsonSerializable(typeof(ActiveRecordingTasks))]
 [JsonSerializable(typeof(RecordingTaskHistoryPage))]
+[JsonSerializable(typeof(List<RecordingSourceBitrate>))]
 [JsonSerializable(typeof(RecordingTaskRuntimeSnapshot))]
 [JsonSerializable(typeof(RecordingTaskStatusUpdate))]
 [JsonSerializable(typeof(RecordingTaskCreateRequest))]

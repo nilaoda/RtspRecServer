@@ -4,9 +4,12 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import * as z from 'zod'
 import { Check, ChevronsUpDown } from 'lucide-react'
 import { useAppContext } from '../../app/context'
-import { useNowGetter } from '../shared/now-context'
+import type { ChannelConfig } from '../../types'
+import { useNow, useNowGetter } from '../shared/now-context'
 import { formatChannelCodecSummary } from '../shared/channel-probe'
-import { toLocalIsoString } from '../shared/format'
+import { formatBytes, toLocalIsoString } from '../shared/format'
+import { estimateDraftBytes, formatRemaining, readThresholdGiB, thresholdBytes } from '../shared/storage-forecast'
+import { useStorageForecast } from '../shared/useStorageForecast'
 import { getRecordingSourceMode, isDefinitelyLiveOnlySource, isHlsSource, isHuaweiRtspSource, isRtspSource } from '../shared/recording-source'
 import {
   compareTaskTimes,
@@ -70,6 +73,27 @@ const taskSchema = taskFields.refine((data) => data.endTime > data.startTime, {
 const EPG_DEFAULT_PADDING_MINUTES = 20
 
 type TaskFormValues = z.infer<typeof taskSchema>
+
+function TaskSpaceEstimate({ channel, lookback }: { channel: ChannelConfig; lookback: boolean }) {
+  const [start, end] = useWatch<TaskFormValues, ['startTime', 'endTime']>({ name: ['startTime', 'endTime'] })
+  const now = useNow().getTime()
+  const { disk, rates, addedBytes, missing } = useStorageForecast(now, true)
+  const [customGiB] = useState(readThresholdGiB)
+  if (!start || !end || end <= start) return null
+
+  const draft = estimateDraftBytes(channel, start.getTime(), end.getTime(), now, lookback, rates)
+  const remaining = disk ? disk.freeBytes - (addedBytes ?? 0) - (draft ?? 0) : null
+  const warning = disk && remaining !== null && remaining < thresholdBytes(disk.totalBytes, customGiB)
+  return (
+    <p role="status" className={cn('text-xs leading-5 text-muted-foreground',
+      warning && 'rounded-md bg-amber-500/10 px-3 py-2 text-amber-800 dark:text-amber-200')}>
+      本次预计新增 {draft === null ? '未知（缺少同源码率）' : formatBytes(draft)}。
+      {disk && draft !== null && <>含未来 24 小时已有任务，预计{formatRemaining(remaining)}{(missing > 0 || addedBytes === null) && '（部分估算）'}。</>}
+      {!disk && '磁盘余量未知。'}
+      {warning && <strong className="block font-medium">预计磁盘空间不足，可能影响录制，仍可提交任务。</strong>}
+    </p>
+  )
+}
 
 export default function TaskFormDialog({
   open,
@@ -636,6 +660,7 @@ export default function TaskFormDialog({
                 </FormItem>
               )}
             />
+            {open && selectedChannel && <TaskSpaceEstimate channel={selectedChannel} lookback={lookbackOnly} />}
             <DialogFooter className="gap-2 sm:gap-0">
               <Button type="button" variant="outline" disabled={!fromEpg && submitting} onClick={() => onOpenChange(false)}>
                 取消

@@ -72,6 +72,8 @@ public sealed record RecordingTaskTimeUpdateRequest
     public DateTimeOffset? ExpectedEndTime { get; init; }
 }
 
+public sealed record RecordingSourceBitrate(int ChannelId, string ChannelSourceKey, double BitrateKbps);
+
 public sealed record RecordingTaskRuntimeSnapshot
 {
     public int ActiveSourceCount { get; init; }

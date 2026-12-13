@@ -10,11 +10,15 @@ import type { DiskStatus, RecordingTaskDto, TaskErrorLogEntry } from '../../type
 import { ChannelProtocolBadge } from '@/components/channel-protocol-badge'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Progress } from '@/components/ui/progress'
 import { cn } from '@/lib/utils'
 import { formatBytes, formatDateTime } from '../shared/format'
 import { getRecordingBitrateKbps, normalizeStatus, waitReasonLabel } from '../shared/recording-task'
+import { formatRecordingTime, formatRemaining, readThresholdGiB, thresholdBytes, thresholdKey } from '../shared/storage-forecast'
 import { useRecordingRuntime } from '../shared/useRecordingRuntime'
+import { useStorageForecast } from '../shared/useStorageForecast'
 import { dayMs as nextDay } from '../tasks/task-filters'
 import { useTaskPage } from '../tasks/useTaskPage'
 
@@ -31,7 +35,8 @@ type OverviewAlert = {
   timestamp?: number
 }
 
-const getAlerts = (tasks: RecordingTaskDto[], entries: TaskErrorLogEntry[], disk: DiskStatus | null, now: number) => {
+const getAlerts = (tasks: RecordingTaskDto[], entries: TaskErrorLogEntry[], now: number,
+  disk: DiskStatus | null, threshold: number, remaining: number | null) => {
   const alerts: OverviewAlert[] = []
   const active = new Map<number, RecordingTaskDto>()
   for (const task of tasks) {
@@ -57,10 +62,50 @@ const getAlerts = (tasks: RecordingTaskDto[], entries: TaskErrorLogEntry[], disk
   }
   alerts.sort((left, right) => (right.timestamp ?? 0) - (left.timestamp ?? 0))
 
-  if (disk && disk.freeBytes < Math.min(20 * 1024 ** 3, disk.totalBytes / 10)) {
+  if (disk && disk.freeBytes < threshold) {
     alerts.unshift({ id: 'disk', kind: 'disk', title: '录像磁盘空间不足', message: `剩余 ${formatBytes(disk.freeBytes)}，可前往录制管理检查占用。` })
+  } else if (remaining !== null && remaining < threshold) {
+    alerts.unshift({ id: 'disk', kind: 'disk', title: '预计磁盘空间不足',
+      message: `按已知任务估算，24 小时后${formatRemaining(remaining)}，低于预警阈值。` })
   }
   return alerts
+}
+
+function DiskThreshold({ value, onChange }: { value: number | null; onChange: (value: number | null) => void }) {
+  const [open, setOpen] = useState(false)
+  const save = (next: number | null) => {
+    try {
+      if (next === null) window.localStorage.removeItem(thresholdKey)
+      else window.localStorage.setItem(thresholdKey, String(next))
+      onChange(next)
+      setOpen(false)
+    } catch {
+      toast.error('浏览器存储不可用，无法保存阈值')
+    }
+  }
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger className="rounded px-1 py-1 underline decoration-dotted underline-offset-4 hover:text-white">
+        预警阈值 · {value === null ? '自动' : `${value} GiB`}
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-72">
+        <form className="space-y-3" onSubmit={event => {
+          event.preventDefault()
+          const next = Number(new FormData(event.currentTarget).get('threshold'))
+          if (next > 0 && Number.isFinite(next * 1024 ** 3)) save(next)
+          else toast.error('请输入有效的正数')
+        }}>
+          <label className="block text-sm font-medium" htmlFor="disk-threshold">剩余空间预警阈值（GiB）</label>
+          <Input id="disk-threshold" name="threshold" type="number" min="0" step="any" required defaultValue={value ?? ''} placeholder="自定义阈值" />
+          <p className="text-xs leading-5 text-muted-foreground">仅保存在此浏览器。自动取 20 GiB 与磁盘总容量 10% 中的较小值。</p>
+          <div className="flex justify-end gap-2">
+            <Button type="button" size="sm" variant="outline" onClick={() => save(null)}>恢复自动</Button>
+            <Button type="submit" size="sm">保存</Button>
+          </div>
+        </form>
+      </PopoverContent>
+    </Popover>
+  )
 }
 
 const Metric = ({ icon, label, value, unit, children, className }: {
@@ -104,16 +149,20 @@ export default function OverviewPage() {
   const [skipping, setSkipping] = useState(false)
   const runtime = useRecordingRuntime(true)
   const { tasks, channels, taskErrorLog, totalBitrateKbps } = app
-  const diskStatus = app.systemStatus?.disk
-  const disk = diskStatus && diskStatus.totalBytes > 0 ? diskStatus : null
   const now = nowDate.getTime()
+  const { disk, addedBytes, missing } = useStorageForecast(now)
+  const [customGiB, setCustomGiB] = useState(readThresholdGiB)
+  const threshold = thresholdBytes(disk?.totalBytes ?? 0, customGiB)
+  const remaining = disk && addedBytes !== null ? disk.freeBytes - addedBytes : null
   const active = useMemo(() => tasks.filter(task => normalizeStatus(task.status) === 'Recording'), [tasks])
+  const rate = runtime && active.length > 0 ? totalBitrateKbps : 0
+  const partialRate = disk && rate > 0 && active.some(task => !(getRecordingBitrateKbps(task, now) > 0))
   const planned = useMemo(() => tasks.filter(task =>
     normalizeStatus(task.status) === 'Pending' && Date.parse(task.startTime) <= now + nextDay)
     .sort((left, right) => Date.parse(left.startTime) - Date.parse(right.startTime)), [tasks, now])
   const failures = useTaskPage('status=Failed&finishedOnly=true&pageSize=5', null, app.taskRevision)
-  const alerts = useMemo(() => getAlerts([...tasks, ...(failures?.items ?? [])], taskErrorLog, disk, now),
-    [tasks, failures, taskErrorLog, disk, now])
+  const alerts = useMemo(() => getAlerts([...tasks, ...(failures?.items ?? [])], taskErrorLog, now, disk, threshold, remaining),
+    [tasks, failures, taskErrorLog, now, disk, threshold, remaining])
   const alertCount = alerts.length + (failures ? failures.total - failures.items.length : 0)
   const channelById = useMemo(() => new Map(channels.map(channel => [channel.id, channel])), [channels])
   const diskWarning = alerts[0]?.kind === 'disk'
@@ -178,6 +227,14 @@ export default function OverviewPage() {
               ) : '空间数据不可用'}
             </Metric>
           </dl>
+          <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-1 border-t border-white/15 pt-3 text-xs leading-5 text-[#b3c7c2] sm:text-sm">
+            <span>按当前速率可录 <strong className="font-medium text-white">{formatRecordingTime(disk?.freeBytes, rate)}</strong>{partialRate && '（部分估算）'}</span>
+            <span>未来 24 小时预计新增 <strong className="font-medium text-white">{addedBytes === null ? '未知' : formatBytes(addedBytes)}</strong>
+              <span className={cn('ml-2', diskWarning && 'text-amber-200')}>{formatRemaining(remaining)}</span>
+              {missing > 0 && <span className="ml-2 text-amber-200">{addedBytes !== null && '部分估算 · '}{missing} 项码率未知</span>}
+            </span>
+            <div className="sm:ml-auto"><DiskThreshold value={customGiB} onChange={setCustomGiB} /></div>
+          </div>
         </div>
 
         <ul aria-label="正在录制的任务" className="mt-2 divide-y border-b px-1 sm:px-3">

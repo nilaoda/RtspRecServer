@@ -467,6 +467,9 @@ try
         return task is null ? Results.NotFound(ApiResponse.Create("任务不存在")) : Results.Ok(ToDto(task));
     });
 
+    app.MapGet("/api/tasks/source-bitrates", (RecordingManager manager, ChannelProbeService probes) =>
+        Results.Ok(manager.GetSourceBitrates(probes)));
+
     app.MapGet("/api/tasks/runtime", (RecordingManager manager, SharedLiveRecordingService sources) =>
         Results.Ok(manager.GetTaskRuntime(DateTimeOffset.UtcNow) with
         {

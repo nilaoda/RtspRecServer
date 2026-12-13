@@ -93,6 +93,74 @@ public sealed class RecordingManager
         return new ActiveRecordingTasks { Items = items, HistoryTotal = historyTotal };
     }
 
+    internal List<RecordingSourceBitrate> GetSourceBitrates(ChannelProbeService probes)
+    {
+        // 按媒体时长加权，避免短任务的码率波动主导预测。只在显式查询时扫描一次历史。
+        var totals = new Dictionary<(int Id, string Key), (double Bytes, double Seconds)>();
+        foreach (var task in _taskStore.GetAll())
+        {
+            if (task.Status != RecordingStatus.Completed || task.IsSkipped || task.BytesWritten <= 0 ||
+                GetChannelSourceKey(task) is not { } key)
+            {
+                continue;
+            }
+
+            var seconds = GetMediaSeconds(task);
+            if (seconds <= 0 || !double.IsFinite(seconds))
+            {
+                continue;
+            }
+
+            var source = (task.ChannelId, key);
+            var total = totals.GetValueOrDefault(source);
+            totals[source] = (total.Bytes + task.BytesWritten, total.Seconds + seconds);
+        }
+
+        var rates = new List<RecordingSourceBitrate>(totals.Count);
+        foreach (var (source, total) in totals)
+        {
+            var kbps = total.Bytes * 8 / 1000 / total.Seconds;
+            if (kbps > 0 && double.IsFinite(kbps))
+            {
+                rates.Add(new RecordingSourceBitrate(source.Id, source.Key, kbps));
+            }
+        }
+        foreach (var channel in _configurationService.GetChannels())
+        {
+            if (probes.GetProfileBitrate(channel) is > 0 and var kbps && double.IsFinite(kbps))
+            {
+                var key = channel.SourceKey;
+                if (!totals.ContainsKey((channel.Id, key)))
+                {
+                    rates.Add(new RecordingSourceBitrate(channel.Id, key, kbps));
+                }
+            }
+        }
+        return rates;
+    }
+
+    private static double GetMediaSeconds(RecordingTask task)
+    {
+        if (task.PcrElapsedSeconds is > 0 and var pcr && double.IsFinite(pcr))
+        {
+            return pcr;
+        }
+
+        // TS 分析器按收流耗时计算码率。回放可能加速下载，没有 PCR 时只能用完成的节目时间段。
+        if (task.IsLive && !task.IsLookback)
+        {
+            if (task.TsCheck?.BitrateKbps is > 0 and var kbps && double.IsFinite(kbps))
+            {
+                return task.BytesWritten * 8.0 / 1000 / kbps;
+            }
+            if (task.StartedAt is { } start && task.FinishedAt is { } finish && finish > start)
+            {
+                return (finish - start).TotalSeconds;
+            }
+        }
+        return (task.EndTime - task.StartTime).TotalSeconds;
+    }
+
     internal RecordingTaskHistoryPage GetTaskHistory(
         int page = 1,
         int pageSize = 20,

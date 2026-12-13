@@ -55,6 +55,11 @@ public sealed class ChannelProbeService
             .ToList();
     }
 
+    internal double? GetProfileBitrate(ChannelConfig channel) =>
+        _profiles.TryGetValue(channel.Id, out var profile) && profile.Url == channel.Url && profile.Result.Accessible
+            ? profile.Result.BitrateKbps
+            : null;
+
     public void InvalidateChannel(int channelId)
     {
         InvalidateChannels([channelId]);

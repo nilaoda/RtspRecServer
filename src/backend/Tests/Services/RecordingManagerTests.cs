@@ -95,6 +95,31 @@ public class RecordingManagerTests : IDisposable
     }
 
     [Fact]
+    public void SourceBitrates_WeightByMediaTimeAndIgnorePlaybackDownloadSpeed()
+    {
+        var start = DateTimeOffset.UtcNow;
+        var task = new RecordingTask
+        {
+            ChannelId = 1, ChannelSourceKey = "source", Status = RecordingStatus.Completed,
+            StartTime = start, EndTime = start.AddSeconds(30), StartedAt = start, FinishedAt = start.AddSeconds(1),
+            BytesWritten = 125_000, PcrElapsedSeconds = 10, TsCheck = new TsCheckSummary { BitrateKbps = 5000 }
+        };
+        _store.Add(task);
+        _store.Add(task with { IsHls = true, PcrElapsedSeconds = null, BytesWritten = 750_000 });
+        _store.Add(task with { IsLive = true, PcrElapsedSeconds = null, ChannelSourceKey = "replacement" });
+        _store.Add(task with { Status = RecordingStatus.Failed });
+        _store.Add(task with { IsSkipped = true });
+        _store.Add(task with { BytesWritten = 0 });
+        _store.Add(task with { ChannelSourceKey = null });
+
+        var probes = new ChannelProbeService(new NoopRecordingService(), new ConfigurationService(), NullLogger<ChannelProbeService>.Instance);
+        var rates = _manager.GetSourceBitrates(probes);
+        Assert.Equal(175, Assert.Single(rates, rate => rate.ChannelSourceKey == "source").BitrateKbps);
+        Assert.Equal(5000, Assert.Single(rates, rate => rate.ChannelSourceKey == "replacement").BitrateKbps);
+        Assert.DoesNotContain(rates, rate => string.IsNullOrWhiteSpace(rate.ChannelSourceKey));
+    }
+
+    [Fact]
     public async Task CreateTaskAsync_UsesConfiguredBusinessTimeZoneInTaskName()
     {
         var directory = Directory.CreateTempSubdirectory("rtsp-task-timezone-");

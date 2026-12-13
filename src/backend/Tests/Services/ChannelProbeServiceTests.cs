@@ -208,6 +208,8 @@ public class ChannelProbeServiceTests
             Assert.False(Assert.Single(results).Accessible);
             var profile = Assert.Single(failing.GetProfiles());
             Assert.True(profile.Accessible);
+            Assert.Equal(1000, failing.GetProfileBitrate(channel));
+            Assert.Null(failing.GetProfileBitrate(channel with { Url = "rtsp://example.com/2" }));
         }
         finally
         {
