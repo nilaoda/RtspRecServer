@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { historyQuery, matchesActiveTask, taskFilters } from '../src/features/tasks/task-filters.ts'
+import { historyQuery, matchesActiveTask, taskFilterChips, taskFilters } from '../src/features/tasks/task-filters.ts'
 
 const now = new Date('2026-03-08T12:00:00')
 const parse = query => taskFilters(new URLSearchParams(query), now)
@@ -13,6 +13,17 @@ test('筛选任务时可组合频道、状态与来源，#ID 精确定位', () =
   assert.ok(!matchesActiveTask({ ...task, autoRecRuleId: null, timerId: 3 }, 'Pending', filters))
   assert.ok(matchesActiveTask(task, 'Pending', parse('q=%238')))
   assert.ok(!matchesActiveTask(task, 'Pending', parse('q=%2380')))
+})
+
+test('筛选标签只展示当前页签生效的条件，日期范围可整体移除', () => {
+  const filters = parse('tab=completed&status=Failed&range=custom&start=2026-03-08&end=2026-03-10')
+  assert.deepEqual(taskFilterChips(filters), [
+    { key: 'status', label: '失败' },
+    { key: 'range', label: '2026-03-08 至 2026-03-10' },
+  ])
+  assert.deepEqual(taskFilterChips(parse('status=Failed&source=timer&range=recent&q=+')), [
+    { key: 'source', label: '定时规则' },
+  ])
 })
 
 test('自定义日期包括本地截止日，不包括次日零点', () => {

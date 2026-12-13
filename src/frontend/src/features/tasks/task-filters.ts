@@ -6,12 +6,25 @@ export const tabStatuses: Record<'active' | 'completed', RecordingStatusKey[]> =
   completed: ['Completed', 'Failed', 'Stopped'],
 }
 
+export const statusLabel: Record<RecordingStatusKey, string> = {
+  Pending: '等待中',
+  Recording: '录制中',
+  Completed: '已完成',
+  Failed: '失败',
+  Stopped: '已停止',
+}
+
+export const sourceLabels: Record<string, string> = { manual: '手动录制', timer: '定时规则', auto: 'EPG 自动录制' }
+export const rangeLabels: Record<string, string> = {
+  next: '24 小时内开录', recent: '近 24 小时结束', today: '今天', yesterday: '昨天', week: '近 7 天', custom: '自定义日期',
+}
+
 export const dayMs = 24 * 60 * 60 * 1000
 
 export function taskFilters(params: URLSearchParams, now: Date) {
   const tab = params.get('tab') === 'completed' ? 'completed' : 'active'
   const status = tabStatuses[tab].find(value => value === params.get('status'))
-  const source = ['manual', 'timer', 'auto'].find(value => value === params.get('source'))
+  const source = Object.keys(sourceLabels).find(value => value === params.get('source'))
   const range = ['today', 'yesterday', 'week', 'custom', tab === 'active' ? 'next' : 'recent']
     .find(value => value === params.get('range'))
   const query = params.get('q') ?? ''
@@ -34,6 +47,23 @@ export function taskFilters(params: URLSearchParams, now: Date) {
     until = midnight(range === 'yesterday' ? 0 : 1)
   }
   return { tab, status, source, query, range, start, end, from, until } as const
+}
+
+export function taskFilterChips(filters: ReturnType<typeof taskFilters>) {
+  const { query, status, source, range, start, end } = filters
+  const chips: { key: string; label: string }[] = []
+  if (query.trim()) chips.push({ key: 'q', label: `搜索：${query.trim()}` })
+  if (status) chips.push({ key: 'status', label: statusLabel[status] })
+  if (source) chips.push({ key: 'source', label: sourceLabels[source] })
+  if (range) {
+    let label = rangeLabels[range]
+    if (range === 'custom' && (start || end)) {
+      if (start && end) label = start === end ? start : `${start} 至 ${end}`
+      else label = start ? `自 ${start} 起` : `截至 ${end}`
+    }
+    chips.push({ key: 'range', label })
+  }
+  return chips
 }
 
 export function historyQuery(filters: ReturnType<typeof taskFilters>, page: number, pageSize: number) {

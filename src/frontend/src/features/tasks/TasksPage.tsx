@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Loader2, Plus, EllipsisVertical, Copy, Info, Download, Trash2, StopCircle, Ban, RefreshCw, CalendarClock, ChevronLeft, ChevronRight, FileText, Pencil, Sparkles, GanttChart, List } from 'lucide-react'
+import { Loader2, Plus, EllipsisVertical, Copy, Info, Download, Trash2, StopCircle, Ban, RefreshCw, CalendarClock, ChevronLeft, ChevronRight, FileText, Pencil, Sparkles, GanttChart, List, X } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { useAppContext } from '../../app/context'
@@ -30,7 +30,7 @@ import {
 } from './task-edit-policy'
 import { getTaskFormInitialValues, type TaskFormInitialValues } from './task-form-values'
 import { canUseRecording } from './task-actions.ts'
-import { historyQuery, matchesActiveTask, tabStatuses, taskFilters } from './task-filters'
+import { historyQuery, matchesActiveTask, rangeLabels, sourceLabels, statusLabel, tabStatuses, taskFilterChips, taskFilters } from './task-filters'
 import { useTaskPage } from './useTaskPage'
 import TsCheckDialog from './TsCheckDialog'
 import PlayLinkMenu from '../shared/play-link-menu'
@@ -104,14 +104,6 @@ const formatDuration = (milliseconds: number) => {
   const seconds = totalSeconds % 60
   const pad = (value: number) => String(value).padStart(2, '0')
   return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`
-}
-
-const statusLabel: Record<RecordingStatusKey, string> = {
-  Pending: '等待中',
-  Recording: '录制中',
-  Completed: '已完成',
-  Failed: '失败',
-  Stopped: '已停止',
 }
 
 const statusVariant: Record<RecordingStatusKey, "default" | "secondary" | "destructive" | "outline"> = {
@@ -350,7 +342,8 @@ const TasksPage = () => {
   const linkedTask = linkedTaskId !== null ? linkedActive ?? remote?.items[0] : undefined
   const activeTab = linkedTask ? getTaskTab(normalizeStatus(linkedTask.status)) : filters.tab
   const filterCount = [filters.status, filters.source, filters.range].filter(Boolean).length
-  const hasFilters = filterCount > 0 || Boolean(filters.query)
+  const chips = taskFilterChips(filters)
+  const hasFilters = chips.length > 0
   const [showFilters, setShowFilters] = useState(false)
   const loading = (isHistory || linkedTaskId !== null) && !linkedActive && !remote
   const emptyMessage = loading ? '正在加载任务…' : remote?.error ?? (
@@ -379,6 +372,11 @@ const TasksPage = () => {
       if (filters.range === 'yesterday' && filters.from != null) next.set('date', formatDateTime(new Date(filters.from)).slice(0, 10))
     }
     setSearchParams(next)
+  }
+  const clearFilters = () => {
+    const next = new URLSearchParams(searchParams)
+    for (const key of ['q', 'source', 'status', 'range', 'start', 'end', 'page']) next.delete(key)
+    setSearchParams(next, { replace: true })
   }
   const setPage = (value: number) => updateFilter('page', String(value))
   const resetFilters = (tab: string) => setSearchParams(tab === 'completed' ? { tab } : {})
@@ -824,7 +822,7 @@ const TasksPage = () => {
         >
           <CardHeader className="flex flex-row flex-nowrap items-center gap-2 space-y-0 border-b p-2 sm:flex-wrap sm:gap-3 sm:px-6 sm:py-3">
             <CardTitle className="hidden text-lg font-medium sm:block">{showTimeline ? '录制时间轴' : '任务列表'}</CardTitle>
-            <span className="hidden text-xs text-muted-foreground sm:order-last sm:ml-auto sm:block">共 {tasks.length + historyTotal} 条</span>
+            <span className="hidden text-xs tabular-nums text-muted-foreground sm:order-last sm:ml-auto sm:block">全部 {tasks.length + historyTotal} 条</span>
             <TabsList className="grid h-auto w-full grid-cols-2 gap-1 sm:order-none sm:inline-flex sm:w-auto">
               {(Object.keys(taskTabs) as TaskTab[]).map((tab) => (
                 <TabsTrigger
@@ -875,27 +873,17 @@ const TasksPage = () => {
                     <select aria-label="任务来源" className="h-9 rounded-md border bg-card px-2 text-sm"
                       value={filters.source ?? ''} onChange={event => updateFilter('source', event.target.value)}>
                       <option value="">全部来源</option>
-                      <option value="manual">手动录制</option>
-                      <option value="timer">定时规则</option>
-                      <option value="auto">EPG 自动录制</option>
+                      {Object.entries(sourceLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
                     </select>
                     {!showTimeline && (
                       <select aria-label="任务时间" className="h-9 rounded-md border bg-card px-2 text-sm"
                         value={filters.range ?? ''} onChange={event => updateFilter('range', event.target.value)}>
                         <option value="">全部时间</option>
-                        {activeTab === 'active' ? <option value="next">24 小时内开录</option> : <option value="recent">近 24 小时结束</option>}
-                        <option value="today">今天</option>
-                        <option value="yesterday">昨天</option>
-                        <option value="week">近 7 天</option>
-                        <option value="custom">自定义日期</option>
+                        {[activeTab === 'active' ? 'next' : 'recent', 'today', 'yesterday', 'week', 'custom'].map(key => (
+                          <option key={key} value={key}>{rangeLabels[key]}</option>
+                        ))}
                       </select>
                     )}
-                    {hasFilters && <Button size="sm" variant="ghost" onClick={() => {
-                      if (!showTimeline) return resetFilters(activeTab)
-                      const next = new URLSearchParams(searchParams)
-                      for (const key of ['q', 'source', 'status', 'range', 'start', 'end']) next.delete(key)
-                      setSearchParams(next, { replace: true })
-                    }}>重置</Button>}
                     {filters.range === 'custom' && (
                       <div className="flex w-full flex-wrap items-center gap-2 text-xs text-muted-foreground">
                         {activeTab === 'active' ? '计划开始' : '任务结束'}
@@ -907,6 +895,24 @@ const TasksPage = () => {
                       </div>
                     )}
                   </div>
+                </div>
+              )}
+              {linkedTaskId === null && hasFilters && (
+                <div className="flex flex-wrap items-center gap-1.5 border-b bg-muted/20 px-2 py-1.5 text-xs sm:px-4" aria-label="已选筛选条件" role="group">
+                  {chips.map(({ key, label }) => (
+                    <button key={key} type="button" title={label} aria-label={`移除筛选：${label}`}
+                      className="inline-flex min-h-8 min-w-0 max-w-full items-center gap-1 rounded-md border bg-background px-2 hover:bg-muted sm:min-h-7"
+                      onClick={() => updateFilter(key, '')}>
+                      <span className="truncate">{label}</span>
+                      <X aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+                    </button>
+                  ))}
+                  <Button size="sm" variant="ghost" className="h-8 px-2 text-xs sm:h-7" onClick={clearFilters}>清除全部</Button>
+                  {!showTimeline && (
+                    <span role="status" className="ml-auto whitespace-nowrap text-muted-foreground tabular-nums">
+                      {loading ? '查询中…' : remote?.error ? '查询失败' : `匹配 ${total} / ${taskCounts[activeTab]} 条`}
+                    </span>
+                  )}
                 </div>
               )}
               {linkedTaskId !== null && (
@@ -1283,7 +1289,7 @@ const TasksPage = () => {
               </div>
             )}
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3 text-sm">
+          {!loading && !remote?.error && <div className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3 text-sm">
             <span className="text-muted-foreground">
               <span className="hidden sm:inline">
                 {total === 0
@@ -1320,7 +1326,7 @@ const TasksPage = () => {
                 <ChevronRight className="ml-1 h-4 w-4" />
               </Button>
             </div>
-          </div>
+          </div>}
               </>}
           </TabsContent>
           </CardContent>
