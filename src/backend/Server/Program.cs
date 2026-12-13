@@ -437,6 +437,8 @@ try
 
     app.MapGet("/api/tasks/active", (RecordingManager manager) => Results.Ok(manager.GetActiveTasks()));
 
+    app.MapGet("/api/tasks/failure-summary", (RecordingManager manager) => Results.Ok(manager.GetFailureSummary(DateTimeOffset.UtcNow)));
+
     app.MapGet("/api/tasks/history", (RecordingManager manager, int? page, int? pageSize, string? q,
         string? status, string? source, string? from, string? until, bool? finishedOnly) =>
     {

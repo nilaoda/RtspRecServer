@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Activity, ChevronRight, CircleAlert, HardDrive, Radio, TriangleAlert, Video } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -7,7 +7,7 @@ import { resolveConnectionStatus, useAppContext } from '../../app/context'
 import { ConflictTimeRange } from '../shared/ConflictWarning'
 import { useCoarseNow, useNow } from '../shared/now-context'
 import { useConflictPreview } from '../shared/useConflictPreview'
-import { skipTimerTask } from '../../services/api'
+import { getFailureSummary, skipTimerTask, type RecordingFailureSummary } from '../../services/api'
 import type { DiskStatus, RecordingTaskDto, TaskErrorLogEntry } from '../../types'
 import { ChannelProtocolBadge } from '@/components/channel-protocol-badge'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
@@ -23,7 +23,6 @@ import { formatRecordingTime, formatRemaining, readThresholdGiB, thresholdBytes,
 import { useRecordingRuntime } from '../shared/useRecordingRuntime'
 import { useStorageForecast } from '../shared/useStorageForecast'
 import { dayMs as nextDay } from '../tasks/task-filters'
-import { useTaskPage } from '../tasks/useTaskPage'
 
 const recentTsWindow = 15 * 60 * 1000
 const clock = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
@@ -35,25 +34,27 @@ type OverviewAlert = {
   title: string
   message: string
   task?: RecordingTaskDto
+  retry?: RecordingTaskDto
   timestamp?: number
 }
 
-const getAlerts = (tasks: RecordingTaskDto[], entries: TaskErrorLogEntry[], now: number,
-  disk: DiskStatus | null, threshold: number, remaining: number | null) => {
+const getAlerts = (tasks: RecordingTaskDto[], failures: RecordingFailureSummary | null | undefined,
+  entries: TaskErrorLogEntry[], now: number, disk: DiskStatus | null, threshold: number, remaining: number | null) => {
   const alerts: OverviewAlert[] = []
-  const active = new Map<number, RecordingTaskDto>()
-  for (const task of tasks) {
-    if (normalizeStatus(task.status) === 'Recording') active.set(task.id, task)
-    const finishedAt = Date.parse(task.finishedAt ?? '')
-    if (normalizeStatus(task.status) === 'Failed' && finishedAt >= now - nextDay) {
-      alerts.push({ id: `failed-${task.id}`, kind: 'error', title: `${task.channelName} · 录制失败`,
-        message: task.errorMessage || taskName(task), task, timestamp: finishedAt })
-    }
+  const active = new Map(tasks.map(task => [task.id, task]))
+  for (const { task, failureCount, activeRetry } of failures?.items ?? []) {
+    const retry = activeRetry ? active.get(activeRetry.id) ?? activeRetry : undefined
+    alerts.push({
+      id: `failed-${task.id}`, kind: retry ? 'warning' : 'error',
+      title: `${task.channelName} · 录制失败${failureCount > 1 ? ` × ${failureCount}` : ''}`,
+      message: task.errorMessage || taskName(task), task, retry, timestamp: Date.parse(task.finishedAt!),
+    })
   }
 
   const latestTsEntries = new Map<number, TaskErrorLogEntry>()
   for (const entry of active.size === 0 ? [] : entries) {
-    if (!active.has(entry.taskId)) continue
+    const task = active.get(entry.taskId)
+    if (!task || normalizeStatus(task.status) !== 'Recording') continue
     const timestamp = Date.parse(entry.timestamp)
     if (!Number.isFinite(timestamp) || timestamp < now - recentTsWindow) continue
     const previous = latestTsEntries.get(entry.taskId)
@@ -172,10 +173,19 @@ export default function OverviewPage() {
   const planned = useMemo(() => tasks.filter(task =>
     normalizeStatus(task.status) === 'Pending' && Date.parse(task.startTime) <= now + nextDay)
     .sort((left, right) => Date.parse(left.startTime) - Date.parse(right.startTime)), [tasks, now])
-  const failures = useTaskPage('status=Failed&finishedOnly=true&pageSize=5', null, app.taskRevision)
-  const alerts = useMemo(() => getAlerts([...tasks, ...(failures?.items ?? [])], taskErrorLog, now, disk, threshold, remaining),
-    [tasks, failures, taskErrorLog, now, disk, threshold, remaining])
   const forecastTime = useCoarseNow(60_000)
+  const [failures, setFailures] = useState<RecordingFailureSummary | null>()
+  useEffect(() => {
+    const controller = new AbortController()
+    void getFailureSummary(controller.signal).then(summary => {
+      if (!controller.signal.aborted) setFailures(summary)
+    }).catch(() => {
+      if (!controller.signal.aborted) setFailures(null)
+    })
+    return () => controller.abort()
+  }, [app.taskRevision, forecastTime])
+  const alerts = useMemo(() => getAlerts(tasks, failures, taskErrorLog, now, disk, threshold, remaining),
+    [tasks, failures, taskErrorLog, now, disk, threshold, remaining])
   const { preview, error: forecastError } = useConflictPreview({
     from: forecastTime.toISOString(),
     until: new Date(forecastTime.getTime() + nextDay).toISOString(),
@@ -347,7 +357,8 @@ export default function OverviewPage() {
             <h2 id="overview-alerts" className="scroll-mt-20 text-lg font-semibold tracking-tight sm:text-xl">需要处理</h2>
             <Link className="text-xs text-primary hover:underline" to="/tasks?tab=completed&status=Failed&range=recent">查看近 24 小时失败 ›</Link>
           </div>
-          {alertCount === 0 ? <Empty>{failures?.error ?? (runtime && failures ? '暂无需要处理的异常' : '正在获取异常状态…')}</Empty> : (
+          {failures === null && <p role="status" className="py-2 text-sm text-muted-foreground">暂时无法获取录制失败摘要</p>}
+          {alertCount === 0 ? failures !== null && <Empty>{runtime && failures ? '暂无需要处理的异常' : '正在获取异常状态…'}</Empty> : (
             <ul className="divide-y">
               {preview && conflict && (
                 <li>
@@ -365,6 +376,8 @@ export default function OverviewPage() {
               )}
               {alerts.slice(0, 5).map(alert => {
                 const Icon = alert.kind === 'disk' ? HardDrive : alert.kind === 'error' ? CircleAlert : TriangleAlert
+                const retry = alert.retry
+                const pending = retry && normalizeStatus(retry.status) === 'Pending'
                 return (
                   <li key={alert.id}>
                     <OverviewRow to={alert.task ? `/tasks?task=${alert.task.id}` : '/recordings'}>
@@ -374,11 +387,22 @@ export default function OverviewPage() {
                       </span>
                       <div className="min-w-0 flex-1">
                         <p className="text-sm font-semibold">{alert.title}</p>
-                        {alert.task && <TaskRetryInfo task={alert.task} />}
+                        {alert.task && !retry && <TaskRetryInfo task={alert.task} />}
                         <p className="mt-1 line-clamp-2 text-xs leading-5 text-muted-foreground">{alert.message}</p>
                       </div>
                       {alert.timestamp !== undefined && <time dateTime={new Date(alert.timestamp).toISOString()} className="shrink-0 text-xs tabular-nums text-muted-foreground">{clock.format(alert.timestamp)}</time>}
                     </OverviewRow>
+                    {retry && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 pl-[52px] pr-2 text-xs sm:pl-14">
+                        <Link className="text-primary hover:underline" to={`/tasks?task=${retry.id}`}>
+                          {isAutoRetry(retry) ? `自动重试第 ${retry.autoRetryAttempt} 次` : '手动重试'} #{retry.id} · {' '}
+                          {pending ? pendingLabel(retry, runtime?.pendingReasons[retry.id], now) ?? '等待中' : '录制中'}
+                        </Link>
+                        {pending && isAutoRetry(retry) && (
+                          <Button size="sm" variant="outline" onClick={() => setCancelTarget(retry)}>取消自动重试</Button>
+                        )}
+                      </div>
+                    )}
                   </li>
                 )
               })}

@@ -161,6 +161,87 @@ public sealed partial class RecordingManager
         return (task.EndTime - task.StartTime).TotalSeconds;
     }
 
+    internal static long GetRootId(RecordingTask task, IReadOnlyDictionary<long, RecordingTask> retries)
+    {
+        // 已知根 ID 时无需查找；旧记录只沿更小的父 ID 追溯，防止坏数据形成环。
+        while (task.RetryRootTaskId is null && task.RetryOfTaskId is { } parentId &&
+               parentId < task.Id && retries.TryGetValue(parentId, out var parent))
+        {
+            task = parent;
+        }
+        return task.RetryRootTaskId ?? task.RetryOfTaskId ?? task.Id;
+    }
+
+    internal RecordingFailureSummary GetFailureSummary(DateTimeOffset now)
+    {
+        var tasks = _taskStore.GetAll();
+        var since = now.AddDays(-1);
+        var parentIds = tasks.Where(task => task.RetryRootTaskId is null && task.RetryOfTaskId.HasValue)
+            .Select(task => task.RetryOfTaskId!.Value).ToHashSet();
+        var parents = parentIds.Count == 0
+            ? new Dictionary<long, RecordingTask>()
+            : tasks.Where(task => parentIds.Contains(task.Id)).ToDictionary(task => task.Id);
+
+        static bool IsLater(RecordingTask task, RecordingTask failure) =>
+            task.FinishedAt is { } finished && finished != failure.FinishedAt
+                ? finished > failure.FinishedAt
+                : task.Id > failure.Id;
+
+        var groups = new Dictionary<long, (RecordingTask Failure, int Count, RecordingTask? ActiveRetry)>();
+        foreach (var task in tasks)
+        {
+            if (task.Status != RecordingStatus.Failed || task.FinishedAt is not { } finished || finished < since || finished > now)
+            {
+                continue;
+            }
+
+            var rootId = GetRootId(task, parents);
+            if (!groups.TryGetValue(rootId, out var group))
+            {
+                groups.Add(rootId, (task, 1, null));
+                continue;
+            }
+            if (IsLater(task, group.Failure))
+            {
+                group.Failure = task;
+            }
+            group.Count++;
+            groups[rootId] = group;
+        }
+
+        // 手动重试可能从同一父任务分叉，停止的分支不能覆盖其他分支的成功或进行中状态。
+        foreach (var retry in tasks)
+        {
+            if ((retry.RetryRootTaskId ?? retry.RetryOfTaskId) is null || retry.FinishedAt > now)
+            {
+                continue;
+            }
+            var rootId = GetRootId(retry, parents);
+            if (!groups.TryGetValue(rootId, out var group))
+            {
+                continue;
+            }
+            if (retry.Status == RecordingStatus.Completed && IsLater(retry, group.Failure))
+            {
+                groups.Remove(rootId);
+            }
+            else if (retry.Status is RecordingStatus.Pending or RecordingStatus.Recording &&
+                     (group.ActiveRetry is null || retry.Id > group.ActiveRetry.Id))
+            {
+                group.ActiveRetry = retry;
+                groups[rootId] = group;
+            }
+        }
+
+        var items = groups.Values.OrderByDescending(group => group.Failure.FinishedAt)
+            .ThenByDescending(group => group.Failure.Id)
+            .Take(5)
+            .Select(group => new RecordingFailureGroup(ToDto(group.Failure), group.Count,
+                group.ActiveRetry is null ? null : ToDto(group.ActiveRetry)))
+            .ToArray();
+        return new RecordingFailureSummary(groups.Count, items);
+    }
+
     internal RecordingTaskHistoryPage GetTaskHistory(
         int page = 1,
         int pageSize = 20,

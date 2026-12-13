@@ -2542,6 +2542,62 @@ public class RecordingManagerTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(RecordingStatus.Pending)]
+    [InlineData(RecordingStatus.Recording)]
+    public void FailureSummary_MergesParentLinksAndKeepsActiveRetryAcrossBranches(RecordingStatus status)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var root = _store.Add(new RecordingTask { Status = RecordingStatus.Failed, FinishedAt = now.AddDays(-2) });
+        var first = _store.Add(root with { RetryOfTaskId = root.Id, FinishedAt = now.AddHours(-24) });
+        var latest = _store.Add(first with { RetryOfTaskId = first.Id, FinishedAt = now.AddMinutes(-5) });
+        var active = _store.Add(new RecordingTask { RetryRootTaskId = root.Id, RetryOfTaskId = root.Id, Status = status });
+        _store.Add(new RecordingTask { RetryOfTaskId = root.Id, Status = RecordingStatus.Stopped, FinishedAt = now });
+
+        var summary = _manager.GetFailureSummary(now);
+        Assert.Equal(1, summary.Total);
+        var group = Assert.Single(summary.Items);
+        Assert.Equal(latest.Id, group.Task.Id);
+        Assert.Equal(2, group.FailureCount);
+        Assert.Equal(active.Id, group.ActiveRetry?.Id);
+        Assert.Equal(status, group.ActiveRetry?.Status);
+    }
+
+    [Fact]
+    public void FailureSummary_ExcludesRecoveredChainUntilAnotherFailure()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var root = _store.Add(new RecordingTask { Status = RecordingStatus.Failed, FinishedAt = now.AddHours(-2) });
+        var retry = new RecordingTask { RetryRootTaskId = root.Id, RetryOfTaskId = root.Id };
+        _store.Add(retry with { Status = RecordingStatus.Completed, FinishedAt = now.AddHours(-1) });
+        _store.Add(retry with { Status = RecordingStatus.Stopped, FinishedAt = now.AddMinutes(-5) });
+
+        var recovered = _manager.GetFailureSummary(now);
+        Assert.Equal(0, recovered.Total);
+        Assert.Empty(recovered.Items);
+
+        var failed = _store.Add(retry with { Status = RecordingStatus.Failed, FinishedAt = now });
+        var group = Assert.Single(_manager.GetFailureSummary(now).Items);
+        Assert.Equal(failed.Id, group.Task.Id);
+        Assert.Null(group.ActiveRetry);
+    }
+
+    [Fact]
+    public void FailureSummary_OrdersRecentFailuresByTimeThenIdAndCountsBeforeLimiting()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var failed = new RecordingTask { Status = RecordingStatus.Failed };
+        _store.Add(failed);
+        _store.Add(failed with { FinishedAt = now.AddHours(-24).AddTicks(-1) });
+        _store.Add(failed with { FinishedAt = now.AddTicks(1) });
+        var newest = _store.Add(failed with { FinishedAt = now });
+        var tied = Enumerable.Range(0, 5).Select(_ => _store.Add(failed with { FinishedAt = now.AddMinutes(-1) })).ToArray();
+
+        var summary = _manager.GetFailureSummary(now);
+        Assert.Equal(6, summary.Total);
+        Assert.Equal([newest.Id, tied[4].Id, tied[3].Id, tied[2].Id, tied[1].Id], summary.Items.Select(item => item.Task.Id));
+    }
+
     [Fact]
     public void TaskHistory_UsesFinishedTimeThenIdAndClampsAfterFiltering()
     {

@@ -196,6 +196,10 @@ public sealed record ActiveRecordingTasks
     public int HistoryTotal { get; init; }
 }
 
+public sealed record RecordingFailureGroup(RecordingTaskDto Task, int FailureCount, RecordingTaskDto? ActiveRetry);
+
+public sealed record RecordingFailureSummary(int Total, RecordingFailureGroup[] Items);
+
 public sealed record RecordingTaskHistoryPage
 {
     public RecordingTaskDto[] Items { get; init; } = [];

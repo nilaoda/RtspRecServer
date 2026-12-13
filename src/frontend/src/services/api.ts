@@ -125,6 +125,14 @@ export const getActiveTasks = () =>
 export const getTask = (id: string, signal: AbortSignal) =>
   fetchJson<RecordingTaskDto>(`/api/tasks/${encodeURIComponent(id)}`, { silent: true, signal })
 
+export type RecordingFailureSummary = {
+  total: number
+  items: { task: RecordingTaskDto; failureCount: number; activeRetry?: RecordingTaskDto | null }[]
+}
+
+export const getFailureSummary = (signal: AbortSignal) =>
+  fetchJson<RecordingFailureSummary>('/api/tasks/failure-summary', { silent: true, cache: 'no-store', signal })
+
 export const getTaskHistory = (query: URLSearchParams, signal: AbortSignal) =>
   fetchJson<{ items: RecordingTaskDto[]; total: number; page: number }>(`/api/tasks/history?${query}`, { silent: true, signal })
 
