@@ -90,8 +90,8 @@ public sealed class RecordingBackgroundService : BackgroundService
                     }, stoppingToken);
                 }
 
-                var tasks = _manager.GetAllTasks();
-                _logger.LogDebug("录制调度循环开始，当前任务数: {TaskCount}", tasks.Count);
+                var pending = _manager.GetPendingTasks();
+                _logger.LogDebug("录制调度循环开始，待录制任务数: {TaskCount}", pending.Length);
 
                 // 推送系统状态（每 5 秒）
                 if (++_diskCheckCounter >= DiskCheckIntervalSeconds)
@@ -99,11 +99,6 @@ public sealed class RecordingBackgroundService : BackgroundService
                     _diskCheckCounter = 0;
                     await PushSystemStatusAsync(config, stoppingToken);
                 }
-
-                var pending = tasks
-                    .Where(t => t.Status == RecordingStatus.Pending)
-                    .OrderBy(t => t.StartTime)
-                    .ToList();
 
                 foreach (var pendingTask in pending)
                 {

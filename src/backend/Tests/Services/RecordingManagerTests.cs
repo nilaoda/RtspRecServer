@@ -2229,6 +2229,83 @@ public class RecordingManagerTests : IDisposable
     }
 
     [Fact]
+    public void PendingTasks_TrackChangesAndBreakStartTimeTiesById()
+    {
+        var start = DateTimeOffset.UtcNow;
+        var end = start.AddHours(1);
+        var first = AddTask(true, start, end);
+        var second = AddTask(true, start, end);
+        var third = AddTask(true, start.AddMinutes(10), end);
+        AddTask(true, start, end, RecordingStatus.Completed);
+
+        _store.TryUpdate(third.Id, task => task with { StartTime = start.AddMinutes(-1) });
+        Assert.Equal([third.Id, first.Id, second.Id], _manager.GetPendingTasks().Select(task => task.Id));
+
+        _store.TryUpdate(third.Id, task => task with { Status = RecordingStatus.Recording });
+        _store.Remove(first.Id);
+        Assert.Equal(second, Assert.Single(_manager.GetPendingTasks()));
+    }
+
+    [Fact]
+    public void TaskStore_ThrottlesOnlyProgressAndFlushesOnShutdown()
+    {
+        var directory = Directory.CreateTempSubdirectory("rtsp-snapshot-");
+        var path = Path.Combine(directory.FullName, "tasks.json");
+        long SavedBytes() => System.Text.Json.JsonSerializer.Deserialize(
+            File.ReadAllBytes(path), RtspJsonContext.Default.ListRecordingTask)!.Single().BytesWritten;
+        try
+        {
+            using (var store = new RecordingTaskStore(NullLogger<RecordingTaskStore>.Instance, path))
+            {
+                var task = store.Add(new RecordingTask { Status = RecordingStatus.Recording });
+                store.UpdateProgress(task.Id, 188, null, out _);
+                store.SaveIfNeeded(TimeSpan.FromSeconds(1));
+                Assert.Equal(188, SavedBytes());
+
+                store.UpdateProgress(task.Id, 376, null, out _);
+                store.SaveIfNeeded(TimeSpan.FromMinutes(5));
+                Assert.Equal(188, SavedBytes());
+                Assert.Equal(376, store.GetById(task.Id)!.BytesWritten);
+                store.SaveIfNeeded(TimeSpan.FromSeconds(301));
+                Assert.Equal(376, SavedBytes());
+
+                store.UpdateProgress(task.Id, 564, null, out _);
+                store.TryUpdate(task.Id, current => current with { EndTime = DateTimeOffset.UtcNow });
+                store.SaveIfNeeded(TimeSpan.FromSeconds(302));
+                Assert.Equal(564, SavedBytes());
+                store.UpdateProgress(task.Id, 752, null, out _);
+            }
+            Assert.Equal(752, SavedBytes());
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void TaskStore_RetriesFailedSnapshotWithoutLosingPreviousFile()
+    {
+        var task = _store.Add(new RecordingTask());
+        _store.SaveIfNeeded(TimeSpan.Zero);
+        var original = File.ReadAllBytes(_tasksPath);
+        var blocker = Directory.CreateDirectory(_tasksPath + ".tmp");
+        try
+        {
+            _store.Remove(task.Id);
+            _store.SaveIfNeeded(TimeSpan.FromSeconds(1));
+            Assert.Equal(original, File.ReadAllBytes(_tasksPath));
+        }
+        finally
+        {
+            blocker.Delete();
+        }
+
+        _store.SaveIfNeeded(TimeSpan.FromMinutes(1));
+        Assert.Equal("[]", File.ReadAllText(_tasksPath).Trim());
+    }
+
+    [Fact]
     public void TaskStore_LegacyJsonDefaultsFalseAndPersistsLookback()
     {
         var directory = Directory.CreateTempSubdirectory("rtsp-lookback-store-");
@@ -2257,6 +2334,7 @@ public class RecordingManagerTests : IDisposable
                 Assert.True(lookback.IsLookback);
                 Assert.Equal("legacy", legacy.TaskName);
                 Assert.Equal("lookback", lookback.TaskName);
+                Assert.Equal([41L, 42L], reloaded.GetPending().Select(task => task.Id).Order());
             }
         }
         finally

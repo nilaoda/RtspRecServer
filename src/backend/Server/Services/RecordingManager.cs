@@ -71,6 +71,17 @@ public sealed class RecordingManager
         return mergedTasks;
     }
 
+    internal RecordingTask[] GetPendingTasks()
+    {
+        var pending = _taskStore.GetPending();
+        Array.Sort(pending, (left, right) =>
+        {
+            var byStart = left.StartTime.CompareTo(right.StartTime);
+            return byStart != 0 ? byStart : left.Id.CompareTo(right.Id);
+        });
+        return pending;
+    }
+
     public RecordingTask? GetTask(long id)
     {
         var task = _taskStore.GetById(id);
@@ -329,7 +340,7 @@ public sealed class RecordingManager
     public int RemovePendingTasksByTimer(long timerId)
     {
         var removed = 0;
-        foreach (var task in _taskStore.GetAll().Where(t => t.TimerId == timerId && t.Status == RecordingStatus.Pending))
+        foreach (var task in _taskStore.GetPending().Where(t => t.TimerId == timerId))
         {
             if (DeleteTask(task.Id))
             {
@@ -665,10 +676,7 @@ public sealed class RecordingManager
     public int RemovePendingAutoRecTasksByRule(long ruleId)
     {
         var removed = 0;
-        foreach (var task in _taskStore.GetAll().Where(t =>
-                     t.AutoRecRuleId == ruleId &&
-                     t.Status == RecordingStatus.Pending &&
-                     !t.AutoRecOverride))
+        foreach (var task in _taskStore.GetPending().Where(t => t.AutoRecRuleId == ruleId && !t.AutoRecOverride))
         {
             if (DeleteTask(task.Id))
             {
@@ -1169,16 +1177,7 @@ public sealed class RecordingManager
                         lastBytes = progress.BytesWritten;
                         var currentBitrate = session.GetCurrentBitrateKbps();
                         var pcrElapsed = session.GetPcrElapsedSeconds();
-                        RecordingTask? previousTask = null;
-                        var update = _taskStore.TryUpdate(started.Id, current =>
-                        {
-                            previousTask = current;
-                            return current with
-                            {
-                                BytesWritten = progress.BytesWritten,
-                                TsCheck = progress.TsCheck ?? current.TsCheck
-                            };
-                        });
+                        var update = _taskStore.UpdateProgress(started.Id, progress.BytesWritten, progress.TsCheck, out var previousTask);
 
                         if (update is not null)
                         {
@@ -1341,7 +1340,7 @@ public sealed class RecordingManager
                 SourceLimit = capacity.SourceLimit,
                 ActiveWriterCount = capacity.WriterCount,
                 WriterLimit = capacity.WriterLimit,
-                PendingReasons = _taskStore.GetAll().Where(task => task.Status == RecordingStatus.Pending).ToDictionary(
+                PendingReasons = _taskStore.GetPending().ToDictionary(
                     task => task.Id,
                     task => GetTimeWaitReason(task, now) ?? capacity.GetWaitReason(LiveRecordingSourceKey.FromTask(task)) ?? "dispatch")
             };
