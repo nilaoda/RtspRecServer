@@ -472,7 +472,7 @@ const ChannelsPage = () => {
   const probeAll = () => void runProbe(channels.map((channel) => channel.id))
   const probeSelected = () => void runProbe(selectedChannels.map((channel) => channel.id))
 
-  const assignGroupToChannels = useCallback(async (ids: number[], group: string | null) => {
+  const assignGroupToChannels = useCallback(async (ids: number[], group: string | null, oldGroup?: string) => {
     if (ids.length === 0) {
       return null
     }
@@ -483,6 +483,16 @@ const ChannelsPage = () => {
         ? { id, clearGroup: true }
         : { id, group })
       const result = await bulkEditChannels(items)
+      setDrafts((previous) => {
+        const next = { ...previous }
+        for (const id of result.succeededIds) {
+          const draft = previous[id]
+          // 重命名或删除分组时，保留行内已改选的其他分组。
+          if (!draft || (oldGroup !== undefined && draft.group !== oldGroup)) continue
+          next[id] = { ...draft, group: group ?? '' }
+        }
+        return next
+      })
       if (result.failed === 0) {
         toast.success(`已更新 ${result.succeeded} 个频道的分组`)
       } else if (result.succeeded > 0) {
@@ -520,7 +530,7 @@ const ChannelsPage = () => {
     if (ids.length === 0) {
       return
     }
-    await assignGroupToChannels(ids, newName)
+    await assignGroupToChannels(ids, newName, oldGroup)
   }
 
   const onDeleteGroup = async () => {
@@ -532,7 +542,7 @@ const ChannelsPage = () => {
       .filter((channel) => (channel.group?.trim() || '') === target)
       .map((channel) => channel.id)
     setGroupDeleteTarget(null)
-    await assignGroupToChannels(ids, null)
+    await assignGroupToChannels(ids, null, target)
   }
 
   const onBulkGroupApply = async () => {
