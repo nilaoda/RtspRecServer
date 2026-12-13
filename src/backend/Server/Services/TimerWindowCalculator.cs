@@ -30,11 +30,17 @@ public static class TimerWindowCalculator
     /// </summary>
     public static TimerWindow? TryGetCurrentWindow(RecordingTimer timer, DateTimeOffset now, TimeZoneInfo? timeZone = null)
     {
-        var tz = timeZone ?? TimeZoneInfo.Local;
-        var todayLocal = TimeZoneInfo.ConvertTime(now, tz).Date;
+        return EnumerateOverlappingWindows(timer, now, now, timeZone ?? TimeZoneInfo.Local).FirstOrDefault();
+    }
 
-        return EnumerateWindows(timer, todayLocal.AddDays(-1), 3, tz)
-            .FirstOrDefault(w => now >= w.EffectiveStart && now < w.EffectiveEnd);
+    internal static IEnumerable<TimerWindow> EnumerateOverlappingWindows(
+        RecordingTimer timer, DateTimeOffset from, DateTimeOffset through, TimeZoneInfo timeZone)
+    {
+        // 先按实际余量扩展查询范围，再回溯一天覆盖跨午夜的规则。
+        var firstDate = TimeZoneInfo.ConvertTime(from.AddMinutes(-timer.PostOffsetMinutes), timeZone).Date.AddDays(-1);
+        var lastDate = TimeZoneInfo.ConvertTime(through.AddMinutes(timer.PreOffsetMinutes), timeZone).Date;
+        return EnumerateWindows(timer, firstDate, (lastDate - firstDate).Days + 1, timeZone)
+            .Where(w => w.EffectiveEnd > from && w.EffectiveStart <= through);
     }
 
     /// <summary>
@@ -87,10 +93,11 @@ public static class TimerWindowCalculator
             }
 
             var windowStart = AtDate(date, startTime, tz);
-            var windowEnd = AtDate(date, endTime, tz);
+            var windowEnd = AtDate(endTime <= startTime ? date.AddDays(1) : date, endTime, tz);
             if (windowEnd <= windowStart)
             {
-                windowEnd = windowEnd.AddDays(1);
+                // 夏令时跳过的本地时段不能被误当作跨午夜的长录制。
+                continue;
             }
 
             yield return new TimerWindow

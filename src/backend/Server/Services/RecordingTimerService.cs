@@ -87,6 +87,26 @@ public sealed class RecordingTimerService
             return;
         }
 
+        var lookAheadEnd = now.AddDays(LookAheadDays);
+        var timeZone = _configurationService.GetTimeZone();
+        var upcoming = new List<(RecordingTimer Timer, List<TimerWindow> Windows)>();
+        foreach (var timer in timers)
+        {
+            var windows = TimerWindowCalculator.EnumerateOverlappingWindows(timer, now, lookAheadEnd, timeZone)
+                .Where(window => timer.LastTriggeredAt is null || timer.LastTriggeredAt < window.WindowStart)
+                .ToList();
+            if (windows.Count > 0)
+            {
+                upcoming.Add((timer, windows));
+            }
+        }
+
+        // 通常没有新窗口，不必每秒读取频道和排序全部历史任务。
+        if (upcoming.Count == 0)
+        {
+            return;
+        }
+
         var channels = _configurationService.GetChannels();
         var tasks = _recordingManager.GetAllTasks();
         var activeTasks = tasks.Where(t => t.Status is RecordingStatus.Pending or RecordingStatus.Recording).ToList();
@@ -94,20 +114,9 @@ public sealed class RecordingTimerService
         var skippedWindows = tasks.Where(t => t.IsSkipped)
             .Select(t => (t.TimerId, t.TimerWindowStart, LegacyEnd: t.TimerWindowStart.HasValue ? (DateTimeOffset?)null : t.EndTime))
             .ToHashSet();
-        var lookAheadEnd = now.AddDays(LookAheadDays);
-        var timeZone = _configurationService.GetTimeZone();
-        var todayLocal = TimeZoneInfo.ConvertTime(now, timeZone).Date;
 
-        foreach (var timer in timers)
+        foreach (var (timer, windows) in upcoming)
         {
-            // 从昨天开始枚举（覆盖跨午夜的在播窗口），筛选出未触发、仍在进行或三天内即将开始的窗口
-            var windows = TimerWindowCalculator
-                .EnumerateWindows(timer, todayLocal.AddDays(-1), LookAheadDays + 2, timeZone)
-                .Where(w =>
-                    w.EffectiveEnd > now &&
-                    w.EffectiveStart <= lookAheadEnd &&
-                    (timer.LastTriggeredAt is null || timer.LastTriggeredAt < w.WindowStart));
-
             foreach (var window in windows)
             {
                 if (skippedWindows.Contains((timer.Id, window.WindowStart, null)) ||

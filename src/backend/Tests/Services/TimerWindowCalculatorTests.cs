@@ -89,6 +89,31 @@ public class TimerWindowCalculatorTests
     }
 
     [Fact]
+    public void CurrentWindow_IncludesPostOffsetAfterSecondMidnight()
+    {
+        var timer = MakeTimer("23:30", "01:00", OnlyMonday, post: 1440);
+        var now = Local("2026-11-18T00:30:00"); // 周三，周一的跨夜规则仍在延录
+
+        var window = TimerWindowCalculator.TryGetCurrentWindow(timer, now, Tz);
+
+        Assert.NotNull(window);
+        Assert.Equal(Local("2026-11-16T23:30:00"), window.WindowStart);
+        Assert.Equal(Local("2026-11-18T01:00:00"), window.EffectiveEnd);
+        Assert.Null(TimerWindowCalculator.TryGetCurrentWindow(timer, window.EffectiveEnd, Tz));
+    }
+
+    [Fact]
+    public void CrossMidnightWindow_UsesOffsetOfEndDate()
+    {
+        var tz = TimeZoneInfo.FindSystemTimeZoneById("America/New_York");
+        var timer = MakeTimer("23:30", "04:00", EveryDay);
+
+        var window = Assert.Single(TimerWindowCalculator.EnumerateWindows(timer, new DateTime(2026, 3, 7), 1, tz));
+
+        Assert.Equal(new DateTimeOffset(2026, 3, 8, 4, 0, 0, TimeSpan.FromHours(-4)), window.WindowEnd);
+    }
+
+    [Fact]
     public void CurrentWindow_ReturnsNullOutsideWeekday()
     {
         var timer = MakeTimer(weekdays: OnlyMonday);
