@@ -23,6 +23,7 @@ import {
   type TaskEditorSession,
 } from './task-edit-policy'
 import { getTaskFormInitialValues, type TaskFormInitialValues } from './task-form-values'
+import { matchesTask, tabStatuses, taskFilters } from './task-filters'
 import TsCheckDialog from './TsCheckDialog'
 import PlayLinkMenu from '../shared/play-link-menu'
 import { tsCodecText, tsTrackText, tsVerdictClass, tsVerdictLabel } from './ts-display'
@@ -319,10 +320,30 @@ const TasksPage = () => {
   const detailsRequest = useRef(0)
   const [logModal, setLogModal] = useState<{ title: string; content: string; truncated: boolean } | null>(null)
   const [logLoading, setLogLoading] = useState(false)
-  const [selectedTab, setActiveTab] = useState<TaskTab>('active')
-  const activeTab = linkedTask ? getTaskTab(normalizeStatus(linkedTask.status)) : selectedTab
-  const emptyMessage = linkedTaskId === null ? taskTabs[activeTab].empty : '未找到该录制任务'
-  const [page, setPage] = useState(1)
+  const range = searchParams.get('range')
+  const filterTime = range === 'next' || range === 'recent' ? now.getTime() : new Date(now).setHours(0, 0, 0, 0)
+  const filters = useMemo(() => taskFilters(searchParams, new Date(filterTime)), [searchParams, filterTime])
+  const activeTab = linkedTask ? getTaskTab(normalizeStatus(linkedTask.status)) : filters.tab
+  const filterCount = [filters.status, filters.source, filters.range].filter(Boolean).length
+  const hasFilters = filterCount > 0 || Boolean(filters.query)
+  const [showFilters, setShowFilters] = useState(false)
+  const emptyMessage = linkedTaskId !== null ? '未找到该录制任务'
+    : hasFilters ? '没有符合筛选条件的任务' : taskTabs[activeTab].empty
+  const requestedPage = Number(searchParams.get('page'))
+  const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1
+  const updateFilter = (key: string, value: string) => {
+    const next = new URLSearchParams(searchParams)
+    next.delete('page')
+    if (key === 'range') {
+      next.delete('start')
+      next.delete('end')
+    }
+    if (value) next.set(key, value)
+    else next.delete(key)
+    setSearchParams(next, { replace: true })
+  }
+  const setPage = (value: number) => updateFilter('page', String(value))
+  const resetFilters = (tab: string) => setSearchParams(tab === 'completed' ? { tab } : {})
   const [selectedTaskIds, setSelectedTaskIds] = useState<Set<number>>(() => new Set())
   const [bulkStopConfirmOpen, setBulkStopConfirmOpen] = useState(false)
   const [bulkDeleteConfirmOpen, setBulkDeleteConfirmOpen] = useState(false)
@@ -340,7 +361,7 @@ const TasksPage = () => {
 
   const visibleTasks = useMemo(() => {
     if (linkedTaskId !== null) return linkedTask ? [linkedTask] : []
-    const filtered = tasks.filter((task) => getTaskTab(normalizeStatus(task.status)) === activeTab)
+    const filtered = tasks.filter((task) => matchesTask(task, normalizeStatus(task.status), filters))
     return [...filtered].sort((left, right) => {
       if (activeTab === 'active') {
         const leftStatus = normalizeStatus(left.status)
@@ -367,7 +388,7 @@ const TasksPage = () => {
       }
       return right.id - left.id
     })
-  }, [tasks, activeTab, linkedTask, linkedTaskId])
+  }, [tasks, activeTab, linkedTask, linkedTaskId, filters])
 
   const totalPages = Math.max(1, Math.ceil(visibleTasks.length / PAGE_SIZE))
   const currentPage = Math.min(page, totalPages)
@@ -379,8 +400,8 @@ const TasksPage = () => {
   const rangeEnd = Math.min(currentPage * PAGE_SIZE, visibleTasks.length)
 
   const selectedTasks = useMemo(
-    () => (linkedTaskId === null ? tasks : visibleTasks).filter((task) => selectedTaskIds.has(task.id)),
-    [linkedTaskId, tasks, visibleTasks, selectedTaskIds],
+    () => visibleTasks.filter((task) => selectedTaskIds.has(task.id)),
+    [visibleTasks, selectedTaskIds],
   )
   const selectedRecordingIds = useMemo(
     () => selectedTasks.filter((task) => normalizeStatus(task.status) === 'Recording').map((task) => task.id),
@@ -431,11 +452,12 @@ const TasksPage = () => {
     clearSelection()
     setBulkStopConfirmOpen(false)
     setBulkDeleteConfirmOpen(false)
-  }, [clearSelection, linkedTaskId])
+  }, [clearSelection, linkedTaskId, activeTab, filters.query, filters.status, filters.source, filters.range, filters.start, filters.end])
 
   useEffect(() => {
     setSelectedTaskIds((previous) => {
-      const existing = new Set(tasks.map((task) => task.id))
+      if (!previous.size) return previous
+      const existing = new Set(visibleTasks.map((task) => task.id))
       let changed = false
       const next = new Set<number>()
       for (const id of previous) {
@@ -447,11 +469,7 @@ const TasksPage = () => {
       }
       return changed ? next : previous
     })
-  }, [tasks])
-
-  useEffect(() => {
-    setPage((current) => Math.min(current, totalPages))
-  }, [totalPages])
+  }, [visibleTasks])
 
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState<{ isOpen: boolean; taskId: number | null }>({ isOpen: false, taskId: null })
   const [stopConfirmOpen, setStopConfirmOpen] = useState<{ isOpen: boolean; taskId: number | null }>({ isOpen: false, taskId: null })
@@ -494,8 +512,6 @@ const TasksPage = () => {
         toast.success('已创建重试任务')
       }
       setRetryTarget(null)
-      setActiveTab(failed ? 'completed' : 'active')
-      setPage(1)
       clearSelection()
       setSearchParams({ task: String(task.id) })
       void reloadTasks()
@@ -802,12 +818,7 @@ const TasksPage = () => {
       <Card>
         <Tabs
           value={activeTab}
-          onValueChange={(value) => {
-            setActiveTab(value as TaskTab)
-            if (linkedTaskId !== null) setSearchParams({})
-            setPage(1)
-            setSelectedTaskIds(new Set())
-          }}
+          onValueChange={resetFilters}
         >
           <CardHeader className="flex flex-row flex-wrap items-center gap-3 space-y-0 border-b pb-3">
             <CardTitle className="text-lg font-medium">任务列表</CardTitle>
@@ -836,13 +847,55 @@ const TasksPage = () => {
           </CardHeader>
           <CardContent className="p-0">
             <TabsContent value={activeTab} className="m-0">
+              {linkedTaskId === null && (
+                <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3">
+                  <Input type="search" className="h-9 min-w-32 flex-1 sm:max-w-sm" placeholder="搜索任务、频道或 ID"
+                    aria-label="搜索任务、频道或 ID" value={filters.query} onChange={event => updateFilter('q', event.target.value)} />
+                  <Button size="sm" variant={filterCount ? 'secondary' : 'outline'} className="sm:hidden"
+                    aria-expanded={showFilters} onClick={() => setShowFilters(!showFilters)}>
+                    筛选{filterCount > 0 && ` (${filterCount})`}
+                  </Button>
+                  <div className={cn('w-full flex-wrap items-center gap-2 sm:contents', showFilters ? 'flex' : 'hidden')}>
+                    <select aria-label="任务状态" className="h-9 rounded-md border bg-card px-2 text-sm"
+                      value={filters.status ?? ''} onChange={event => updateFilter('status', event.target.value)}>
+                      <option value="">全部状态</option>
+                      {tabStatuses[activeTab].map(status => <option key={status} value={status}>{statusLabel[status]}</option>)}
+                    </select>
+                    <select aria-label="任务来源" className="h-9 rounded-md border bg-card px-2 text-sm"
+                      value={filters.source ?? ''} onChange={event => updateFilter('source', event.target.value)}>
+                      <option value="">全部来源</option>
+                      <option value="manual">手动录制</option>
+                      <option value="timer">定时规则</option>
+                      <option value="auto">EPG 自动录制</option>
+                    </select>
+                    <select aria-label="任务时间" className="h-9 rounded-md border bg-card px-2 text-sm"
+                      value={filters.range ?? ''} onChange={event => updateFilter('range', event.target.value)}>
+                      <option value="">全部时间</option>
+                      {activeTab === 'active' ? <option value="next">24 小时内开录</option> : <option value="recent">近 24 小时结束</option>}
+                      <option value="today">今天</option>
+                      <option value="yesterday">昨天</option>
+                      <option value="week">近 7 天</option>
+                      <option value="custom">自定义日期</option>
+                    </select>
+                    {hasFilters && <Button size="sm" variant="ghost" onClick={() => resetFilters(activeTab)}>重置</Button>}
+                    {filters.range === 'custom' && (
+                      <div className="flex w-full flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                        {activeTab === 'active' ? '计划开始' : '任务结束'}
+                        <Input type="date" className="h-9 w-36" aria-label="起始日期" max={filters.end} value={filters.start}
+                          onChange={event => updateFilter('start', event.target.value)} />
+                        至
+                        <Input type="date" className="h-9 w-36" aria-label="截止日期" min={filters.start} value={filters.end}
+                          onChange={event => updateFilter('end', event.target.value)} />
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
               <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/20 px-4 py-2">
                 <div className="flex items-center gap-3">
                   {linkedTaskId !== null && (
                     <Button size="sm" variant="outline" onClick={() => {
-                      setActiveTab(activeTab)
-                      clearSelection()
-                      setSearchParams({})
+                      resetFilters(activeTab)
                     }}>返回全部任务</Button>
                   )}
                   <label className="flex items-center gap-2 text-xs text-muted-foreground lg:hidden">

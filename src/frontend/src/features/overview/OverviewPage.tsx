@@ -15,8 +15,8 @@ import { cn } from '@/lib/utils'
 import { formatBytes, formatDateTime } from '../shared/format'
 import { getRecordingBitrateKbps, normalizeStatus, waitReasonLabel } from '../shared/recording-task'
 import { useRecordingRuntime } from '../shared/useRecordingRuntime'
+import { dayMs as nextDay } from '../tasks/task-filters'
 
-const nextDay = 24 * 60 * 60 * 1000
 const recentTsWindow = 15 * 60 * 1000
 const clock = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 const taskName = (task: RecordingTaskDto) => task.displayName || task.taskName || task.channelName
@@ -209,7 +209,7 @@ export default function OverviewPage() {
         <section aria-labelledby="overview-planned">
           <div className="flex items-baseline justify-between gap-2 border-b pb-3">
             <h2 id="overview-planned" className="text-lg font-semibold tracking-tight sm:text-xl">接下来要录</h2>
-            <span className="text-xs text-muted-foreground">未来 24 小时{planned.length > 0 && ` · ${planned.length} 项`}</span>
+            <Link className="text-xs text-primary hover:underline" to="/tasks?status=Pending&range=next">未来 24 小时 · {planned.length} 项 ›</Link>
           </div>
           {planned.length === 0 ? <Empty>{runtime ? '暂无待录任务' : '正在获取录制计划…'}</Empty> : (
             <ul className="divide-y">
@@ -250,7 +250,7 @@ export default function OverviewPage() {
         <section aria-labelledby="overview-alerts">
           <div className="flex items-baseline justify-between gap-2 border-b pb-3">
             <h2 id="overview-alerts" className="scroll-mt-4 text-lg font-semibold tracking-tight sm:text-xl">需要处理</h2>
-            <span className="text-xs text-muted-foreground">当前异常 · 近 24 小时失败</span>
+            <Link className="text-xs text-primary hover:underline" to="/tasks?tab=completed&status=Failed&range=recent">查看近 24 小时失败 ›</Link>
           </div>
           {alerts.length === 0 ? <Empty>{runtime ? '暂无需要处理的异常' : '正在获取异常状态…'}</Empty> : (
             <ul className="divide-y">
