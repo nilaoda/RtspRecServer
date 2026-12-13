@@ -111,28 +111,11 @@ function DiskThreshold({ value, onChange }: { value: number | null; onChange: (v
   )
 }
 
-function ConflictForecast() {
-  const now = useCoarseNow(60_000)
-  const { preview, error } = useConflictPreview({
-    from: now.toISOString(),
-    until: new Date(now.getTime() + nextDay).toISOString(),
-  })
-  const first = preview?.conflicts[0]
+function CapacityBar({ label, count, limit }: { label: string; count: number; limit: number }) {
+  if (limit <= 0) return null
   return (
-    <div className="mt-2 flex flex-wrap items-baseline gap-x-5 gap-y-1 text-xs leading-5 text-[#b3c7c2] sm:text-sm">
-      <span>未来 24 小时并发峰值 {preview ? (
-        <strong className="font-medium text-white">
-          收流 {preview.peakSources}/{preview.sourceLimit} 路 · 写入 {preview.peakWriters}/{preview.writerLimit} 个
-          {preview.estimated && '（估算）'}
-        </strong>
-      ) : error ? '暂时无法获取' : '计算中…'}</span>
-      {first ? (
-        <Link className="text-amber-200 underline underline-offset-4 hover:text-amber-100"
-          to={`/tasks?view=timeline&date=${formatDateTime(new Date(first.startTime)).slice(0, 10)}`}>
-          首个冲突时段：<ConflictTimeRange interval={first} /> ›
-        </Link>
-      ) : preview && !preview.truncated && <span>未发现并发冲突</span>}
-    </div>
+    <Progress aria-label={`${label}占用比例`} value={Math.min(100, count / limit * 100)}
+      className="h-1 bg-white/15" indicatorClassName={cn('motion-reduce:transition-none', count >= limit ? 'bg-amber-400' : 'bg-emerald-400')} />
   )
 }
 
@@ -146,11 +129,11 @@ const Metric = ({ icon, label, value, unit, children, className }: {
 }) => (
   <div className={cn('min-w-0', className)}>
     <dt className="flex items-center gap-2 text-xs font-medium text-[#b3c7c2] sm:text-sm">{icon}{label}</dt>
-    <dd className="mt-3 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-[#f2f8f5]">
-      <span className="text-[1.8rem] font-semibold leading-none tracking-tight tabular-nums sm:text-3xl xl:text-[2.5rem]">{value}</span>
+    <dd className="mt-1.5 flex flex-wrap items-baseline gap-x-1.5 sm:mt-2 gap-y-0.5 text-[#f2f8f5]">
+      <span className="text-2xl font-semibold leading-none tracking-tight tabular-nums sm:text-3xl">{value}</span>
       {unit && <span className="text-xs text-[#b3c7c2] sm:text-sm">{unit}</span>}
     </dd>
-    <dd className="mt-2 text-xs leading-5 text-[#b3c7c2]">{children}</dd>
+    <dd className="mt-1.5 flex min-h-4 items-center text-xs leading-4 text-[#b3c7c2]">{children}</dd>
   </div>
 )
 
@@ -192,7 +175,15 @@ export default function OverviewPage() {
   const failures = useTaskPage('status=Failed&finishedOnly=true&pageSize=5', null, app.taskRevision)
   const alerts = useMemo(() => getAlerts([...tasks, ...(failures?.items ?? [])], taskErrorLog, now, disk, threshold, remaining),
     [tasks, failures, taskErrorLog, now, disk, threshold, remaining])
-  const alertCount = alerts.length + (failures ? failures.total - failures.items.length : 0)
+  const forecastTime = useCoarseNow(60_000)
+  const { preview, error: forecastError } = useConflictPreview({
+    from: forecastTime.toISOString(),
+    until: new Date(forecastTime.getTime() + nextDay).toISOString(),
+  })
+  const conflict = preview?.conflicts[0]
+  const alertCount = alerts.length + (failures ? failures.total - failures.items.length : 0) + (conflict ? 1 : 0)
+  const statusKnown = runtime !== null && connectionStatus !== 'disconnected'
+  const recording = statusKnown && runtime.activeWriterCount > 0
   const channelById = useMemo(() => new Map(channels.map(channel => [channel.id, channel])), [channels])
   const diskWarning = alerts[0]?.kind === 'disk'
   const [freeSpace, freeUnit] = disk ? formatBytes(disk.freeBytes).split(' ') : ['—']
@@ -213,17 +204,17 @@ export default function OverviewPage() {
   }
 
   return (
-    <div className="mx-auto max-w-[1240px] space-y-6 pb-6">
+    <div className="mx-auto max-w-[1240px] space-y-5 pb-6 sm:space-y-6">
       {connectionStatus === 'disconnected' && (
         <p role="status" className="rounded-lg border border-amber-500/25 bg-amber-500/10 px-4 py-3 text-sm">服务连接中断，任务和磁盘状态可能已过时。</p>
       )}
 
       <section aria-labelledby="overview-active" className="motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-1">
-        <div className="rounded-xl bg-[#162725] px-4 py-5 text-[#f2f8f5] sm:px-7 sm:py-6 dark:ring-1 dark:ring-white/10">
+        <div className="rounded-xl bg-[#162725] p-4 text-[#f2f8f5] sm:px-6 sm:py-5 dark:ring-1 dark:ring-white/10">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 id="overview-active" className="flex items-center gap-2.5 text-xl font-semibold tracking-tight sm:text-2xl">
-              <span aria-hidden="true" className={cn('h-2 w-2 rounded-full', (runtime?.activeWriterCount ?? 0) > 0 ? 'bg-emerald-400' : 'bg-[#82948f]')} />
-              正在录制
+            <h2 id="overview-active" className="flex items-center gap-2 text-base font-semibold tracking-tight sm:text-xl">
+              <span aria-hidden="true" className={cn('h-2 w-2 rounded-full', recording ? 'bg-emerald-400' : 'bg-[#82948f]')} />
+              {!statusKnown ? '状态待确认' : recording ? `正在录制 ${runtime.activeWriterCount} 项` : '当前空闲'}
             </h2>
             <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
               {alertCount > 0 && (
@@ -236,19 +227,21 @@ export default function OverviewPage() {
               </Link>
             </div>
           </div>
-          <dl className="mt-5 grid grid-cols-2 gap-x-2 gap-y-5 border-t border-white/15 pt-5 sm:mt-6 sm:grid-cols-4 sm:gap-0 sm:pt-6">
-            <Metric icon={<Video aria-hidden="true" className="h-4 w-4" />} label="写入任务" value={runtime?.activeWriterCount ?? '—'} unit={runtime ? '个' : undefined}>
-              {runtime ? `写入上限 ${runtime.writerLimit} 个` : '等待服务状态'}
+          <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-3 border-y border-white/15 py-3 sm:mt-4 sm:grid-cols-4 sm:gap-0 sm:py-4">
+            <Metric icon={<Video aria-hidden="true" className="h-4 w-4" />} label="写盘任务" value={runtime?.activeWriterCount ?? '—'}
+              unit={runtime ? `/ ${runtime.writerLimit} 个` : undefined} className="sm:pr-5">
+              {runtime ? <CapacityBar label="写盘" count={runtime.activeWriterCount} limit={runtime.writerLimit} /> : '等待服务状态'}
             </Metric>
-            <Metric icon={<Radio aria-hidden="true" className="h-4 w-4" />} label="收流占用" value={runtime?.activeSourceCount ?? '—'} unit={runtime ? '路' : undefined} className="border-l border-white/15 pl-3 sm:pl-5">
-              {runtime ? `收流上限 ${runtime.sourceLimit} 路` : '等待服务状态'}
+            <Metric icon={<Radio aria-hidden="true" className="h-4 w-4" />} label="收流占用" value={runtime?.activeSourceCount ?? '—'}
+              unit={runtime ? `/ ${runtime.sourceLimit} 路` : undefined} className="border-l border-white/15 pl-3 sm:px-5">
+              {runtime ? <CapacityBar label="收流" count={runtime.activeSourceCount} limit={runtime.sourceLimit} /> : '等待服务状态'}
             </Metric>
-            <Metric icon={<Activity aria-hidden="true" className="h-4 w-4" />} label="总写入速率" value={runtime ? (totalBitrateKbps / 1000).toFixed(1) : '—'} unit={runtime ? 'Mbps' : undefined} className="sm:border-l sm:border-white/15 sm:pl-5">
-              各录像文件写入合计
+            <Metric icon={<Activity aria-hidden="true" className="h-4 w-4" />} label="总写入速率" value={runtime ? (totalBitrateKbps / 1000).toFixed(1) : '—'} unit={runtime ? 'Mbps' : undefined} className="sm:border-l sm:border-white/15 sm:px-5">
+              {rate > 0 ? `可录 ${formatRecordingTime(disk?.freeBytes, rate)}${partialRate ? '（估算）' : ''}` : '各录像文件合计'}
             </Metric>
             <Metric icon={<HardDrive aria-hidden="true" className="h-4 w-4" />} label="磁盘剩余" value={freeSpace} unit={freeUnit} className="border-l border-white/15 pl-3 sm:pl-5">
               {disk ? (
-                <span className="flex items-center gap-2">
+                <span className="flex w-full items-center gap-2">
                   <Progress aria-label="磁盘空闲百分比" value={Math.min(100, disk.freeBytes / disk.totalBytes * 100)}
                     className="h-1 max-w-14 bg-white/15" indicatorClassName={cn('motion-reduce:transition-none', diskWarning ? 'bg-amber-400' : 'bg-emerald-400')} />
                   <span className="whitespace-nowrap">共 {formatBytes(disk.totalBytes)}</span>
@@ -256,18 +249,25 @@ export default function OverviewPage() {
               ) : '空间数据不可用'}
             </Metric>
           </dl>
-          <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-1 border-t border-white/15 pt-3 text-xs leading-5 text-[#b3c7c2] sm:text-sm">
-            <span>按当前速率可录 <strong className="font-medium text-white">{formatRecordingTime(disk?.freeBytes, rate)}</strong>{partialRate && '（部分估算）'}</span>
-            <span>未来 24 小时预计新增 <strong className="font-medium text-white">{addedBytes === null ? '未知' : formatBytes(addedBytes)}</strong>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-x-2 text-xs font-medium text-[#c5d8d1]">
+            <span>未来 24 小时预测</span>
+            <DiskThreshold value={customGiB} onChange={setCustomGiB} />
+          </div>
+          <div className="mt-1 flex flex-wrap gap-x-6 gap-y-1 text-xs leading-5 text-[#b3c7c2] tabular-nums sm:text-sm">
+            <span>预计新增 <strong className="font-medium text-white">{addedBytes === null ? '未知' : formatBytes(addedBytes)}</strong>
               <span className={cn('ml-2', diskWarning && 'text-amber-200')}>{formatRemaining(remaining)}</span>
               {missing > 0 && <span className="ml-2 text-amber-200">{addedBytes !== null && '部分估算 · '}{missing} 项码率未知</span>}
             </span>
-            <div className="sm:ml-auto"><DiskThreshold value={customGiB} onChange={setCustomGiB} /></div>
+            <span>并发峰值 {preview ? (
+              <strong className={cn('font-medium', conflict ? 'text-amber-200' : 'text-white')}>
+                收流 {preview.peakSources}/{preview.sourceLimit} 路 · 写盘 {preview.peakWriters}/{preview.writerLimit} 个
+                {preview.estimated && '（估算）'}
+              </strong>
+            ) : forecastError ? '暂时无法获取' : '计算中…'}</span>
           </div>
-          <ConflictForecast />
         </div>
 
-        <ul aria-label="正在录制的任务" className="mt-2 divide-y border-b px-1 sm:px-3">
+        <ul aria-label="正在录制的任务" className="mt-2 divide-y border-b px-1 empty:hidden sm:px-3">
           {active.slice(0, 5).map(task => {
             const channel = channelById.get(task.channelId)
             const shared = runtime?.sharedTaskCounts[task.id] ?? 0
@@ -293,12 +293,11 @@ export default function OverviewPage() {
               </li>
             )
           })}
-          {active.length === 0 && <li><Empty>{runtime ? '暂无正在录制的任务' : '正在获取录制状态…'}</Empty></li>}
         </ul>
       </section>
 
       <div className="grid gap-7 xl:grid-cols-[1.08fr_1fr] xl:gap-9 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-1">
-        <section aria-labelledby="overview-planned">
+        <section aria-labelledby="overview-planned" className="min-w-0">
           <div className="flex items-baseline justify-between gap-2 border-b pb-3">
             <h2 id="overview-planned" className="text-lg font-semibold tracking-tight sm:text-xl">接下来要录</h2>
             <Link className="text-xs text-primary hover:underline" to="/tasks?status=Pending&range=next">未来 24 小时 · {planned.length} 项 ›</Link>
@@ -343,13 +342,27 @@ export default function OverviewPage() {
           )}
         </section>
 
-        <section aria-labelledby="overview-alerts">
+        <section aria-labelledby="overview-alerts" className={cn('min-w-0', alertCount > 0 && 'order-first xl:order-none')}>
           <div className="flex items-baseline justify-between gap-2 border-b pb-3">
-            <h2 id="overview-alerts" className="scroll-mt-4 text-lg font-semibold tracking-tight sm:text-xl">需要处理</h2>
+            <h2 id="overview-alerts" className="scroll-mt-20 text-lg font-semibold tracking-tight sm:text-xl">需要处理</h2>
             <Link className="text-xs text-primary hover:underline" to="/tasks?tab=completed&status=Failed&range=recent">查看近 24 小时失败 ›</Link>
           </div>
-          {alerts.length === 0 ? <Empty>{failures?.error ?? (runtime && failures ? '暂无需要处理的异常' : '正在获取异常状态…')}</Empty> : (
+          {alertCount === 0 ? <Empty>{failures?.error ?? (runtime && failures ? '暂无需要处理的异常' : '正在获取异常状态…')}</Empty> : (
             <ul className="divide-y">
+              {preview && conflict && (
+                <li>
+                  <OverviewRow to={`/tasks?view=timeline&date=${formatDateTime(new Date(conflict.startTime)).slice(0, 10)}`}>
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-amber-500/10 text-amber-700 dark:text-amber-300">
+                      <TriangleAlert aria-hidden="true" className="h-4 w-4" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-semibold">{conflict.sources > preview.sourceLimit && conflict.writers > preview.writerLimit
+                        ? '收流和写盘可能超限' : conflict.sources > preview.sourceLimit ? '收流可能超限' : '写盘可能超限'}</p>
+                      <p className="mt-1 text-xs leading-5 text-muted-foreground">首个冲突时段：<ConflictTimeRange interval={conflict} /></p>
+                    </div>
+                  </OverviewRow>
+                </li>
+              )}
               {alerts.slice(0, 5).map(alert => {
                 const Icon = alert.kind === 'disk' ? HardDrive : alert.kind === 'error' ? CircleAlert : TriangleAlert
                 return (
