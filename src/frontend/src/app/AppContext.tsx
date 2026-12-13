@@ -61,15 +61,23 @@ const mergeTaskErrorEntries = (previous: TaskErrorLogEntry[], incoming: TaskErro
 const mergeActiveTasks = (tasks: RecordingTaskDto[], updates: Iterable<RecordingTaskDto>) => {
   const byId = new Map(tasks.map((task) => [task.id, task]))
   let added = false
+  let scheduleChanged = false
   for (const task of updates) {
     if (isActiveTask(task)) {
-      if (!byId.has(task.id)) added = true
+      const previous = byId.get(task.id)
+      if (!previous) added = true
+      // 在合并推送时只比较变化的任务，不为每次写入进度重新序列化全部预约。
+      if (!previous || normalizeStatus(previous.status) !== normalizeStatus(task.status) ||
+        previous.startTime !== task.startTime || previous.endTime !== task.endTime || previous.startedAt !== task.startedAt ||
+        previous.isLive !== task.isLive || previous.channelSourceKey !== task.channelSourceKey || previous.isSkipped !== task.isSkipped) {
+        scheduleChanged = true
+      }
       byId.set(task.id, task)
-    } else {
-      byId.delete(task.id)
+    } else if (byId.delete(task.id)) {
+      scheduleChanged = true
     }
   }
-  return { tasks: Array.from(byId.values()), added }
+  return { tasks: Array.from(byId.values()), added, scheduleChanged }
 }
 
 // 路由切换、恢复焦点和写操作都可能发起刷新，只接受最后一次请求的结果。
@@ -92,10 +100,11 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
   const { pathname } = useLocation()
   const path = pathname.toLowerCase().replace(/\/+$/, '') || '/'
   const page = path === '/epg/current' || path.startsWith('/epg/channels/') ? '/epg' : path
-  const [{ tasks, historyTotal, taskRevision }, setTaskState] = useState({
+  const [{ tasks, historyTotal, taskRevision, scheduleRevision }, setTaskState] = useState({
     tasks: [] as RecordingTaskDto[],
     historyTotal: 0,
     taskRevision: 0,
+    scheduleRevision: 0,
   })
   const taskUpdatesDuringReload = useRef<Map<number, RecordingTaskDto> | null>(null)
   const pendingTaskUpdatesRef = useRef(new Map<number, RecordingTaskDto>())
@@ -151,13 +160,16 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
       setTaskState((previous) => ({
         tasks: merged.tasks,
         historyTotal: staleHistory ? previous.historyTotal : data.historyTotal,
+        scheduleRevision: previous.scheduleRevision + 1,
         taskRevision: staleHistory ? previous.taskRevision : previous.taskRevision + 1,
       }))
     } catch {
       if (taskUpdatesDuringReload.current === updates) {
         notifyError('加载任务失败')
         // 写操作可能已经成功，历史和单条查询不依赖活动任务请求成功。
-        setTaskState((previous) => ({ ...previous, taskRevision: previous.taskRevision + 1 }))
+        setTaskState((previous) => ({
+          ...previous, taskRevision: previous.taskRevision + 1, scheduleRevision: previous.scheduleRevision + 1,
+        }))
       }
     } finally {
       if (taskUpdatesDuringReload.current === updates) {
@@ -284,6 +296,7 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
           return {
             ...previous,
             tasks: merged.tasks,
+            scheduleRevision: merged.scheduleChanged ? previous.scheduleRevision + 1 : previous.scheduleRevision,
             taskRevision: merged.added && !resyncing ? previous.taskRevision + 1 : previous.taskRevision,
           }
         })
@@ -416,6 +429,7 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
     setTaskState((previous) => ({
       ...previous,
       tasks: previous.tasks.filter((task) => !removed.has(task.id)),
+      scheduleRevision: previous.scheduleRevision + 1,
     }))
   }, [])
 
@@ -750,6 +764,7 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
       tasks,
       historyTotal,
       taskRevision,
+      scheduleRevision,
       channels,
       channelProfiles,
       recordings,
@@ -800,6 +815,7 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
       tasks,
       historyTotal,
       taskRevision,
+      scheduleRevision,
       channels,
       channelProfiles,
       recordings,

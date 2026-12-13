@@ -10,6 +10,8 @@ import type {
   ChannelConfig,
   ChannelDiagnosticsSnapshot,
   ChannelProbeResult,
+  ConflictPreview,
+  ConflictPreviewRequest,
   CreateTaskPayload,
   LogFileContent,
   LogFileInfo,
@@ -131,6 +133,15 @@ export const getSourceBitrates = (signal: AbortSignal) =>
 
 export const getTaskRuntime = (signal: AbortSignal) =>
   fetchJson<RecordingTaskRuntimeSnapshot>('/api/tasks/runtime', { silent: true, cache: 'no-store', signal })
+
+export const previewTaskConflicts = (request: ConflictPreviewRequest, signal: AbortSignal) =>
+  fetchJson<ConflictPreview>('/api/tasks/conflicts/preview', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(request),
+    silent: true,
+    signal,
+  })
 
 export const getTaskErrorLog = () => fetchJson<TaskErrorLogSnapshot>('/api/task-errors', { silent: true })
 

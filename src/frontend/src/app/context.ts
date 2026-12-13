@@ -25,6 +25,7 @@ export type AppContextValue = {
   tasks: RecordingTaskDto[] // 仅待录和录制中的任务
   historyTotal: number
   taskRevision: number // 历史列表及单任务深链的刷新依据，不随录制进度变化
+  scheduleRevision: number // 活动任务时间或状态变化时刷新并发预判
   channels: ChannelConfig[]
   channelProfiles: Record<number, ChannelProbeResult>
   recordings: RecordingFileInfo[]

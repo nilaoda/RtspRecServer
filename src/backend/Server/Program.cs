@@ -476,6 +476,26 @@ try
             SharedTaskCounts = sources.GetSharedTaskCounts()
         }));
 
+    app.MapPost("/api/tasks/conflicts/preview", (RecordingManager manager, RecordingConflictPreviewRequest request) =>
+    {
+        try
+        {
+            return Results.Ok(manager.PreviewConflicts(request, DateTimeOffset.UtcNow));
+        }
+        catch (RecordingTaskStateConflictException ex)
+        {
+            return Results.Conflict(ApiResponse.Create(ex.Message));
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Results.BadRequest(ApiResponse.Create(ex.Message));
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return Results.BadRequest(ApiResponse.Create("预览时间超出有效范围"));
+        }
+    });
+
     app.MapPost("/api/tasks", async (RecordingManager manager, RecordingTaskCreateRequest request, CancellationToken cancellationToken) =>
     {
         try

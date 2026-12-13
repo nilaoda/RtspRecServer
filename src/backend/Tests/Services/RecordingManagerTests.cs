@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using RtspRecServer.Server.Recording;
@@ -1921,6 +1922,130 @@ public class RecordingManagerTests : IDisposable
         finally
         {
             await manager.StopTasksAsync([first.Id, next.Id], CancellationToken.None);
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void PreviewConflicts_ClipsHalfOpenWindowsAndCountsSharedWritersIndependently()
+    {
+        var directory = Directory.CreateTempSubdirectory("rtsp-preview-");
+        try
+        {
+            var configuration = new ConfigurationService(directory.FullName);
+            configuration.UpdateAppConfig(new AppConfigUpdateRequest { MaxRecordingTasks = 1 });
+            var manager = CreateManager(configuration, new NoopRecordingService());
+            var now = DateTimeOffset.UtcNow;
+            var task = new RecordingTask
+            {
+                IsLive = true, Url = "rtp://239.1.1.1:8000?localaddr=192.0.2.1",
+                StartTime = now, EndTime = now.AddHours(4)
+            };
+            var first = _store.Add(task);
+            var second = _store.Add(task with
+            {
+                Url = "rtp://@239.1.1.1:8000/?localAddress=192.0.2.1", EndTime = now.AddHours(2)
+            });
+            var third = _store.Add(task with { StartTime = now.AddHours(1), EndTime = now.AddHours(2) });
+            var other = _store.Add(task with { StartTime = now.AddHours(2), Url = "rtp://239.1.1.1:8000?localaddr=192.0.2.2" });
+            _store.Add(task with { Status = RecordingStatus.Completed });
+            _store.Add(task with { IsSkipped = true });
+
+            var preview = manager.PreviewConflicts(new() { From = now, Until = now.AddHours(3) }, now);
+
+            Assert.Equal((1, 2, 2, 3), (preview.SourceLimit, preview.WriterLimit, preview.PeakSources, preview.PeakWriters));
+            Assert.False(preview.Estimated);
+            Assert.Collection(preview.Conflicts, writers =>
+            {
+                Assert.Equal((now.AddHours(1), now.AddHours(2), 1, 3), (writers.StartTime, writers.EndTime, writers.Sources, writers.Writers));
+                Assert.Equal([first.Id, second.Id, third.Id], writers.TaskIds);
+            }, sources =>
+            {
+                Assert.Equal((now.AddHours(2), now.AddHours(3), 2, 2), (sources.StartTime, sources.EndTime, sources.Sources, sources.Writers));
+                Assert.Equal([first.Id, other.Id], sources.TaskIds);
+            });
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void PreviewConflicts_DraftUsesPlaybackReadinessOrHistoricalDownloadWithoutCreatingTask()
+    {
+        var directory = Directory.CreateTempSubdirectory("rtsp-preview-");
+        try
+        {
+            var configuration = new ConfigurationService(directory.FullName);
+            configuration.UpdateAppConfig(new AppConfigUpdateRequest { MaxRecordingTasks = 1 });
+            var channel = configuration.AddChannel(new ChannelConfig { Name = "频道", Url = "rtsp://host/PLTV/1?token=secret" });
+            var manager = CreateManager(configuration, new NoopRecordingService());
+            var now = DateTimeOffset.UtcNow;
+            var existing = AddTask(true, now, now.AddHours(3));
+            var draft = new RecordingTaskCreateRequest
+            {
+                ChannelId = channel.Id, StartTime = now.AddHours(1), EndTime = now.AddHours(2),
+                PreferRtspLiveRecording = false, AllowRtspPlaybackExtension = true
+            };
+            var playback = manager.PreviewConflicts(new() { Draft = draft }, now);
+            var conflict = Assert.Single(playback.Conflicts);
+            Assert.True(playback.Estimated);
+            Assert.Equal(draft.StartTime.AddMinutes(1), conflict.StartTime);
+            Assert.Equal(draft.EndTime, conflict.EndTime);
+            Assert.Equal([existing.Id], conflict.TaskIds);
+            var json = JsonSerializer.Serialize(playback, RtspJsonContext.Default.RecordingConflictPreview);
+            Assert.Contains("\"peakSources\"", json);
+            Assert.DoesNotContain("secret", json);
+            Assert.DoesNotContain("truncated", json);
+
+            var history = draft with { IsLookback = true, StartTime = now.AddHours(-3), EndTime = now.AddHours(-2) };
+            var download = Assert.Single(manager.PreviewConflicts(new() { Draft = history }, now).Conflicts);
+            Assert.Equal((now, now.AddHours(1)), (download.StartTime, download.EndTime));
+            var live = manager.PreviewConflicts(new() { Draft = draft with { PreferRtspLiveRecording = true } }, now);
+            Assert.Equal(draft.StartTime, Assert.Single(live.Conflicts).StartTime);
+            Assert.False(live.Estimated);
+            Assert.Empty(_notifier.Tasks);
+            Assert.Equal(0, manager.ActiveCount);
+            Assert.Equal(existing, Assert.Single(_store.GetAll()));
+            Assert.Equal(existing.Id + 1, AddTask(true, now, now.AddMinutes(1)).Id);
+
+            File.Delete(Path.Combine(directory.FullName, "recsettings.json"));
+            File.Delete(Path.Combine(directory.FullName, "channels.json"));
+            Assert.Throws<InvalidOperationException>(() => manager.PreviewConflicts(new() { Draft = draft }, now));
+            Assert.Empty(directory.GetFiles());
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void PreviewConflicts_ReplacesPendingOrRecordingWindowWithoutMutatingIt()
+    {
+        var directory = Directory.CreateTempSubdirectory("rtsp-preview-");
+        try
+        {
+            var configuration = new ConfigurationService(directory.FullName);
+            configuration.UpdateAppConfig(new AppConfigUpdateRequest { MaxRecordingWriters = 1 });
+            var manager = CreateManager(configuration, new NoopRecordingService());
+            var now = DateTimeOffset.UtcNow;
+            var running = AddTask(true, now, now.AddHours(1), RecordingStatus.Recording);
+            var pending = AddTask(true, now.AddHours(1), now.AddHours(2));
+            var edit = new RecordingConflictPreviewRequest { TaskId = running.Id, EndTime = now.AddMinutes(90) };
+            var conflict = Assert.Single(manager.PreviewConflicts(edit, now).Conflicts);
+            Assert.Equal((pending.StartTime, edit.EndTime, 1, 2), (conflict.StartTime, conflict.EndTime, conflict.Sources, conflict.Writers));
+            Assert.Equal([running.Id, pending.Id], conflict.TaskIds);
+            var moved = manager.PreviewConflicts(edit with { TaskId = pending.Id, StartTime = now.AddMinutes(30) }, now);
+            Assert.Equal(running.EndTime, Assert.Single(moved.Conflicts).EndTime);
+            Assert.Throws<RecordingTaskStateConflictException>(() => manager.PreviewConflicts(edit with { StartTime = now.AddMinutes(5) }, now));
+            Assert.Equal(running, _store.GetById(running.Id));
+            Assert.Equal(pending, _store.GetById(pending.Id));
+            Assert.Empty(_notifier.Tasks);
+        }
+        finally
+        {
             directory.Delete(recursive: true);
         }
     }

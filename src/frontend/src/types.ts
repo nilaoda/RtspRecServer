@@ -80,6 +80,29 @@ export type CreateTaskPayload = {
   allowRtspPlaybackExtension?: boolean
 }
 
+export type ConflictPreviewRequest =
+  | { from: string; until: string }
+  | { draft: CreateTaskPayload }
+  | { taskId: number; startTime?: string; endTime: string }
+
+export type ConflictInterval = {
+  startTime: string
+  endTime: string
+  sources: number
+  writers: number
+  taskIds: number[]
+}
+
+export type ConflictPreview = {
+  sourceLimit: number
+  writerLimit: number
+  peakSources: number
+  peakWriters: number
+  estimated: boolean
+  truncated?: boolean
+  conflicts: ConflictInterval[]
+}
+
 type TaskTimeExpectation = {
   expectedStartTime?: string
   expectedEndTime?: string

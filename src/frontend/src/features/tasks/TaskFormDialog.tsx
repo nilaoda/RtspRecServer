@@ -4,10 +4,11 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import * as z from 'zod'
 import { Check, ChevronsUpDown } from 'lucide-react'
 import { useAppContext } from '../../app/context'
-import type { ChannelConfig } from '../../types'
+import type { ChannelConfig, CreateTaskPayload } from '../../types'
+import { ConflictWarning } from '../shared/ConflictWarning'
 import { useNow, useNowGetter } from '../shared/now-context'
 import { formatChannelCodecSummary } from '../shared/channel-probe'
-import { formatBytes, toLocalIsoString } from '../shared/format'
+import { formatBytes } from '../shared/format'
 import { estimateDraftBytes, formatRemaining, readThresholdGiB, thresholdBytes } from '../shared/storage-forecast'
 import { useStorageForecast } from '../shared/useStorageForecast'
 import { getRecordingSourceMode, isDefinitelyLiveOnlySource, isHlsSource, isHuaweiRtspSource, isRtspSource } from '../shared/recording-source'
@@ -58,6 +59,7 @@ const taskFields = z.object({
   expectedChannelSourceKey: z.string().optional(),
   startTime: z.date({ message: '请选择开始时间' }),
   endTime: z.date({ message: '请选择结束时间' }),
+  defaultStartIsNow: z.boolean(),
   startTimeManual: z.boolean(),
   endTimeManual: z.boolean(),
   prePaddingMinutes: z.number().min(0),
@@ -73,6 +75,15 @@ const taskSchema = taskFields.refine((data) => data.endTime > data.startTime, {
 const EPG_DEFAULT_PADDING_MINUTES = 20
 
 type TaskFormValues = z.infer<typeof taskSchema>
+
+function TaskDraftWarning({ buildPayload }: { buildPayload: (values: TaskFormValues) => CreateTaskPayload }) {
+  const values = useWatch<TaskFormValues>()
+  const parsed = taskFields.safeParse(values)
+  if (!parsed.success) return null
+  const draft = buildPayload(parsed.data)
+  if (compareTaskTimes(draft.endTime, draft.startTime) <= 0) return null
+  return <ConflictWarning request={{ draft }} />
+}
 
 function TaskSpaceEstimate({ channel, lookback }: { channel: ChannelConfig; lookback: boolean }) {
   const [start, end] = useWatch<TaskFormValues, ['startTime', 'endTime']>({ name: ['startTime', 'endTime'] })
@@ -136,7 +147,6 @@ export default function TaskFormDialog({
   const [preferRtspLive, setPreferRtspLive] = useState(false)
   const [allowRtspExtension, setAllowRtspExtension] = useState(false)
   const [copyRtspOverrides, setCopyRtspOverrides] = useState<TaskRtspOptions>({})
-  const defaultStartIsNow = useRef(false)
   const optionsInitialized = useRef(false)
   const fromEpg = initialValues != null && entry == null
   const copying = entry === 'task'
@@ -146,6 +156,7 @@ export default function TaskFormDialog({
     resolver: zodResolver(copying ? taskFields : taskSchema),
     defaultValues: {
       taskName: '',
+      defaultStartIsNow: false,
       startTimeManual: false,
       endTimeManual: false,
       prePaddingMinutes: EPG_DEFAULT_PADDING_MINUTES,
@@ -203,13 +214,11 @@ export default function TaskFormDialog({
       setPreferRtspLive(initialValues?.preferRtspLiveRecording ?? appConfig?.preferRtspLiveRecording ?? false)
       setAllowRtspExtension(initialValues?.allowRtspPlaybackExtension ?? appConfig?.allowRtspPlaybackExtension ?? false)
     }
-    defaultStartIsNow.current = false
 
     if (initialValues || copying) {
       const initialCopyChannel = copying
         ? resolveTaskCopyChannel(selectableChannels, initialValues?.channelId, initialValues?.channelSourceKey)
         : undefined
-      defaultStartIsNow.current = !copying && !fromEpg && initialValues?.startTime == null
       const start = initialValues?.startTime ?? new Date()
       const end = initialValues?.endTime ?? new Date(start.getTime() + 30 * 60 * 1000)
       const startWithPadding = fromEpg
@@ -230,6 +239,7 @@ export default function TaskFormDialog({
         expectedChannelSourceKey: initialCopyChannel?.sourceKey,
         startTime: startWithPadding,
         endTime: endWithPadding,
+        defaultStartIsNow: !copying && !fromEpg && initialValues?.startTime == null,
         startTimeManual: false,
         endTimeManual: false,
         prePaddingMinutes: EPG_DEFAULT_PADDING_MINUTES,
@@ -246,7 +256,6 @@ export default function TaskFormDialog({
     } catch {
       // 浏览器禁用存储或旧草稿损坏时，继续使用新任务默认值。
     }
-    defaultStartIsNow.current = !draft?.startTime
     const defaultStart = new Date()
     const defaultEnd = new Date(defaultStart.getTime() + 30 * 60 * 1000)
     let startTime = defaultStart
@@ -268,6 +277,7 @@ export default function TaskFormDialog({
       channelId: preferredChannelId,
       startTime,
       endTime,
+      defaultStartIsNow: !draft?.startTime,
       startTimeManual: false,
       endTimeManual: false,
       prePaddingMinutes: EPG_DEFAULT_PADDING_MINUTES,
@@ -323,6 +333,26 @@ export default function TaskFormDialog({
     )
   }
 
+  const buildPayload = (
+    values: TaskFormValues,
+    channel: ChannelConfig | undefined,
+    recordImmediately = false,
+  ): CreateTaskPayload => ({
+    channelId: parseInt(values.channelId),
+    startTime: serializeTaskFormTime(values.startTime, copying ? initialValues?.originalStartTime : undefined),
+    endTime: serializeTaskFormTime(values.endTime, copying ? initialValues?.originalEndTime : undefined),
+    taskName: values.taskName?.trim() || null,
+    ...(lookbackOnly ? { isLookback: true } : {}),
+    ...(!lookbackOnly && (recordImmediately || (values.defaultStartIsNow && !values.startTimeManual))
+      ? { startImmediately: true } : {}),
+    ...(copying
+      ? {
+          expectedChannelSourceKey: values.expectedChannelSourceKey,
+          ...getTaskCopyRtspOptions(initialValues, channel, appConfig, copyRtspOverrides),
+        }
+      : channel && isHuaweiRtspSource(channel.url) && appConfig ? rtspOptions : {}),
+  })
+
   const onSubmit = async (values: TaskFormValues, recordImmediately = false) => {
     const channel = copying
       ? resolveTaskCopyChannel(selectableChannels, values.channelId, values.expectedChannelSourceKey)
@@ -337,38 +367,18 @@ export default function TaskFormDialog({
       })
       return
     }
-    const startTime = copying
-      ? serializeTaskFormTime(values.startTime, initialValues?.originalStartTime)
-      : toLocalIsoString(values.startTime)
-    const endTime = copying
-      ? serializeTaskFormTime(values.endTime, initialValues?.originalEndTime)
-      : toLocalIsoString(values.endTime)
-    if (copying && compareTaskTimes(endTime, startTime) <= 0) {
+    const payload = buildPayload(values, channel, recordImmediately)
+    if (copying && compareTaskTimes(payload.endTime, payload.startTime) <= 0) {
       form.setError('endTime', { message: '结束时间必须大于开始时间' })
       return
     }
     if (!fromEpg && !lookbackOnly && channel && getRecordingSourceMode(channel.url) === 'live' && !isHlsSource(channel.url)) {
       const now = getNow()
-      const pastEnd = copying ? compareTaskTimes(endTime, now.toISOString()) <= 0 : values.endTime <= now
+      const pastEnd = copying ? compareTaskTimes(payload.endTime, now.toISOString()) <= 0 : values.endTime <= now
       if (pastEnd) {
         form.setError('endTime', { message: '直播录制的结束时间必须晚于当前时间' })
         return
       }
-    }
-    const payload = {
-      channelId: parseInt(values.channelId),
-      startTime,
-      endTime,
-      taskName: values.taskName?.trim() || null,
-      ...(lookbackOnly ? { isLookback: true } : {}),
-      ...(!lookbackOnly && (recordImmediately || (defaultStartIsNow.current && !values.startTimeManual))
-        ? { startImmediately: true } : {}),
-      ...(copying
-        ? {
-            expectedChannelSourceKey: values.expectedChannelSourceKey,
-            ...getTaskCopyRtspOptions(initialValues, channel, appConfig, copyRtspOverrides),
-          }
-        : channel && isHuaweiRtspSource(channel.url) && appConfig ? rtspOptions : {}),
     }
     const created = await createTask(payload)
     if (created && !initialValues && !copying) {
@@ -660,7 +670,12 @@ export default function TaskFormDialog({
                 </FormItem>
               )}
             />
-            {open && selectedChannel && <TaskSpaceEstimate channel={selectedChannel} lookback={lookbackOnly} />}
+            {open && selectedChannel && (
+              <>
+                <TaskSpaceEstimate channel={selectedChannel} lookback={lookbackOnly} />
+                <TaskDraftWarning buildPayload={values => buildPayload(values, selectedChannel)} />
+              </>
+            )}
             <DialogFooter className="gap-2 sm:gap-0">
               <Button type="button" variant="outline" disabled={!fromEpg && submitting} onClick={() => onOpenChange(false)}>
                 取消

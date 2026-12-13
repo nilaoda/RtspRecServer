@@ -17,7 +17,7 @@ public sealed class RecordingTaskStateConflictException(string message) : Invali
 {
 }
 
-public sealed class RecordingManager
+public sealed partial class RecordingManager
 {
     private readonly RecordingTaskStore _taskStore;
     private readonly ConfigurationService _configurationService;
@@ -276,37 +276,28 @@ public sealed class RecordingManager
         }, id, null, cancellationToken);
     }
 
-    private async Task<RecordingTask> CreateTaskAsync(
-        RecordingTaskCreateRequest request,
-        long? retryTaskId,
-        DateTimeOffset? timerWindowStart,
-        CancellationToken cancellationToken,
-        AutoRecTaskContext? autoRec = null)
+    private ChannelConfig GetTaskChannel(RecordingTaskCreateRequest request, bool preview)
     {
-        if (request.EndTime <= request.StartTime)
-        {
-            throw new InvalidOperationException("结束时间必须大于开始时间");
-        }
-
-        _logger.LogInformation("开始创建录制任务，频道ID: {ChannelId}, 开始时间: {StartTime}, 结束时间: {EndTime}", 
-            request.ChannelId, request.StartTime, request.EndTime);
-
-        var channel = _configurationService.GetChannels().FirstOrDefault(c => c.Id == request.ChannelId);
-        var sourceKey = channel?.SourceKey;
+        var channel = _configurationService.GetChannels(createIfMissing: !preview).FirstOrDefault(c => c.Id == request.ChannelId);
         if (request.ExpectedChannelSourceKey is { } expectedKey &&
-            !string.Equals(sourceKey, expectedKey, StringComparison.Ordinal))
+            !string.Equals(channel?.SourceKey, expectedKey, StringComparison.Ordinal))
         {
             throw new RecordingTaskStateConflictException("录制源已变化或已删除，请刷新频道列表并重新选择");
         }
 
         if (channel is null)
         {
-            _logger.LogError("创建录制任务失败：频道不存在，频道ID: {ChannelId}", request.ChannelId);
+            if (!preview)
+            {
+                _logger.LogError("创建录制任务失败：频道不存在，频道ID: {ChannelId}", request.ChannelId);
+            }
             throw new InvalidOperationException("频道不存在");
         }
+        return channel;
+    }
 
-        var now = DateTimeOffset.UtcNow;
-        var config = _configurationService.GetAppConfig();
+    private static RecordingTask PlanTask(RecordingTaskCreateRequest request, ChannelConfig channel, AppConfig config, DateTimeOffset now)
+    {
         var isRtsp = LiveSourceClassifier.IsRtsp(channel.Url);
         var rtspSourceUrl = isRtsp && !RecordingUrlBuilder.HasPlaybackParameters(channel.Url) ? channel.Url : null;
         var preferRtspLive = request.PreferRtspLiveRecording ?? config.PreferRtspLiveRecording;
@@ -323,22 +314,12 @@ public sealed class RecordingManager
         var rtspLive = rtspSourceUrl is not null && preferRtspLive && !request.IsLookback && request.StartTime >= now;
         var isLive = rtspLive || (!isHlsCatchup && LiveSourceClassifier.IsLive(channel.Url));
 
-        // 文件名和播放时间统一使用配置的业务时区（默认 Asia/Shanghai），
-        // 避免服务端容器为 UTC 时，文件名/playseek 与界面时间相差 8 小时。
-        var timeZone = _configurationService.GetTimeZone();
-        var baseName = string.IsNullOrWhiteSpace(request.TaskName)
-            ? (isLive ? "Live" : "Playback")
-            : request.TaskName.Trim();
-        var taskName = BuildTaskName(baseName, channel.Name, isLive, request.StartTime, request.EndTime, timeZone);
-
-        var task = new RecordingTask
+        return new RecordingTask
         {
             ChannelId = channel.Id,
             ChannelName = channel.Name,
-            ChannelSourceKey = sourceKey,
+            ChannelSourceKey = channel.SourceKey,
             Url = channel.Url,
-            TaskName = taskName,
-            DisplayName = baseName,
             IsLive = isLive,
             IsHls = isHls,
             IsLookback = request.IsLookback,
@@ -347,9 +328,42 @@ public sealed class RecordingManager
             AllowRtspPlaybackExtension = isRtsp ? allowRtspExtension : null,
             StartTime = request.StartTime,
             EndTime = request.EndTime,
-            Status = RecordingStatus.Pending,
+            CreatedAt = now,
+            TimerId = request.TimerId
+        };
+    }
+
+    private async Task<RecordingTask> CreateTaskAsync(
+        RecordingTaskCreateRequest request,
+        long? retryTaskId,
+        DateTimeOffset? timerWindowStart,
+        CancellationToken cancellationToken,
+        AutoRecTaskContext? autoRec = null)
+    {
+        if (request.EndTime <= request.StartTime)
+        {
+            throw new InvalidOperationException("结束时间必须大于开始时间");
+        }
+
+        _logger.LogInformation("开始创建录制任务，频道ID: {ChannelId}, 开始时间: {StartTime}, 结束时间: {EndTime}",
+            request.ChannelId, request.StartTime, request.EndTime);
+
+        var channel = GetTaskChannel(request, preview: false);
+        var now = DateTimeOffset.UtcNow;
+        var config = _configurationService.GetAppConfig();
+        var plan = PlanTask(request, channel, config, now);
+
+        // 文件名和播放时间统一使用配置的业务时区（默认 Asia/Shanghai），
+        // 避免服务端容器为 UTC 时，文件名/playseek 与界面时间相差 8 小时。
+        var timeZone = _configurationService.GetTimeZone();
+        var baseName = string.IsNullOrWhiteSpace(request.TaskName)
+            ? (plan.IsLive ? "Live" : "Playback")
+            : request.TaskName.Trim();
+        var task = plan with
+        {
+            TaskName = BuildTaskName(baseName, channel.Name, plan.IsLive, plan.StartTime, plan.EndTime, timeZone),
+            DisplayName = baseName,
             CreatedAt = DateTimeOffset.UtcNow,
-            TimerId = request.TimerId,
             TimerWindowStart = timerWindowStart,
             AutoRecRuleId = autoRec?.RuleId,
             AutoRecProgramId = autoRec?.ProgramId,
@@ -358,15 +372,12 @@ public sealed class RecordingManager
         };
 
         var playbackUrl = task.Url;
-        if (isHlsCatchup)
+        if (!task.IsLive)
         {
             var playbackTimeZone = _configurationService.GetPlaybackTimeZone(channel.Url);
-            playbackUrl = HlsUrlBuilder.Build(channel.Url, request.StartTime, request.EndTime, playbackTimeZone);
-        }
-        else if (!isLive && !isHls)
-        {
-            var playbackTimeZone = _configurationService.GetPlaybackTimeZone(channel.Url);
-            playbackUrl = RecordingUrlBuilder.Build(task, playbackTimeZone, allowRtspExtension);
+            playbackUrl = task.IsHls
+                ? HlsUrlBuilder.Build(channel.Url, task.StartTime, task.EndTime, playbackTimeZone)
+                : RecordingUrlBuilder.Build(task, playbackTimeZone, request.AllowRtspPlaybackExtension ?? config.AllowRtspPlaybackExtension);
         }
 
         var prepared = task with { Url = playbackUrl };
@@ -391,16 +402,16 @@ public sealed class RecordingManager
                     throw new InvalidOperationException("原任务的回看状态已变化，请重新重试");
                 }
                 if (!original.IsLookback &&
-                    ((original.IsLive && !LiveSourceClassifier.IsRtsp(original.Url)) || isLive) &&
-                    request.EndTime <= DateTimeOffset.UtcNow)
+                    ((original.IsLive && !LiveSourceClassifier.IsRtsp(original.Url)) || task.IsLive) &&
+                    task.EndTime <= DateTimeOffset.UtcNow)
                 {
                     throw new InvalidOperationException("原直播时段已结束，请选择新的录制时间");
                 }
             }
 
             if (_taskStore.GetAll().Any(t => !t.IsSkipped && t.ChannelId == request.ChannelId &&
-                                             t.StartTime == request.StartTime &&
-                                             t.EndTime == request.EndTime &&
+                                             t.StartTime == task.StartTime &&
+                                             t.EndTime == task.EndTime &&
                                              (!retryTaskId.HasValue || !CanRetry(t))))
             {
                 throw new InvalidOperationException("已存在相同参数的录制任务");
@@ -689,10 +700,13 @@ public sealed class RecordingManager
         return updated;
     }
 
+    private static bool IsPendingRtspLive(RecordingTask task, DateTimeOffset now) =>
+        task.PreferRtspLiveRecording == true && !task.IsLookback && task.StartTime >= now;
+
     private RecordingTask RebuildPendingRtspTask(RecordingTask task, DateTimeOffset now)
     {
         var source = task.RtspSourceUrl!;
-        var isLive = task.PreferRtspLiveRecording == true && !task.IsLookback && task.StartTime >= now;
+        var isLive = IsPendingRtspLive(task, now);
         var name = string.IsNullOrWhiteSpace(task.DisplayName) ? (isLive ? "Live" : "Playback") : task.DisplayName;
         var updated = task with
         {
@@ -1082,6 +1096,10 @@ public sealed class RecordingManager
         }
     }
 
+    private static bool NeedsRtspFallback(RecordingTask task, DateTimeOffset now) =>
+        task is { Status: RecordingStatus.Pending, IsLive: true, RtspSourceUrl: not null } &&
+        now > task.StartTime.AddSeconds(1);
+
     internal async Task<RecordingTask?> PreparePendingRtspTaskAsync(long id, DateTimeOffset now, CancellationToken cancellationToken)
     {
         RecordingTask? current;
@@ -1089,8 +1107,7 @@ public sealed class RecordingManager
         lock (_taskTransitionLock)
         {
             current = _taskStore.GetById(id);
-            if (current is { Status: RecordingStatus.Pending, IsLive: true, RtspSourceUrl: not null } &&
-                now > current.StartTime.AddSeconds(1))
+            if (current is not null && NeedsRtspFallback(current, now))
             {
                 updated = _taskStore.TryUpdate(id, task => task.Status == RecordingStatus.Pending && task.IsLive
                     ? RebuildPendingRtspTask(task, now)
@@ -1502,11 +1519,14 @@ public sealed class RecordingManager
             return "scheduled";
         }
 
-        // 近实时回放从节目开始后一分钟起录，给回放片段留出生成时间。
-        return !task.IsLive && task.StartTime >= task.CreatedAt.AddMinutes(-1) && now < task.StartTime.AddMinutes(1)
-            ? "catchup"
-            : null;
+        return now < GetReadyTime(task) ? "catchup" : null;
     }
+
+    // 近实时回放从节目开始后一分钟起录，给回放片段留出生成时间。
+    private static DateTimeOffset GetReadyTime(RecordingTask task) =>
+        !task.IsLive && task.StartTime >= task.CreatedAt.AddMinutes(-1)
+            ? task.StartTime.AddMinutes(1)
+            : task.StartTime;
 
     internal static bool? CanExtendRtspPlayback(RecordingTask task) =>
         !task.IsLive && !task.IsHls && LiveSourceClassifier.IsRtsp(task.Url)
@@ -1547,9 +1567,11 @@ public sealed class RecordingManager
             }
         }
 
-        var writerLimit = config.MaxRecordingWriters > 0 ? config.MaxRecordingWriters : Math.Max(2, config.MaxRecordingTasks);
-        return new RecordingCapacity(activeSessions.Count, writerLimit, config.MaxRecordingTasks, exclusiveSources, sharedSources);
+        return new RecordingCapacity(activeSessions.Count, GetWriterLimit(config), config.MaxRecordingTasks, exclusiveSources, sharedSources);
     }
+
+    private static int GetWriterLimit(AppConfig config) =>
+        config.MaxRecordingWriters > 0 ? config.MaxRecordingWriters : Math.Max(2, config.MaxRecordingTasks);
 
     private readonly record struct RecordingCapacity(
         int WriterCount, int WriterLimit, int SourceLimit, int ExclusiveSourceCount, HashSet<LiveRecordingSourceKey> SharedSources)

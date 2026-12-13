@@ -4,7 +4,9 @@ import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 
 import { resolveConnectionStatus, useAppContext } from '../../app/context'
-import { useNow } from '../shared/now-context'
+import { ConflictTimeRange } from '../shared/ConflictWarning'
+import { useCoarseNow, useNow } from '../shared/now-context'
+import { useConflictPreview } from '../shared/useConflictPreview'
 import { skipTimerTask } from '../../services/api'
 import type { DiskStatus, RecordingTaskDto, TaskErrorLogEntry } from '../../types'
 import { ChannelProtocolBadge } from '@/components/channel-protocol-badge'
@@ -105,6 +107,31 @@ function DiskThreshold({ value, onChange }: { value: number | null; onChange: (v
         </form>
       </PopoverContent>
     </Popover>
+  )
+}
+
+function ConflictForecast() {
+  const now = useCoarseNow(60_000)
+  const { preview, error } = useConflictPreview({
+    from: now.toISOString(),
+    until: new Date(now.getTime() + nextDay).toISOString(),
+  })
+  const first = preview?.conflicts[0]
+  return (
+    <div className="mt-2 flex flex-wrap items-baseline gap-x-5 gap-y-1 text-xs leading-5 text-[#b3c7c2] sm:text-sm">
+      <span>未来 24 小时并发峰值 {preview ? (
+        <strong className="font-medium text-white">
+          收流 {preview.peakSources}/{preview.sourceLimit} 路 · 写入 {preview.peakWriters}/{preview.writerLimit} 个
+          {preview.estimated && '（估算）'}
+        </strong>
+      ) : error ? '暂时无法获取' : '计算中…'}</span>
+      {first ? (
+        <Link className="text-amber-200 underline underline-offset-4 hover:text-amber-100"
+          to={`/tasks?view=timeline&date=${formatDateTime(new Date(first.startTime)).slice(0, 10)}`}>
+          首个冲突时段：<ConflictTimeRange interval={first} /> ›
+        </Link>
+      ) : preview && !preview.truncated && <span>未发现并发冲突</span>}
+    </div>
   )
 }
 
@@ -235,6 +262,7 @@ export default function OverviewPage() {
             </span>
             <div className="sm:ml-auto"><DiskThreshold value={customGiB} onChange={setCustomGiB} /></div>
           </div>
+          <ConflictForecast />
         </div>
 
         <ul aria-label="正在录制的任务" className="mt-2 divide-y border-b px-1 sm:px-3">

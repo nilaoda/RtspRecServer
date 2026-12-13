@@ -10,6 +10,7 @@ import type { RecordingTaskDto, RecordingTaskRuntimeSnapshot } from '../../types
 import { formatBytes, formatDateTime } from '../shared/format'
 import { getRecordedDurationMs, normalizeStatus, waitReasonLabel, type RecordingStatusKey } from '../shared/recording-task'
 import { useRecordingRuntime } from '../shared/useRecordingRuntime'
+import { ConflictWarning } from '../shared/ConflictWarning'
 import { ChannelProtocolBadge } from '@/components/channel-protocol-badge'
 import TaskFormDialog from './TaskFormDialog'
 import TaskTimeline from './TaskTimeline'
@@ -595,6 +596,19 @@ const TasksPage = () => {
   const updateEditorDraft = (editor: TaskEditorSession | null, patch: Partial<Pick<TaskEditorSession, 'displayName' | 'startTime' | 'endTime'>>) => {
     if (editor) {
       updateTaskEditorSession(setTaskEditor, editor.token, (current) => ({ ...current, ...patch, saveError: undefined }))
+    }
+  }
+
+  const editPreview = (editor: TaskEditorSession) => {
+    const current = tasks.find(task => task.id === editor.original.id)
+    if (!current || (editor.pendingOnly && !canEditTaskTime(normalizeStatus(current.status)))) return null
+    const edit = prepareTaskEdit(editor, current, now.getTime())
+    if (edit.kind === 'end') return { taskId: current.id, endTime: edit.payload.endTime }
+    if (edit.kind !== 'time' || (!edit.payload.startTime && !edit.payload.endTime)) return null
+    return {
+      taskId: current.id,
+      startTime: edit.payload.startTime ?? current.startTime,
+      endTime: edit.payload.endTime ?? current.endTime,
     }
   }
 
@@ -1640,6 +1654,7 @@ const TasksPage = () => {
               <div className="text-sm font-medium">结束时间</div>
               <DateTimePicker date={timeEditor?.endTime} setDate={(endTime) => updateEditorDraft(timeEditor, { endTime })} />
             </div>
+            {timeEditor && <ConflictWarning request={editPreview(timeEditor)} />}
             {timeEditor?.saveError && <p role="alert" className="text-sm text-destructive">{timeEditor.saveError}</p>}
             <DialogFooter className="gap-2 sm:gap-0">
               <Button type="button" variant="outline" onClick={() => closeTaskEditor(timeEditor)}>
@@ -1697,6 +1712,7 @@ const TasksPage = () => {
               </div>
             </div>
             <DateTimePicker date={endEditor?.endTime} setDate={(endTime) => updateEditorDraft(endEditor, { endTime })} />
+            {endEditor && <ConflictWarning request={editPreview(endEditor)} />}
             {endEditor?.saveError && <p role="alert" className="text-sm text-destructive">{endEditor.saveError}</p>}
             <DialogFooter className="gap-2 sm:gap-0">
               <Button type="button" variant="outline" onClick={() => closeTaskEditor(endEditor)}>取消</Button>

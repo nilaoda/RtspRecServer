@@ -28,13 +28,20 @@ public sealed class ConfigurationService
 
     internal string BasePath => _basePath;
 
-    public AppConfig GetAppConfig()
+    public AppConfig GetAppConfig() => GetAppConfig(createIfMissing: true);
+
+    internal AppConfig GetAppConfig(bool createIfMissing)
     {
         _lock.EnterUpgradeableReadLock();
         try
         {
             if (!File.Exists(_appConfigPath))
             {
+                if (!createIfMissing)
+                {
+                    return new AppConfig();
+                }
+
                 _lock.EnterWriteLock();
                 try
                 {
@@ -341,13 +348,20 @@ public sealed class ConfigurationService
         return false;
     }
 
-    public List<ChannelConfig> GetChannels()
+    public List<ChannelConfig> GetChannels() => GetChannels(createIfMissing: true);
+
+    internal List<ChannelConfig> GetChannels(bool createIfMissing)
     {
         _lock.EnterUpgradeableReadLock();
         try
         {
             if (!File.Exists(_channelsPath))
             {
+                if (!createIfMissing)
+                {
+                    return [];
+                }
+
                 _lock.EnterWriteLock();
                 try
                 {

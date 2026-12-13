@@ -1,5 +1,8 @@
+import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { ChevronLeft, ChevronRight, TriangleAlert } from 'lucide-react'
+import { ConflictTimeRange } from '../shared/ConflictWarning'
+import { useConflictPreview } from '../shared/useConflictPreview'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
@@ -18,11 +21,12 @@ function taskTime(task: RecordingTaskDto, date: string) {
   return `${time(task.startTime)} – ${time(task.endTime)}`
 }
 
-function TaskLabel({ task, date }: { task: RecordingTaskDto; date?: string }) {
+function TaskLabel({ task, date, conflict }: { task: RecordingTaskDto; date?: string; conflict: boolean }) {
   const recording = normalizeStatus(task.status) === 'Recording'
   return (
     <div className="min-w-0 px-3 py-2">
       <div className="flex items-center gap-2 text-sm">
+        {conflict && <TriangleAlert role="img" aria-label="涉及并发冲突" className="size-4 shrink-0 text-amber-600 dark:text-amber-400" />}
         <span className="truncate font-medium">{task.channelName || `频道 ${task.channelId}`}</span>
         <span className={cn('shrink-0 text-xs', recording ? 'text-emerald-600 dark:text-emerald-400' : 'text-muted-foreground')}>
           {recording ? '录制中' : '待录'}
@@ -40,10 +44,16 @@ export default function TaskTimeline({ tasks, now, onDate }: {
   onDate: (date: string) => void
 }) {
   const [params] = useSearchParams()
+  const [expanded, setExpanded] = useState(false)
   const day = timelineDay(params.get('date'), now)
   const { entries, catchups } = timelineEntries(tasks, day, now.getTime())
   const byChannel = [...entries].sort((a, b) => a.task.channelId - b.task.channelId)
   const isToday = now.getTime() >= day.from && now.getTime() < day.until
+  const { preview, error, loading } = useConflictPreview(day.until > now.getTime() ? {
+    from: new Date(day.from).toISOString(), until: new Date(day.until).toISOString(),
+  } : null)
+  const conflicts = preview?.conflicts ?? []
+  const conflictIds = new Set(conflicts.flatMap(interval => interval.taskIds))
   const detailLink = (id: number) => {
     const next = new URLSearchParams(params)
     next.set('task', String(id))
@@ -60,13 +70,47 @@ export default function TaskTimeline({ tasks, now, onDate }: {
           已生成的活动任务 · {entries.length + catchups.length} 项
         </span>
       </div>
+      {(loading || error) && <p className="border-b px-4 py-2 text-xs text-muted-foreground">
+        {loading ? '正在检查并发需求…' : '并发预判暂时不可用'}
+      </p>}
+      {preview && (
+        <div className="border-b px-3 py-2 text-xs leading-5 sm:px-4">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <span className="text-muted-foreground">{isToday ? '今日余下时段' : '当天'} · 全部任务峰值{preview.estimated && '（估算）'}</span>
+            <span>收流 {preview.peakSources}/{preview.sourceLimit} 路 · 写盘 {preview.peakWriters}/{preview.writerLimit} 个</span>
+            {conflicts.length > 0 ? (
+              <button type="button" className="flex items-center gap-1 font-medium text-amber-700 underline underline-offset-4 dark:text-amber-300"
+                aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+                <TriangleAlert className="size-3.5" />{expanded ? '收起冲突时段' : '查看冲突时段'}
+              </button>
+            ) : <span className="text-muted-foreground">未发现并发冲突</span>}
+          </div>
+          {expanded && conflicts.length > 0 && (
+            <div className="mt-2 rounded-md bg-amber-500/10 p-2">
+              <p>以下时段可能需要排队。预判包含筛选隐藏的任务，未模拟排队后实际开录时间。</p>
+              <ul className="max-h-48 divide-y overflow-auto tabular-nums">
+                {conflicts.map(interval => (
+                  <li key={interval.startTime} className="flex flex-wrap gap-x-3 py-1">
+                    <span><ConflictTimeRange interval={interval} /></span>
+                    {interval.sources > preview.sourceLimit && <strong>收流 {interval.sources}/{preview.sourceLimit}</strong>}
+                    {interval.writers > preview.writerLimit && <strong>写盘 {interval.writers}/{preview.writerLimit}</strong>}
+                    {interval.taskIds.slice(0, 12).map(id => <Link key={id} className="underline" to={detailLink(id)}>#{id}</Link>)}
+                    {interval.taskIds.length > 12 && <span>等 {interval.writers} 项</span>}
+                  </li>
+                ))}
+              </ul>
+              {preview.truncated && <p>仅显示部分冲突和任务，峰值已按全部任务计算。</p>}
+            </div>
+          )}
+        </div>
+      )}
       {catchups.length > 0 && (
         <div className="border-b bg-muted/20 p-3">
           <h3 className="mb-2 text-xs font-medium text-muted-foreground">回看下载与排队 · 以下为原节目时间</h3>
           <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
             {catchups.map(task => (
               <Link key={task.id} to={detailLink(task.id)} className="min-w-0 rounded-md border bg-card hover:bg-muted">
-                <TaskLabel task={task} date={day.date} />
+                <TaskLabel task={task} conflict={conflictIds.has(task.id)} date={day.date} />
               </Link>
             ))}
           </div>
@@ -84,12 +128,16 @@ export default function TaskTimeline({ tasks, now, onDate }: {
           <div className="relative divide-y">
             <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-5 left-56 border-0">
               {day.ticks.map(tick => <div key={tick.hour} className="absolute inset-y-0 border-l" style={{ left: tick.left }} />)}
+              {conflicts.map(interval => (
+                <div key={interval.startTime} className="absolute inset-y-0 min-w-px bg-amber-500/15"
+                  style={{ left: day.percent(Date.parse(interval.startTime)), right: `calc(100% - ${day.percent(Date.parse(interval.endTime))})` }} />
+              ))}
               {isToday && <div className="absolute inset-y-0 z-10 border-l-2 border-rose-500" style={{ left: day.percent(now.getTime()) }} />}
             </div>
             {byChannel.map(({ task, start, end }) => (
               <Link key={task.id} to={detailLink(task.id)} title={`#${task.id} · ${taskName(task)}`}
                 className="grid grid-cols-[14rem_minmax(0,1fr)] items-center hover:bg-muted/40 focus-visible:bg-muted">
-                <TaskLabel task={task} />
+                <TaskLabel task={task} conflict={conflictIds.has(task.id)} />
                 <div className="relative mr-5 h-9">
                   <div className={cn('absolute h-4 min-w-1 rounded-sm', normalizeStatus(task.status) === 'Recording'
                     ? 'bg-emerald-600' : 'bg-sky-500/60 ring-1 ring-inset ring-sky-600/50')}
@@ -112,7 +160,7 @@ export default function TaskTimeline({ tasks, now, onDate }: {
             <div key={task.id}>
               {first && <h3 className="bg-muted/40 px-3 py-1 text-xs font-medium text-muted-foreground">{hour}:00</h3>}
               <Link className="flex items-center justify-between border-b pr-3 hover:bg-muted" to={detailLink(task.id)}>
-                <TaskLabel task={task} date={day.date} />
+                <TaskLabel task={task} conflict={conflictIds.has(task.id)} date={day.date} />
                 <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
               </Link>
             </div>

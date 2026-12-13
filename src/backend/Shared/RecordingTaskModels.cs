@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace RtspRecServer.Shared;
 
 public sealed record RecordingTask
@@ -54,6 +56,35 @@ public sealed record RecordingTaskCreateRequest
     public string? TaskName { get; init; }
     public long? TimerId { get; init; }
 }
+
+public sealed record RecordingConflictPreviewRequest
+{
+    public DateTimeOffset? From { get; init; }
+    public DateTimeOffset? Until { get; init; }
+    public RecordingTaskCreateRequest? Draft { get; init; }
+    public long? TaskId { get; init; }
+    public DateTimeOffset? StartTime { get; init; }
+    public DateTimeOffset? EndTime { get; init; }
+}
+
+public sealed record RecordingConflictPreview(
+    int SourceLimit,
+    int WriterLimit,
+    int PeakSources,
+    int PeakWriters,
+    bool Estimated,
+    List<RecordingConflict> Conflicts)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Truncated { get; init; }
+}
+
+public sealed record RecordingConflict(
+    DateTimeOffset StartTime,
+    DateTimeOffset EndTime,
+    int Sources,
+    int Writers,
+    long[] TaskIds);
 
 public sealed record RecordingTaskEndTimeUpdateRequest
 {
