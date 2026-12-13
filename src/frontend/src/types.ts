@@ -305,6 +305,7 @@ export type RecordingFileInfo = {
   filePath: string
   fileSizeBytes: number
   recordedAt: string
+  isProtected: boolean
 }
 
 export type RecordingFileDeleteFailure = {

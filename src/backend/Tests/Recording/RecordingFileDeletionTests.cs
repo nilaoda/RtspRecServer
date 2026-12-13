@@ -74,6 +74,74 @@ public class RecordingFileDeletionTests
         }
     }
 
+    [Theory]
+    [InlineData(4)]
+    [InlineData(251)]
+    public void Protection_BlocksDeletionUntilExplicitUnlockAndKeepsLog(int stemLength)
+    {
+        var root = CreateRoot();
+        try
+        {
+            var name = new string('a', stemLength) + ".ts";
+            var path = Path.Combine(root, name);
+            var log = Path.ChangeExtension(path, ".log");
+            File.WriteAllText(path, "录像");
+            File.WriteAllText(log, "日志");
+            File.WriteAllText(Path.Combine(root, "other.ts"), "其他");
+            var active = new HashSet<string>();
+
+            Assert.Null(RecordingFileProtection.TrySet(root, name, true, active));
+            Assert.True(RecordingFileProtection.IsProtected(path));
+            var result = Delete(root, [name, "other.ts"], active, null);
+            Assert.Equal(["other.ts"], result.SucceededFiles);
+            Assert.Contains("受保护", Assert.Single(result.FailedItems).Reason);
+            Assert.True(File.Exists(log));
+
+            active.Add(path);
+            Assert.Equal("文件正在录制中", RecordingFileProtection.TrySet(root, name, false, active));
+            active.Clear();
+            Assert.Null(RecordingFileProtection.TrySet(root, name, false, active));
+            Assert.False(RecordingFileProtection.IsProtected(path));
+            Assert.Equal(1, Delete(root, [name], active, null).Succeeded);
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    [Fact]
+    public void Protection_RejectsForeignMarkerAndDanglingLinkWithoutDeletingEitherFile()
+    {
+        var root = CreateRoot();
+        try
+        {
+            var path = Path.Combine(root, "keep.ts");
+            var marker = path + ".lock";
+            var active = new HashSet<string>();
+            File.WriteAllText(path, "录像");
+            File.WriteAllText(marker, "其他程序");
+            Assert.NotNull(RecordingFileProtection.TrySet(root, "keep.ts", true, active));
+            Assert.NotNull(RecordingFileProtection.TrySet(root, "keep.ts", false, active));
+            Assert.Equal("其他程序", File.ReadAllText(marker));
+            Assert.Single(Delete(root, ["keep.ts"], active, null).FailedItems);
+
+            if (!OperatingSystem.IsWindows())
+            {
+                File.Delete(marker);
+                File.CreateSymbolicLink(marker, Path.Combine(root, "missing"));
+                Assert.NotNull(RecordingFileProtection.TrySet(root, "keep.ts", false, active));
+                Assert.Single(Delete(root, ["keep.ts"], active, null).FailedItems);
+                Assert.NotNull(new FileInfo(marker).LinkTarget);
+            }
+            Assert.True(File.Exists(path));
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
     [Fact]
     public void Delete_ReportsMissingFileAndKeepsMixedResults()
     {

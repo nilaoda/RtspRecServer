@@ -9,7 +9,8 @@ internal static class RecordingFileDeletion
     {
         var requested = (fileNames ?? [])
             .Where(name => !string.IsNullOrWhiteSpace(name))
-            .Select(name => name.Trim())
+            // 前导空格可能是实际文件名的一部分，不能把选中的录像映射到另一个文件。
+            .Select(name => name.EndsWith(".ts", StringComparison.OrdinalIgnoreCase) ? name : name.Trim(' '))
             .Distinct(StringComparer.Ordinal)
             .ToArray();
 
@@ -40,22 +41,15 @@ internal static class RecordingFileDeletion
 
     public static string? TryDelete(string fullRoot, string fileName, IReadOnlySet<string> activePaths, string? clientIp)
     {
-        var error = RecordingFileResolver.Resolve(fullRoot, fileName, out var fullPath) switch
-        {
-            RecordingFileResolveResult.Ok => null,
-            RecordingFileResolveResult.NotTs => "仅支持删除 .ts 录像文件",
-            RecordingFileResolveResult.NotFound => "文件不存在",
-            RecordingFileResolveResult.Symlink => "不允许删除符号链接",
-            _ => "文件名不合法"
-        };
+        var error = RecordingFileResolver.ResolveInactive(fullRoot, fileName, activePaths, "删除", out var fullPath);
         if (error is not null)
         {
             return error;
         }
 
-        if (activePaths.Contains(fullPath))
+        if (RecordingFileProtection.IsProtected(fullPath))
         {
-            return "文件正在录制中";
+            return "录像受保护，请先解除保护";
         }
 
         long size;

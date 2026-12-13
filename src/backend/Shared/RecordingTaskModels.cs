@@ -180,6 +180,13 @@ public sealed record RecordingFileInfo
     public string FilePath { get; init; } = string.Empty;
     public long FileSizeBytes { get; init; }
     public DateTimeOffset RecordedAt { get; init; }
+    public bool IsProtected { get; init; }
+}
+
+public sealed record RecordingFileProtectionRequest
+{
+    public string FileName { get; init; } = string.Empty;
+    public required bool IsProtected { get; init; }
 }
 
 public sealed record RecordingFileDeleteRequest

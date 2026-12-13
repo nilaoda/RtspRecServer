@@ -18,7 +18,7 @@ internal static class RecordingFileResolver
         fullPath = string.Empty;
 
         // 只接受纯文件名：拒绝路径分隔符、盘符/数据流冒号、超长名与控制字符
-        if (fileName.Length > 255 ||
+        if (string.IsNullOrWhiteSpace(fileName) || fileName.Length > 255 ||
             fileName.Any(char.IsControl) ||
             fileName is "." or ".." ||
             fileName.IndexOf('/') >= 0 ||
@@ -46,12 +46,26 @@ internal static class RecordingFileResolver
         {
             return RecordingFileResolveResult.NotFound;
         }
-        if (info.LinkTarget is not null)
+        if (info.Attributes.HasFlag(FileAttributes.ReparsePoint))
         {
             return RecordingFileResolveResult.Symlink;
         }
 
         return RecordingFileResolveResult.Ok;
+    }
+
+    public static string? ResolveInactive(string rootPath, string fileName, IReadOnlySet<string> activePaths,
+        string operation, out string fullPath)
+    {
+        var result = Resolve(rootPath, fileName, out fullPath);
+        return result switch
+        {
+            RecordingFileResolveResult.Ok => activePaths.Contains(fullPath) ? "文件正在录制中" : null,
+            RecordingFileResolveResult.NotTs => $"仅支持{operation} .ts 录像文件",
+            RecordingFileResolveResult.NotFound => "文件不存在",
+            RecordingFileResolveResult.Symlink => $"不允许{operation}符号链接",
+            _ => "文件名不合法"
+        };
     }
 
     public static bool IsPathUnderRoot(string rootPath, string targetPath)

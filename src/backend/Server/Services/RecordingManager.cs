@@ -1582,6 +1582,14 @@ public sealed class RecordingManager
         });
     }
 
+    internal string? SetRecordingProtection(string rootPath, string fileName, bool isProtected)
+    {
+        lock (_taskTransitionLock)
+        {
+            return RecordingFileProtection.TrySet(rootPath, fileName, isProtected, GetActiveOutputPaths());
+        }
+    }
+
     internal Dictionary<string, long> GetRecordingTaskIdsByPath()
     {
         var ids = new Dictionary<string, long>(StringComparer.Ordinal);

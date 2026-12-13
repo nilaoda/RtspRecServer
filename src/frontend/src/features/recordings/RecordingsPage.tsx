@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ClipboardList, Info, Loader2, RefreshCw, Trash2 } from 'lucide-react'
+import { ClipboardList, Info, Loader2, Lock, LockOpen, RefreshCw, Trash2 } from 'lucide-react'
+import { toast } from 'sonner'
 
 import { useAppContext } from '../../app/context'
+import { setRecordingProtection } from '../../services/api'
+import type { RecordingFileInfo } from '../../types'
+import { filterRecordings, initialFilters, type RecordingFilters, type RecordingOrder } from './recording-filters'
+import { useCoarseNow } from '../shared/now-context'
 import { formatBytes, formatDateTime } from '../shared/format'
 import PlayLinkMenu from '../shared/play-link-menu'
 
@@ -40,15 +45,9 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import type { TableColumnWidth } from '@/components/ui/table-column-widths'
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 
-type DeleteTarget = { fileNames: string[]; totalBytes: number }
+type DeleteTarget = { records: RecordingFileInfo[]; totalBytes: number }
 
 const recordingColumns: readonly TableColumnWidth[] = [
   { id: 'selection', width: 36 },
@@ -56,8 +55,7 @@ const recordingColumns: readonly TableColumnWidth[] = [
   { id: 'fileSize', label: '大小', hideable: true, width: 120, resize: { min: 96, max: 240 } },
   { id: 'recordedAt', label: '录制时间', hideable: true, width: 180, resize: { min: 160, max: 320 } },
   { id: 'filePath', label: '路径', hideable: true, width: 240, grow: true, resize: { min: 128, max: 1024 } },
-  // 预留播放、查看任务、信息和删除按钮同时显示的空间。
-  { id: 'actions', width: 288 },
+  { id: 'actions', width: 320 },
 ]
 
 const getRecordingPlayPath = (fileName: string) => `/api/recordings/play/${encodeURIComponent(fileName)}`
@@ -80,9 +78,11 @@ const RecordingsPage = () => {
   const { recordings, reloadRecordings, getRecordingMediaInfo, tasks, deleteRecordings } = useAppContext()
   const [infoModal, setInfoModal] = useState<{ title: string; content: string } | null>(null)
   const [infoLoading, setInfoLoading] = useState(false)
-  const [selectedNames, setSelectedNames] = useState<Set<string>>(() => new Set())
-  const [fileSearch, setFileSearch] = useState('')
-  const [recordedDate, setRecordedDate] = useState('')
+  const [selectedPaths, setSelectedPaths] = useState<Set<string>>(() => new Set())
+  const [filters, setFilters] = useState(initialFilters)
+  const [order, setOrder] = useState<RecordingOrder>('newest')
+  const now = useCoarseNow(60_000)
+  const [changingProtection, setChangingProtection] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null)
   const [deleting, setDeleting] = useState(false)
 
@@ -117,72 +117,146 @@ const RecordingsPage = () => {
       record.fileName.toLowerCase().endsWith('.ts') && !activePaths.has(recordingPathKey(record.filePath)))
   }, [recordings, tasks])
 
-  const visibleRecordings = useMemo(() => {
-    const query = fileSearch.trim().toLowerCase()
-    return availableRecordings.filter((record) =>
-      (!query || record.fileName.toLowerCase().includes(query)) &&
-      (!recordedDate || formatDateTime(new Date(record.recordedAt)).slice(0, 10) === recordedDate))
-  }, [availableRecordings, fileSearch, recordedDate])
-
-  const hasFilters = Boolean(fileSearch.trim() || recordedDate)
+  const visibleRecordings = useMemo(
+    () => filterRecordings(availableRecordings, filters, order, now),
+    [availableRecordings, filters, order, now],
+  )
+  const totalBytes = useMemo(
+    () => visibleRecordings.reduce((total, record) => total + record.fileSizeBytes, 0),
+    [visibleRecordings],
+  )
+  const hasFilters = Boolean(filters.query.trim() || filters.start || filters.end || filters.dateMode !== 'single' ||
+    filters.size !== 'all' || filters.unlinked)
+  const invalidRange = filters.dateMode === 'range' && filters.start && filters.end && filters.start > filters.end
   const emptyMessage = hasFilters ? '没有符合条件的录像' : '暂无录制文件'
+  const updateFilters = (changes: Partial<RecordingFilters>) => {
+    setFilters(previous => ({ ...previous, ...changes }))
+    setSelectedPaths(new Set())
+  }
 
+  const selectable = useMemo(() => visibleRecordings.filter(record => !record.isProtected), [visibleRecordings])
   const selectedRecordings = useMemo(
-    () => visibleRecordings.filter((record) => selectedNames.has(record.fileName)),
-    [visibleRecordings, selectedNames],
+    () => selectable.filter(record => selectedPaths.has(record.filePath)),
+    [selectable, selectedPaths],
   )
-  const allSelected =
-    visibleRecordings.length > 0 && visibleRecordings.every((record) => selectedNames.has(record.fileName))
-  const someSelected = visibleRecordings.some((record) => selectedNames.has(record.fileName)) && !allSelected
-  const totalSelectedBytes = useMemo(
-    () => selectedRecordings.reduce((total, record) => total + record.fileSizeBytes, 0),
-    [selectedRecordings],
-  )
+  const allSelected = selectable.length > 0 && selectedRecordings.length === selectable.length
+  const someSelected = selectedRecordings.length > 0 && !allSelected
+  const totalSelectedBytes = selectedRecordings.reduce((total, record) => total + record.fileSizeBytes, 0)
 
-  const toggleSelection = useCallback((fileName: string) => {
-    setSelectedNames((previous) => {
+  // 刷新后已消失、正在录制或被保护的文件不再保留选择。
+  useEffect(() => {
+    if (selectedRecordings.length !== selectedPaths.size) {
+      setSelectedPaths(new Set(selectedRecordings.map(record => record.filePath)))
+    }
+  }, [selectedRecordings, selectedPaths.size])
+
+  const toggleSelection = useCallback((filePath: string) => {
+    setSelectedPaths((previous) => {
       const next = new Set(previous)
-      if (next.has(fileName)) {
-        next.delete(fileName)
+      if (next.has(filePath)) {
+        next.delete(filePath)
       } else {
-        next.add(fileName)
+        next.add(filePath)
       }
       return next
     })
   }, [])
 
-  const toggleAll = useCallback(() => {
-    setSelectedNames((previous) => {
-      const next = new Set(previous)
-      if (allSelected) {
-        visibleRecordings.forEach((record) => next.delete(record.fileName))
-      } else {
-        visibleRecordings.forEach((record) => next.add(record.fileName))
-      }
-      return next
-    })
-  }, [allSelected, visibleRecordings])
+  const toggleAll = () => {
+    setSelectedPaths(new Set(allSelected ? [] : selectable.map(record => record.filePath)))
+  }
 
-  const clearSelection = useCallback(() => setSelectedNames(new Set()), [])
+  const changeProtection = async (record: RecordingFileInfo) => {
+    setChangingProtection(true)
+    try {
+      await setRecordingProtection(record.fileName, !record.isProtected)
+      toast.success(record.isProtected ? '已解除录像保护' : '已保护录像')
+    } catch {
+      // API 已提示错误，也刷新可能由其他客户端变更的状态。
+    } finally {
+      await reloadRecordings()
+      setChangingProtection(false)
+    }
+  }
+
+  const targetChanged = useMemo(() => {
+    if (!deleteTarget) return false
+    const current = new Map(selectable.map(record => [record.filePath, record]))
+    return deleteTarget.records.some(record => {
+      const latest = current.get(record.filePath)
+      return !latest || latest.recordedAt !== record.recordedAt || latest.fileSizeBytes !== record.fileSizeBytes
+    })
+  }, [deleteTarget, selectable])
 
   const confirmDelete = useCallback(async () => {
-    if (!deleteTarget || deleting) {
+    if (!deleteTarget || deleting || targetChanged) {
       return
     }
 
     setDeleting(true)
     try {
-      const result = await deleteRecordings(deleteTarget.fileNames)
+      const result = await deleteRecordings(deleteTarget.records.map(record => record.fileName))
       if (!result) {
         return
       }
 
-      setSelectedNames(new Set(result.failedItems.map((item) => item.fileName)))
+      const failedNames = new Set(result.failedItems.map(item => item.fileName))
+      const failedRecords = deleteTarget.records.filter(record => failedNames.has(record.fileName))
+      setSelectedPaths(new Set(failedRecords.map(record => record.filePath)))
       setDeleteTarget(null)
     } finally {
       setDeleting(false)
     }
-  }, [deleteTarget, deleteRecordings, deleting])
+  }, [deleteTarget, deleteRecordings, deleting, targetChanged])
+
+  const renderSelection = (record: RecordingFileInfo) => (
+    <input
+      type="checkbox"
+      className="mt-1 h-4 w-4 shrink-0 accent-primary lg:mt-0"
+      disabled={record.isProtected}
+      checked={!record.isProtected && selectedPaths.has(record.filePath)}
+      onChange={() => toggleSelection(record.filePath)}
+      aria-label={`选择录像 ${record.fileName}`}
+    />
+  )
+
+  const renderName = (record: RecordingFileInfo) => (
+    <div className="flex items-center gap-1.5 text-sm font-medium">
+      {record.isProtected && <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-xs text-primary">已保护</span>}
+      <span className="truncate" title={record.fileName}>{record.fileName}</span>
+    </div>
+  )
+
+  const renderActions = (record: RecordingFileInfo, mobile = false) => (
+    <div className="flex flex-wrap justify-end gap-1">
+      <PlayLinkMenu path={getRecordingPlayPath(record.fileName)} name={record.fileName} withLabel={mobile} className={mobile ? undefined : 'h-8 w-8'} />
+      <RecordingTaskLink taskId={record.taskId ?? undefined} />
+      <Button
+        variant="ghost" size="sm" className="lg:w-8 lg:px-0"
+        title="查看媒体信息" aria-label={`查看媒体信息 ${record.fileName}`}
+        onClick={() => onViewInfo(record.filePath, record.fileName)}
+      >
+        <Info />{mobile && '信息'}
+      </Button>
+      <Button
+        variant="ghost" size="sm" className="lg:px-2"
+        disabled={changingProtection || deleting}
+        aria-label={`${record.isProtected ? '解除保护' : '保护'} ${record.fileName}`}
+        onClick={() => changeProtection(record)}
+      >
+        {record.isProtected ? <LockOpen /> : <Lock />}
+        {record.isProtected ? '解除保护' : '保护'}
+      </Button>
+      <Button
+        variant="ghost" size="sm" className="text-destructive hover:text-destructive lg:w-8 lg:px-0"
+        disabled={record.isProtected || deleting || changingProtection}
+        onClick={() => setDeleteTarget({ records: [record], totalBytes: record.fileSizeBytes })}
+        aria-label={`删除 ${record.fileName}`}
+      >
+        <Trash2 />{mobile && '删除'}
+      </Button>
+    </div>
+  )
 
   return (
     <div className="space-y-6">
@@ -194,58 +268,81 @@ const RecordingsPage = () => {
           </Button>
         </div>
         <div className="text-sm text-muted-foreground bg-muted/50 px-3 py-1 rounded-md">
-          显示 <span className="font-mono font-medium text-foreground">{visibleRecordings.length} / {availableRecordings.length}</span> 个文件
+          显示 <span className="font-mono font-medium text-foreground">{visibleRecordings.length} / {availableRecordings.length}</span> 个文件 · 共 {formatBytes(totalBytes)}
         </div>
       </div>
 
       <Card>
         <CardHeader className="gap-3 pb-3">
           <div className="flex items-center justify-between gap-2">
-            <CardTitle className="text-lg font-medium">录制文件</CardTitle>
+            <CardTitle className="text-lg font-medium">录制文件 · 清理助手</CardTitle>
             <TableLayoutMenu layout={layout} />
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Input
-              type="search"
-              aria-label="搜索录像文件名"
-              placeholder="搜索文件名"
-              value={fileSearch}
-              onChange={(event) => {
-                setFileSearch(event.target.value)
-                setSelectedNames(new Set())
-              }}
-              className="h-8 w-full sm:w-52"
+              type="search" aria-label="搜索录像文件名" placeholder="搜索文件名"
+              value={filters.query} onChange={event => updateFilters({ query: event.target.value })}
+              className="h-9 w-full sm:w-52"
             />
-            <label className="flex items-center gap-2 text-sm text-muted-foreground">
-              录制日期
-              <Input type="date" value={recordedDate} onChange={(event) => {
-                setRecordedDate(event.target.value)
-                setSelectedNames(new Set())
-              }} className="h-8 w-auto" />
+            <select aria-label="录制日期筛选" className="h-9 rounded-md border bg-card px-2 text-sm"
+              value={filters.dateMode} onChange={event => updateFilters({
+                dateMode: event.target.value as RecordingFilters['dateMode'], start: '', end: '',
+              })}>
+              <option value="single">单日</option>
+              <option value="range">日期范围</option>
+              <option value="7">7 天以前</option>
+              <option value="30">30 天以前</option>
+            </select>
+            {(filters.dateMode === 'single' || filters.dateMode === 'range') && (
+              <Input type="date" className="h-9 w-40 min-w-0" value={filters.start}
+                aria-label={filters.dateMode === 'single' ? '录制日期' : '开始日期'}
+                onChange={event => updateFilters({ start: event.target.value })} />
+            )}
+            {filters.dateMode === 'range' && (
+              <label className="flex items-center gap-2 text-sm text-muted-foreground">
+                至
+                <Input type="date" className="h-9 w-40 min-w-0" value={filters.end} aria-label="结束日期"
+                  onChange={event => updateFilters({ end: event.target.value })} />
+              </label>
+            )}
+            <select aria-label="文件大小筛选" className="h-9 max-w-full rounded-md border bg-card px-2 text-sm"
+              value={filters.size} onChange={event => updateFilters({ size: event.target.value as RecordingFilters['size'] })}>
+              <option value="all">全部大小</option>
+              <option value="zero">零字节</option>
+              <option value="small">小文件（非空且小于 10 MB）</option>
+            </select>
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" className="h-4 w-4 accent-primary" checked={filters.unlinked}
+                onChange={event => updateFilters({ unlinked: event.target.checked })} />
+              未关联任务
             </label>
+            <select aria-label="录像排序" className="h-9 rounded-md border bg-card px-2 text-sm"
+              value={order} onChange={event => setOrder(event.target.value as RecordingOrder)}>
+              <option value="newest">时间从新到旧</option>
+              <option value="oldest">时间从旧到新</option>
+              <option value="largest">大小从大到小</option>
+              <option value="smallest">大小从小到大</option>
+            </select>
             {hasFilters && (
-              <Button variant="ghost" size="sm" onClick={() => {
-                setFileSearch('')
-                setRecordedDate('')
-                setSelectedNames(new Set())
-              }}>清除筛选</Button>
+              <Button variant="ghost" size="sm" onClick={() => updateFilters(initialFilters)}>清除筛选</Button>
             )}
           </div>
+          {invalidRange && <p role="alert" className="text-sm text-destructive">开始日期不能晚于结束日期</p>}
         </CardHeader>
         <CardContent className="p-0">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/20 px-4 py-2">
             <span className="text-xs text-muted-foreground">
-              已选 <span className="font-medium text-foreground">{selectedRecordings.length}</span> 项 · {formatBytes(totalSelectedBytes)}
+              已选 <span className="font-medium text-foreground">{selectedRecordings.length}</span> 项 · 预计释放 {formatBytes(totalSelectedBytes)}
             </span>
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 variant="destructive"
                 size="sm"
                 className="h-8"
-                disabled={selectedRecordings.length === 0 || deleting}
+                disabled={selectedRecordings.length === 0 || deleting || changingProtection}
                 onClick={() =>
                   setDeleteTarget({
-                    fileNames: selectedRecordings.map((record) => record.fileName),
+                    records: selectedRecordings,
                     totalBytes: totalSelectedBytes,
                   })
                 }
@@ -257,7 +354,7 @@ const RecordingsPage = () => {
                 variant="ghost"
                 size="sm"
                 className="h-8"
-                onClick={clearSelection}
+                onClick={() => setSelectedPaths(new Set())}
                 disabled={selectedRecordings.length === 0 || deleting}
               >
                 取消选择
@@ -277,7 +374,8 @@ const RecordingsPage = () => {
                         if (input) input.indeterminate = someSelected
                       }}
                       onChange={toggleAll}
-                      aria-label="全选录像文件"
+                      disabled={!selectable.length}
+                      aria-label="全选未保护的录像文件"
                     />
                   </TableHead>
                   <ResizableTableHead columnId="fileName" />
@@ -297,18 +395,8 @@ const RecordingsPage = () => {
                 ) : (
                   visibleRecordings.map((record) => (
                     <TableRow key={record.filePath} className="bg-card hover:bg-muted">
-                      <TableCell>
-                        <input
-                          type="checkbox"
-                          className="h-4 w-4 accent-primary"
-                          checked={selectedNames.has(record.fileName)}
-                          onChange={() => toggleSelection(record.fileName)}
-                          aria-label={`选择录像 ${record.fileName}`}
-                        />
-                      </TableCell>
-                      <TableCell className="font-medium truncate" title={record.fileName}>
-                        {record.fileName}
-                      </TableCell>
+                      <TableCell>{renderSelection(record)}</TableCell>
+                      <TableCell>{renderName(record)}</TableCell>
                       <ResizableTableCell columnId="fileSize" className="text-sm text-muted-foreground">
                         {formatBytes(record.fileSizeBytes)}
                       </ResizableTableCell>
@@ -319,32 +407,7 @@ const RecordingsPage = () => {
                         {record.filePath}
                       </ResizableTableCell>
                       <TableCell className="sticky right-0 z-10 bg-inherit text-right shadow-[-1px_0_hsl(var(--border))]">
-                        <div className="flex justify-end gap-1">
-                          <PlayLinkMenu path={getRecordingPlayPath(record.fileName)} name={record.fileName} className="h-8 w-8" />
-                          <RecordingTaskLink taskId={record.taskId ?? undefined} />
-                          <TooltipProvider>
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <Button variant="ghost" size="sm" onClick={() => onViewInfo(record.filePath, record.fileName)}>
-                                  <Info className="mr-2 h-4 w-4" />
-                                  信息
-                                </Button>
-                              </TooltipTrigger>
-                              <TooltipContent>
-                                <p>查看媒体信息</p>
-                              </TooltipContent>
-                            </Tooltip>
-                          </TooltipProvider>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="text-destructive hover:text-destructive"
-                            onClick={() => setDeleteTarget({ fileNames: [record.fileName], totalBytes: record.fileSizeBytes })}
-                            aria-label={`删除 ${record.fileName}`}
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </Button>
-                        </div>
+                        {renderActions(record)}
                       </TableCell>
                     </TableRow>
                   ))
@@ -364,9 +427,10 @@ const RecordingsPage = () => {
                     if (input) input.indeterminate = someSelected
                   }}
                   onChange={toggleAll}
-                  aria-label="全选录像文件"
+                  disabled={!selectable.length}
+                  aria-label="全选未保护的录像文件"
                 />
-                全选
+                全选未保护的录像
               </label>
             )}
             <div className="space-y-2 p-3">
@@ -378,43 +442,19 @@ const RecordingsPage = () => {
                     key={record.filePath}
                     className={cn(
                       'space-y-2 rounded-lg border p-3',
-                      selectedNames.has(record.fileName) && 'border-primary/40 bg-primary/5',
+                      !record.isProtected && selectedPaths.has(record.filePath) && 'border-primary/40 bg-primary/5',
                     )}
                   >
                     <div className="flex items-start gap-2">
-                      <input
-                        type="checkbox"
-                        className="mt-1 h-4 w-4 shrink-0 accent-primary"
-                        checked={selectedNames.has(record.fileName)}
-                        onChange={() => toggleSelection(record.fileName)}
-                        aria-label={`选择录像 ${record.fileName}`}
-                      />
+                      {renderSelection(record)}
                       <div className="min-w-0 flex-1">
-                        <div className="truncate text-sm font-medium" title={record.fileName}>
-                          {record.fileName}
-                        </div>
+                        {renderName(record)}
                         <div className="text-xs text-muted-foreground">
                           {formatBytes(record.fileSizeBytes)} · {formatDateTime(new Date(record.recordedAt))}
                         </div>
                       </div>
                     </div>
-                    <div className="flex flex-wrap justify-end gap-1">
-                      <PlayLinkMenu path={getRecordingPlayPath(record.fileName)} name={record.fileName} withLabel />
-                      <RecordingTaskLink taskId={record.taskId ?? undefined} />
-                      <Button variant="ghost" size="sm" onClick={() => onViewInfo(record.filePath, record.fileName)}>
-                        <Info className="mr-1.5 h-4 w-4" />
-                        信息
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="text-destructive hover:text-destructive"
-                        onClick={() => setDeleteTarget({ fileNames: [record.fileName], totalBytes: record.fileSizeBytes })}
-                      >
-                        <Trash2 className="mr-1.5 h-4 w-4" />
-                        删除
-                      </Button>
-                    </div>
+                    {renderActions(record, true)}
                   </div>
                 ))
               )}
@@ -437,17 +477,18 @@ const RecordingsPage = () => {
             <AlertDialogDescription asChild>
               <div className="space-y-2">
                 <p>
-                  将永久删除 {deleteTarget?.fileNames.length ?? 0} 个文件（共 {formatBytes(deleteTarget?.totalBytes ?? 0)}），
+                  将永久删除 {deleteTarget?.records.length ?? 0} 个文件（共 {formatBytes(deleteTarget?.totalBytes ?? 0)}），
                   此操作不可恢复，同名录制日志会一并删除。
                 </p>
+                {targetChanged && <p role="alert" className="text-destructive">录像状态已变化，请取消并重新选择。</p>}
                 <ul className="max-h-32 overflow-y-auto rounded-md border bg-muted/30 p-2 font-mono text-[11px]">
-                  {deleteTarget?.fileNames.slice(0, 8).map((name) => (
+                  {deleteTarget?.records.slice(0, 8).map(({ fileName: name }) => (
                     <li key={name} className="truncate" title={name}>
                       {name}
                     </li>
                   ))}
-                  {deleteTarget && deleteTarget.fileNames.length > 8 && (
-                    <li className="text-muted-foreground">…等 {deleteTarget.fileNames.length} 个</li>
+                  {deleteTarget && deleteTarget.records.length > 8 && (
+                    <li className="text-muted-foreground">…等 {deleteTarget.records.length} 个</li>
                   )}
                 </ul>
               </div>
@@ -457,7 +498,7 @@ const RecordingsPage = () => {
             <AlertDialogCancel disabled={deleting}>取消</AlertDialogCancel>
             <AlertDialogAction
               className="bg-destructive hover:bg-destructive/90"
-              disabled={deleting}
+              disabled={deleting || targetChanged}
               onClick={(event) => {
                 event.preventDefault()
                 void confirmDelete()

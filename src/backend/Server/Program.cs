@@ -873,25 +873,32 @@ try
 
         var activePaths = manager.GetActiveOutputPaths();
         var taskIds = manager.GetRecordingTaskIdsByPath();
-        var files = Directory.EnumerateFiles(recordPath, "*.*", SearchOption.TopDirectoryOnly)
-            .Where(path => string.Equals(Path.GetExtension(path), ".ts", StringComparison.OrdinalIgnoreCase))
-            .Where(path => !activePaths.Contains(Path.GetFullPath(path)))
-            .Select(path =>
+        var files = new DirectoryInfo(recordPath).EnumerateFiles()
+            .Where(info => string.Equals(info.Extension, ".ts", StringComparison.OrdinalIgnoreCase))
+            .Where(info => info.Exists && !info.Attributes.HasFlag(FileAttributes.ReparsePoint) && !activePaths.Contains(info.FullName))
+            .Select(info => new RecordingFileInfo
             {
-                var info = new FileInfo(path);
-                return new RecordingFileInfo
-                {
-                    TaskId = taskIds.TryGetValue(RecordingManager.RecordingPathKey(info.FullName), out var id) ? id : null,
-                    FileName = info.Name,
-                    FilePath = info.FullName,
-                    FileSizeBytes = info.Length,
-                    RecordedAt = info.LastWriteTimeUtc
-                };
+                TaskId = taskIds.TryGetValue(RecordingManager.RecordingPathKey(info.FullName), out var id) ? id : null,
+                FileName = info.Name,
+                FilePath = info.FullName,
+                FileSizeBytes = info.Length,
+                RecordedAt = info.LastWriteTimeUtc,
+                IsProtected = RecordingFileProtection.IsProtected(info.FullName)
             })
             .OrderByDescending(f => f.RecordedAt)
             .ToList();
 
         return Results.Ok(files);
+    });
+
+    app.MapPost("/api/recordings/protection", (
+        ConfigurationService configurationService,
+        RecordingManager manager,
+        RecordingFileProtectionRequest request) =>
+    {
+        var recordPath = ResolveRecordPath(configurationService.GetAppConfig().RecordPath);
+        var error = manager.SetRecordingProtection(recordPath, request.FileName, request.IsProtected);
+        return error is null ? Results.NoContent() : Results.BadRequest(ApiResponse.Create(error));
     });
 
     app.MapPost("/api/recordings/bulk-delete", (

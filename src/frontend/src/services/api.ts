@@ -317,6 +317,13 @@ export const bulkEditChannels = (channels: ChannelBulkEditItem[]) =>
 
 export const getRecordings = () => fetchJson<RecordingFileInfo[]>('/api/recordings', { silent: true })
 
+export const setRecordingProtection = (fileName: string, isProtected: boolean) =>
+  fetchJson<void>('/api/recordings/protection', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fileName, isProtected }),
+  })
+
 export const deleteRecordings = (fileNames: string[]) =>
   fetchJson<RecordingFileDeleteResult>('/api/recordings/bulk-delete', {
     method: 'POST',
