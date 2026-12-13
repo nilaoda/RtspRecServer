@@ -16,7 +16,7 @@ import PlayLinkMenu from '../shared/play-link-menu'
 import { downloadM3u, toAbsolutePlaybackUrl } from '../shared/m3u-download'
 import { getRecordingSourceMode } from '../shared/recording-source'
 import TaskFormDialog from '../tasks/TaskFormDialog'
-import { ChannelProtocolBadge } from '@/components/channel-protocol-badge'
+import { ChannelProtocolBadge, getChannelProtocol } from '@/components/channel-protocol-badge'
 import { cn } from '@/lib/utils'
 import ChannelRecordingSimulationDialog from './ChannelRecordingSimulationDialog'
 import { useChannelDiagnostics } from './useChannelDiagnostics'
@@ -155,6 +155,15 @@ const trackLabels = (tracks: ChannelProbeResult['videoTracks']) => {
   return labels.length > 0 ? labels.join(' / ') : '未识别'
 }
 
+const probeLabels = { all: '全部', accessible: '可访问', offline: '异常', idle: '未检测', checking: '检测中' }
+type ProbeFilter = keyof typeof probeLabels
+
+const probeStatus = (probe: ChannelProbeResult | undefined, checking: boolean) => {
+  if (checking) return 'checking'
+  if (!probe) return 'idle'
+  return probe.accessible ? 'accessible' : 'offline'
+}
+
 const probeErrorHint = (url: string) => {
   const value = url.trim().toLowerCase()
   if (value.startsWith('rtp://') || value.startsWith('udp://') ||
@@ -177,6 +186,10 @@ const ChannelsPage = () => {
   const [selectedChannelIds, setSelectedChannelIds] = useState<Set<number>>(() => new Set())
   const [groupFilter, setGroupFilter] = useState(ALL_GROUPS)
   const [channelSearch, setChannelSearch] = useState('')
+  const [probeFilter, setProbeFilter] = useState<ProbeFilter>('all')
+  const [protocol, setProtocol] = useState('')
+  const [resolution, setResolution] = useState('')
+  const [codec, setCodec] = useState('')
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false)
   const [probeConcurrency, setProbeConcurrency] = useState(() => readProbeSetting(PROBE_CONCURRENCY_KEY, 3, 1, 10))
   const [probeRetries, setProbeRetries] = useState(() => readProbeSetting(PROBE_RETRIES_KEY, 0, 0, 5))
@@ -240,26 +253,6 @@ const ChannelsPage = () => {
     }
   }, [probeRetries])
 
-  const probeSummary = useMemo(() => {
-    let accessible = 0
-    let offline = 0
-    let idle = 0
-    for (const channel of channels) {
-      if (probingIds.has(channel.id)) {
-        continue
-      }
-      const result = probes[channel.id]
-      if (!result) {
-        idle += 1
-      } else if (result.accessible) {
-        accessible += 1
-      } else {
-        offline += 1
-      }
-    }
-    return { accessible, offline, idle }
-  }, [channels, probes, probingIds])
-
   const groupOptions = useMemo(() => {
     const groups = new Set<string>()
     for (const channel of channels) {
@@ -306,14 +299,51 @@ const ChannelsPage = () => {
     })
   }, [groupManagerOpen, groupStats])
 
-  const filteredChannels = useMemo(() => {
+  const filterOptions = useMemo(() => {
+    const protocols = new Set<string>()
+    const resolutions = new Set<string>()
+    const codecs = new Set<string>()
+    for (const channel of channels) {
+      protocols.add(getChannelProtocol(channel.url).label)
+      const result = probes[channel.id]
+      if (!result?.accessible) continue
+      if (result.resolution) resolutions.add(result.resolution)
+      for (const track of result.videoTracks) {
+        if (track.label) codecs.add(track.label)
+      }
+    }
+    return { protocols: [...protocols].sort(), resolutions: [...resolutions].sort(), codecs: [...codecs].sort() }
+  }, [channels, probes])
+
+  const { filteredChannels, probeSummary } = useMemo(() => {
     const query = channelSearch.trim().toLowerCase()
-    return channels.filter((channel) => {
+    const counts = { all: 0, accessible: 0, offline: 0, idle: 0, checking: 0 }
+    const filtered = channels.filter((channel) => {
       const group = channel.group?.trim() || UNGROUPED
-      return (groupFilter === ALL_GROUPS || groupFilter === group) &&
-        (!query || channel.name.toLowerCase().includes(query) || channel.url.toLowerCase().includes(query))
+      if (groupFilter !== ALL_GROUPS && groupFilter !== group) return false
+      if (query && !channel.name.toLowerCase().includes(query) && !channel.url.toLowerCase().includes(query)) return false
+      if (protocol && getChannelProtocol(channel.url).label !== protocol) return false
+      const probe = probes[channel.id]
+      if (resolution && (!probe?.accessible || probe.resolution !== resolution)) return false
+      if (codec && (!probe?.accessible || !probe.videoTracks.some(track => track.label === codec))) return false
+      const status = probeStatus(probe, probingIds.has(channel.id))
+      counts.all++
+      counts[status]++
+      return probeFilter === 'all' || probeFilter === status
     })
-  }, [channels, groupFilter, channelSearch])
+    return { filteredChannels: filtered, probeSummary: counts }
+  }, [channels, probes, probingIds, groupFilter, channelSearch, protocol, resolution, codec, probeFilter])
+
+  const extraFilterCount = [protocol, resolution, codec].filter(Boolean).length
+  const hasFilters = groupFilter !== ALL_GROUPS || Boolean(channelSearch.trim()) || probeFilter !== 'all' || extraFilterCount > 0
+  const resetFilters = () => {
+    setChannelSearch('')
+    setGroupFilter(ALL_GROUPS)
+    setProtocol('')
+    setResolution('')
+    setCodec('')
+    setProbeFilter('all')
+  }
 
   const tableRef = useRef<HTMLTableElement>(null)
   const tableVirtualizer = useVirtualizer({
@@ -342,7 +372,8 @@ const ChannelsPage = () => {
   useEffect(() => {
     tableRef.current?.parentElement?.scrollTo({ top: 0 })
     cardScrollRef.current?.scrollTo({ top: 0 })
-  }, [groupFilter, channelSearch])
+    setSelectedChannelIds(new Set())
+  }, [groupFilter, channelSearch, protocol, resolution, codec, probeFilter])
 
   useEffect(() => {
     if (groupFilter === ALL_GROUPS || groupFilter === UNGROUPED) {
@@ -354,20 +385,17 @@ const ChannelsPage = () => {
     }
   }, [groupFilter, groupOptions])
 
-  const invalidChannels = useMemo(
-    () => channels.filter((channel) => {
-      if (probingIds.has(channel.id)) {
-        return false
-      }
-      const draft = drafts[channel.id]
-      if (hasChannelChanges(channel, draft)) {
-        return false
-      }
-      const result = probes[channel.id]
-      return result !== undefined && !result.accessible
-    }),
-    [channels, drafts, probes, probingIds],
-  )
+  const { invalidChannels, uncheckedChannels } = useMemo(() => {
+    const invalidChannels: ChannelConfig[] = []
+    const uncheckedChannels: ChannelConfig[] = []
+    for (const channel of filteredChannels) {
+      if (hasChannelChanges(channel, drafts[channel.id]) || probingIds.has(channel.id)) continue
+      const probe = probes[channel.id]
+      if (!probe) uncheckedChannels.push(channel)
+      else if (!probe.accessible) invalidChannels.push(channel)
+    }
+    return { invalidChannels, uncheckedChannels }
+  }, [filteredChannels, drafts, probes, probingIds])
 
   const selectedChannels = useMemo(
     () => filteredChannels.filter((channel) => selectedChannelIds.has(channel.id)),
@@ -376,11 +404,6 @@ const ChannelsPage = () => {
   const selectedCount = selectedChannels.length
   const allSelected = filteredChannels.length > 0 && filteredChannels.every((channel) => selectedChannelIds.has(channel.id))
   const someSelected = !allSelected && filteredChannels.some((channel) => selectedChannelIds.has(channel.id))
-
-  const onGroupFilterChange = (value: string) => {
-    setGroupFilter(value)
-    setSelectedChannelIds(new Set())
-  }
 
   const toggleChannelSelection = (id: number) => {
     setSelectedChannelIds((previous) => {
@@ -407,25 +430,6 @@ const ChannelsPage = () => {
   }
 
   useEffect(() => {
-    setSelectedChannelIds((previous) => {
-      const existing = new Set(channels.map((channel) => channel.id))
-      let changed = false
-      const next = new Set<number>()
-      for (const id of previous) {
-        if (existing.has(id)) {
-          next.add(id)
-        } else {
-          changed = true
-        }
-      }
-      return changed ? next : previous
-    })
-  }, [channels])
-
-  useEffect(() => {
-    if (groupFilter === ALL_GROUPS) {
-      return
-    }
     const visibleIds = new Set(filteredChannels.map((channel) => channel.id))
     setSelectedChannelIds((previous) => {
       let changed = false
@@ -439,7 +443,7 @@ const ChannelsPage = () => {
       }
       return changed ? next : previous
     })
-  }, [filteredChannels, groupFilter])
+  }, [filteredChannels])
 
   const runProbe = async (ids: number[]) => {
     if (ids.length === 0 || scanning || scanUnavailable) return
@@ -469,8 +473,17 @@ const ChannelsPage = () => {
     }
   }
 
-  const probeAll = () => void runProbe(channels.map((channel) => channel.id))
-  const probeSelected = () => void runProbe(selectedChannels.map((channel) => channel.id))
+  const savedChannels = (targets: ChannelConfig[]) => {
+    const saved = targets.filter(channel => !probingIds.has(channel.id) && !hasChannelChanges(channel, drafts[channel.id]))
+    if (saved.length < targets.length) toast.info(`已跳过 ${targets.length - saved.length} 个检测中或尚未保存的频道`)
+    return saved
+  }
+
+  const probeChannels = (targets: ChannelConfig[]) => void runProbe(savedChannels(targets).map(channel => channel.id))
+  const exportFiltered = () => {
+    const saved = savedChannels(filteredChannels)
+    if (saved.length) exportChannels(saved, '筛选频道')
+  }
 
   const assignGroupToChannels = useCallback(async (ids: number[], group: string | null, oldGroup?: string) => {
     if (ids.length === 0) {
@@ -724,7 +737,7 @@ const ChannelsPage = () => {
           </div>
           {probe.accessible ? (
             <div className="text-[11px] text-muted-foreground">
-              {formatProbeBitrate(probe.bitrateKbps)}
+              {probe.resolution && `${probe.resolution} · `}{formatProbeBitrate(probe.bitrateKbps)}
             </div>
           ) : (
             <div className={cn('text-[11px] text-red-600 dark:text-red-400', layout === 'table' && 'break-words')}>
@@ -888,17 +901,23 @@ const ChannelsPage = () => {
   return (
     <div className="flex min-h-0 flex-col gap-6 lg:h-full">
       <Card className="flex flex-col lg:min-h-0 lg:flex-1">
-        <CardHeader className="flex shrink-0 flex-col gap-3 pb-3 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-                <CardTitle className="text-lg font-medium">频道列表</CardTitle>
-                <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-                    {snapshot && (
-                        <>
-                            <span className="text-green-600 dark:text-green-400">可访问 {probeSummary.accessible}</span>
-                            <span className="text-red-600 dark:text-red-400">异常 {probeSummary.offline}</span>
-                            <span className="text-muted-foreground">未检测 {probeSummary.idle}</span>
-                        </>
-                    )}
+        <CardHeader className="shrink-0 space-y-3 p-4">
+            <div className="flex flex-wrap items-center gap-2">
+                <CardTitle className="mr-2 text-lg font-medium">频道列表</CardTitle>
+                <div className="flex flex-wrap items-center gap-1 text-xs">
+                    {snapshot && (Object.keys(probeLabels) as ProbeFilter[]).map(status => {
+                      if (status === 'checking' && !scanning && probeFilter !== status) return null
+                      return (
+                        <button key={status} type="button" aria-pressed={probeFilter === status}
+                          onClick={() => setProbeFilter(status)}
+                          className={cn('rounded-md px-2 py-1.5 tabular-nums hover:bg-muted',
+                            probeFilter === status && 'bg-muted font-semibold ring-1 ring-inset ring-border',
+                            status === 'accessible' && 'text-green-600 dark:text-green-400',
+                            status === 'offline' && 'text-red-600 dark:text-red-400')}>
+                          {probeLabels[status]} {probeSummary[status]}
+                        </button>
+                      )
+                    })}
                     {!synced && <span className="text-muted-foreground">正在同步检测状态…</span>}
                     {scanning && probeProgress && (
                         <span className="flex items-center gap-1 text-primary">
@@ -907,6 +926,14 @@ const ChannelsPage = () => {
                         </span>
                     )}
                 </div>
+                {!scanning && invalidChannels.length > 0 && (
+                  <Button size="sm" variant="outline" className="h-8 text-xs" disabled={scanUnavailable}
+                    onClick={() => probeChannels(invalidChannels)}>重测异常 ({invalidChannels.length})</Button>
+                )}
+                {snapshot && !scanning && uncheckedChannels.length > 0 && (
+                  <Button size="sm" variant="outline" className="h-8 text-xs" disabled={scanUnavailable}
+                    onClick={() => probeChannels(uncheckedChannels)}>检测未测项 ({uncheckedChannels.length})</Button>
+                )}
             </div>
             <div className="flex flex-wrap items-center gap-2">
                 <Input
@@ -915,10 +942,7 @@ const ChannelsPage = () => {
                     placeholder="搜索频道名称或地址"
                     className="h-8 w-full sm:w-44"
                     value={channelSearch}
-                    onChange={(event) => {
-                        setChannelSearch(event.target.value)
-                        setSelectedChannelIds(new Set())
-                    }}
+                    onChange={(event) => setChannelSearch(event.target.value)}
                 />
                 <Button size="sm" variant="outline" onClick={() => setAddOpen(true)}>
                     <Plus className="mr-2 h-4 w-4" />
@@ -942,8 +966,8 @@ const ChannelsPage = () => {
                             <FileDown className="mr-2 h-4 w-4" />
                             导出全部频道
                         </DropdownMenuItem>
-                        {(groupFilter !== ALL_GROUPS || channelSearch.trim()) && (
-                            <DropdownMenuItem disabled={filteredChannels.length === 0} onSelect={() => exportChannels(filteredChannels, '筛选频道')}>
+                        {hasFilters && (
+                            <DropdownMenuItem disabled={filteredChannels.length === 0} onSelect={exportFiltered}>
                                 <FileDown className="mr-2 h-4 w-4" />
                                 导出当前筛选
                             </DropdownMenuItem>
@@ -979,8 +1003,8 @@ const ChannelsPage = () => {
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
                         <DropdownMenuItem onSelect={() => exportChannels(channels, '全部频道')}>全部频道</DropdownMenuItem>
-                        {(groupFilter !== ALL_GROUPS || channelSearch.trim()) && (
-                            <DropdownMenuItem disabled={filteredChannels.length === 0} onSelect={() => exportChannels(filteredChannels, '筛选频道')}>
+                        {hasFilters && (
+                            <DropdownMenuItem disabled={filteredChannels.length === 0} onSelect={exportFiltered}>
                                 当前筛选
                             </DropdownMenuItem>
                         )}
@@ -989,7 +1013,7 @@ const ChannelsPage = () => {
                         )}
                     </DropdownMenuContent>
                 </DropdownMenu>
-                <Select value={groupFilter} onValueChange={onGroupFilterChange}>
+                <Select value={groupFilter} onValueChange={setGroupFilter}>
                     <SelectTrigger className="h-8 w-[120px] text-xs sm:w-[140px]" aria-label="按分组筛选">
                         <SelectValue />
                     </SelectTrigger>
@@ -1001,9 +1025,32 @@ const ChannelsPage = () => {
                         <SelectItem value={UNGROUPED}>未分组</SelectItem>
                     </SelectContent>
                 </Select>
-                {(groupFilter !== ALL_GROUPS || channelSearch.trim()) && (
-                    <span className="hidden text-xs text-muted-foreground sm:inline">显示 {filteredChannels.length}</span>
-                )}
+                <Popover>
+                  <PopoverTrigger asChild>
+                    <Button variant="outline" size="sm">更多筛选{extraFilterCount > 0 && ` (${extraFilterCount})`}</Button>
+                  </PopoverTrigger>
+                  <PopoverContent className="w-64 space-y-3" align="end">
+                    {[
+                      { label: '协议', options: filterOptions.protocols, value: protocol, set: setProtocol },
+                      { label: '视频编码', options: filterOptions.codecs, value: codec, set: setCodec },
+                      { label: '分辨率', options: filterOptions.resolutions, value: resolution, set: setResolution },
+                    ].map(({ label, options, value, set }) => (
+                      <label key={label} className="flex items-center justify-between gap-2 text-sm">
+                        {label}
+                        <select className="h-8 w-36 rounded-md border bg-card px-2 text-xs" value={value}
+                          disabled={!value && !options.length} onChange={event => set(event.target.value)}>
+                          <option value="">{options.length || value ? '全部' : '暂无检测数据'}</option>
+                          {value && !options.includes(value) && <option value={value}>{value}</option>}
+                          {options.map(option => <option key={option} value={option}>{option}</option>)}
+                        </select>
+                      </label>
+                    ))}
+                    {!filterOptions.resolutions.length && (
+                      <p className="text-xs text-muted-foreground">当前检测结果未提供分辨率。</p>
+                    )}
+                  </PopoverContent>
+                </Popover>
+                {hasFilters && <Button variant="ghost" size="sm" onClick={resetFilters}>重置筛选</Button>}
                 <Button size="sm" variant="outline" className="hidden sm:inline-flex" onClick={openGroupManager} disabled={scanning}>
                     <Tags className="mr-2 h-4 w-4" />
                     管理分组
@@ -1076,11 +1123,11 @@ const ChannelsPage = () => {
                 ) : (
                     <Button
                         size="sm"
-                        onClick={probeAll}
-                        disabled={channels.length === 0 || scanUnavailable}
+                        onClick={() => probeChannels(filteredChannels)}
+                        disabled={filteredChannels.length === 0 || scanUnavailable}
                     >
                         <Activity className="mr-2 h-4 w-4" />
-                        检测全部
+                        {hasFilters ? `检测筛选 (${filteredChannels.length})` : '检测全部'}
                     </Button>
                 )}
             </div>
@@ -1112,7 +1159,7 @@ const ChannelsPage = () => {
                     <Button
                         size="sm"
                         variant="outline"
-                        onClick={probeSelected}
+                        onClick={() => probeChannels(selectedChannels)}
                         disabled={selectedCount === 0 || scanning || scanUnavailable}
                     >
                         <Activity className="mr-2 h-4 w-4" />
@@ -1748,7 +1795,7 @@ const ChannelsPage = () => {
                 </div>
                 <div className="rounded-lg border p-3">
                   <div className="text-xs text-muted-foreground">分辨率</div>
-                  <div className="mt-1 font-mono font-medium" title="当前 TS 检测暂不解析分辨率">
+                  <div className="mt-1 font-mono font-medium" title={selectedProbe?.resolution ? undefined : '当前 TS 检测暂不解析分辨率'}>
                     {selectedProbe?.resolution || '—'}
                   </div>
                 </div>
@@ -1798,7 +1845,7 @@ const ChannelsPage = () => {
             <AlertDialogTitle>移除失效频道？</AlertDialogTitle>
             <AlertDialogDescription asChild>
               <div className="space-y-2">
-                <p>将删除 {invalidChannels.length} 个检测为不可访问的频道，可能会影响引用这些频道的任务。此操作无法撤销。</p>
+                <p>将删除当前列表中 {invalidChannels.length} 个检测为不可访问的频道，可能会影响引用这些频道的任务。此操作无法撤销。</p>
                 <div className="max-h-40 overflow-y-auto rounded-md border bg-muted/30 p-2 text-xs">
                   {invalidChannels.map((channel) => (
                     <div key={channel.id} className="truncate py-0.5">
