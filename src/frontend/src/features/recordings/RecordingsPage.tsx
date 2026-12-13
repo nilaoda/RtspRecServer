@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
-import { ClipboardList, EllipsisVertical, Info, Loader2, Lock, LockOpen, RefreshCw, Trash2 } from 'lucide-react'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { ChevronLeft, ClipboardList, Copy, EllipsisVertical, Info, Loader2, Lock, LockOpen, RefreshCw, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { useAppContext } from '../../app/context'
@@ -55,6 +55,13 @@ import {
 import type { TableColumnWidth } from '@/components/ui/table-column-widths'
 import { cn } from "@/lib/utils"
 
+type RecordingView = {
+  filters: RecordingFilters
+  order: RecordingOrder
+}
+
+const defaultView: RecordingView = { filters: initialFilters, order: 'newest' }
+
 type DeleteTarget = { records: RecordingFileInfo[]; totalBytes: number }
 
 const recordingColumns: readonly TableColumnWidth[] = [
@@ -74,7 +81,7 @@ const recordingPathKey = (path: string) => /^[a-z]:[/\\]|^\\\\/i.test(path)
 
 const RecordingTaskLink = ({ taskId }: { taskId?: number }) => taskId === undefined ? null : (
   <Button asChild variant="ghost" size="sm" className="h-8 lg:w-8 lg:px-0">
-    <Link to={`/tasks?task=${taskId}`} title="查看任务" aria-label={`查看任务 #${taskId}`}>
+    <Link to={`/tasks?task=${taskId}`} state={{ fromRecordings: true }} title="查看任务" aria-label={`查看任务 #${taskId}`}>
       <ClipboardList />
       <span className="lg:hidden">查看任务</span>
     </Link>
@@ -83,12 +90,22 @@ const RecordingTaskLink = ({ taskId }: { taskId?: number }) => taskId === undefi
 
 const RecordingsPage = () => {
   const layout = useTableLayout('recordings', recordingColumns)
-  const { recordings, reloadRecordings, getRecordingMediaInfo, tasks, deleteRecordings } = useAppContext()
+  const { recordings, recordingsStatus, reloadRecordings, getRecordingMediaInfo, tasks, deleteRecordings } = useAppContext()
   const [infoModal, setInfoModal] = useState<{ title: string; content: string } | null>(null)
   const [infoLoading, setInfoLoading] = useState(false)
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(() => new Set())
-  const [filters, setFilters] = useState(initialFilters)
-  const [order, setOrder] = useState<RecordingOrder>('newest')
+  const location = useLocation()
+  const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const taskId = searchParams.get('taskId')
+  // 视图跟随浏览器历史条目，不保存文件选择、确认弹窗和路径。
+  const view: RecordingView = location.state?.recordingView ?? defaultView
+  const { filters, order } = view
+  const updateView = (changes: Partial<RecordingView>, clearTarget = false) => {
+    navigate({ search: clearTarget ? '' : location.search }, {
+      replace: true, state: { ...location.state, recordingView: { ...view, ...changes } },
+    })
+  }
   const now = useCoarseNow(60_000)
   const [changingProtection, setChangingProtection] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null)
@@ -129,6 +146,15 @@ const RecordingsPage = () => {
     () => filterRecordings(availableRecordings, filters, order, now),
     [availableRecordings, filters, order, now],
   )
+  const isTarget = (record: RecordingFileInfo) => record.taskId != null && String(record.taskId) === taskId
+  const located = taskId !== null && visibleRecordings.some(isTarget)
+  useEffect(() => {
+    if (!located || recordingsStatus !== 'ready') return
+    const target = Array.from(document.querySelectorAll<HTMLElement>('[data-located-recording]'))
+      .find(element => element.getClientRects().length > 0)
+    target?.scrollIntoView({ block: 'center' })
+  }, [located, taskId, recordingsStatus])
+
   const totalBytes = useMemo(
     () => visibleRecordings.reduce((total, record) => total + record.fileSizeBytes, 0),
     [visibleRecordings],
@@ -138,7 +164,7 @@ const RecordingsPage = () => {
   const invalidRange = filters.dateMode === 'range' && filters.start && filters.end && filters.start > filters.end
   const emptyMessage = hasFilters ? '没有符合条件的录像' : '暂无录制文件'
   const updateFilters = (changes: Partial<RecordingFilters>) => {
-    setFilters(previous => ({ ...previous, ...changes }))
+    updateView({ filters: { ...filters, ...changes } }, true)
     setSelectedPaths(new Set())
   }
 
@@ -235,6 +261,15 @@ const RecordingsPage = () => {
     </div>
   )
 
+  const copyText = async (text: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text)
+      toast.success(`已复制${label}`)
+    } catch {
+      toast.error('无法访问剪贴板，请使用 HTTPS 或允许浏览器剪贴板权限')
+    }
+  }
+
   const renderActions = (record: RecordingFileInfo, mobile = false) => {
     const hasRecording = record.fileSizeBytes > 0 && Boolean(record.filePath.trim())
     return (
@@ -256,6 +291,8 @@ const RecordingsPage = () => {
                 <Info />查看媒体信息
               </DropdownMenuItem>
             )}
+            <DropdownMenuItem onSelect={() => void copyText(record.fileName, '文件名')}><Copy />复制文件名</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => void copyText(record.filePath, '完整路径')}><Copy />复制完整路径</DropdownMenuItem>
             <DropdownMenuItem disabled={changingProtection || deleting} onSelect={() => void changeProtection(record)}>
               {record.isProtected ? <LockOpen /> : <Lock />}
               {record.isProtected ? '解除保护' : '保护录像'}
@@ -278,6 +315,9 @@ const RecordingsPage = () => {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div className="flex flex-wrap items-center gap-2">
+          {location.state?.fromTasks && (
+            <Button variant="outline" onClick={() => navigate(-1)}><ChevronLeft />返回任务</Button>
+          )}
           <Button onClick={reloadRecordings} variant="outline">
             <RefreshCw className="mr-2 h-4 w-4" />
             刷新列表
@@ -333,7 +373,7 @@ const RecordingsPage = () => {
               未关联任务
             </label>
             <select aria-label="录像排序" className="h-9 rounded-md border bg-card px-2 text-sm"
-              value={order} onChange={event => setOrder(event.target.value as RecordingOrder)}>
+              value={order} onChange={event => updateView({ order: event.target.value as RecordingOrder })}>
               <option value="newest">时间从新到旧</option>
               <option value="oldest">时间从旧到新</option>
               <option value="largest">大小从大到小</option>
@@ -343,6 +383,15 @@ const RecordingsPage = () => {
               <Button variant="ghost" size="sm" onClick={() => updateFilters(initialFilters)}>清除筛选</Button>
             )}
           </div>
+          {taskId !== null && (
+            <div role="status" className="flex flex-wrap items-center gap-2 text-sm">
+              <span className="break-all">
+                {recordingsStatus === 'loading' ? '正在定位录像…' : recordingsStatus === 'error' ? '录像列表加载失败，请刷新重试' :
+                  located ? `已定位任务 #${taskId} 的录像` : `未找到任务 #${taskId} 的录像，文件可能已删除或不再关联`}
+              </span>
+              <Button variant="ghost" size="sm" onClick={() => updateView({}, true)}>取消定位</Button>
+            </div>
+          )}
           {invalidRange && <p role="alert" className="text-sm text-destructive">开始日期不能晚于结束日期</p>}
         </CardHeader>
         <CardContent className="p-0">
@@ -410,7 +459,8 @@ const RecordingsPage = () => {
                   </TableRow>
                 ) : (
                   visibleRecordings.map((record) => (
-                    <TableRow key={record.filePath} className="bg-card hover:bg-muted">
+                    <TableRow key={record.filePath} data-located-recording={isTarget(record) || undefined}
+                      className={cn('bg-card hover:bg-muted', isTarget(record) && 'bg-accent ring-2 ring-inset ring-primary')}>
                       <TableCell>{renderSelection(record)}</TableCell>
                       <TableCell>{renderName(record)}</TableCell>
                       <ResizableTableCell columnId="fileSize" className="text-sm text-muted-foreground">
@@ -456,7 +506,9 @@ const RecordingsPage = () => {
                 visibleRecordings.map((record) => (
                   <div
                     key={record.filePath}
+                    data-located-recording={isTarget(record) || undefined}
                     className={cn(
+                      isTarget(record) && 'bg-accent ring-2 ring-inset ring-primary',
                       'space-y-2 rounded-lg border p-3',
                       !record.isProtected && selectedPaths.has(record.filePath) && 'border-primary/40 bg-primary/5',
                     )}

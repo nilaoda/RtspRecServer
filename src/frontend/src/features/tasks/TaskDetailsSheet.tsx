@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode, type RefObject } from 'react'
-import { Activity, Ban, CalendarClock, ChevronDown, FileText, Film, History, Pencil, RefreshCw, StopCircle } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { Activity, Ban, CalendarClock, ChevronDown, FileText, Film, FolderSearch, History, Pencil, RefreshCw, StopCircle } from 'lucide-react'
 
 import { useAppContext } from '../../app/context'
 import { getTaskLog, getTaskMediaInfo } from '../../services/api'
@@ -10,7 +11,7 @@ import { formatBytes, formatDateTime } from '../shared/format'
 import { isAutoRetry, normalizeStatus } from '../shared/recording-task'
 import { TaskRetryInfo } from '../shared/TaskRetry'
 import { TsCheckDetails } from './TsCheckDialog'
-import { canUseRecording } from './task-actions'
+import { canLocateRecording, canUseRecording } from './task-actions'
 import { useTaskPage } from './useTaskPage'
 
 function taskTime(value?: string) {
@@ -179,6 +180,11 @@ export default function TaskDetailsSheet({
                 {state === 'Recording' && <Button size="sm" variant="destructive" onClick={() => onStop(task)}><StopCircle />停止录制</Button>}
                 {onRetry && <Button size="sm" onClick={() => onRetry(task)}><RefreshCw />重试任务</Button>}
                 {usable && playback}
+                {canLocateRecording(task) && (
+                  <Button asChild size="sm" variant="outline">
+                    <Link to={`/recordings?taskId=${task.id}`} state={{ fromTasks: true }}><FolderSearch />定位录像</Link>
+                  </Button>
+                )}
               </div>
             </section>
             {(task.retryOfTaskId != null || isAutoRetry(task) || activeRetry) && (

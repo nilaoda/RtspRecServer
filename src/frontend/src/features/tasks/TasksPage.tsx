@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
-import { Loader2, Plus, EllipsisVertical, Copy, Info, Download, Trash2, StopCircle, Ban, RefreshCw, CalendarClock, ChevronLeft, ChevronRight, FileText, Pencil, Sparkles, GanttChart, List, X } from 'lucide-react'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { Loader2, Plus, EllipsisVertical, Copy, Info, Download, Trash2, StopCircle, Ban, RefreshCw, CalendarClock, ChevronLeft, ChevronRight, FileText, FolderSearch, Pencil, Sparkles, GanttChart, List, X } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { useAppContext } from '../../app/context'
@@ -30,7 +30,7 @@ import {
   type TaskEditorSession,
 } from './task-edit-policy'
 import { getTaskFormInitialValues, type TaskFormInitialValues } from './task-form-values'
-import { canUseRecording } from './task-actions.ts'
+import { canLocateRecording, canUseRecording } from './task-actions.ts'
 import { historyQuery, matchesActiveTask, rangeLabels, sourceLabels, statusLabel, tabStatuses, taskFilterChips, taskFilters } from './task-filters'
 import { useTaskPage } from './useTaskPage'
 import TsCheckDialog from './TsCheckDialog'
@@ -309,6 +309,8 @@ const TasksPage = () => {
   const { tasks, historyTotal, taskRevision, channels, autoRecRules, reloadTasks, stopTask, stopTasks, updateTaskEndTime, updateTaskTime, followAutoRecTask, deleteTask, deleteTasks, getTaskMediaInfo, totalBitrateKbps } = useAppContext()
   const now = useNow()
   const getNow = useNowGetter()
+  const location = useLocation()
+  const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const linkedTaskId = searchParams.get('task')
   const linkedActive = linkedTaskId === null ? undefined : tasks.find((task) => String(task.id) === linkedTaskId)
@@ -800,6 +802,11 @@ const TasksPage = () => {
                 <DropdownMenuItem onSelect={() => void onViewInfo(task.id, title)}><Info />查看媒体信息</DropdownMenuItem>
               </>
             )}
+            {canLocateRecording(task) && (
+              <DropdownMenuItem asChild>
+                <Link to={`/recordings?taskId=${task.id}`} state={{ fromTasks: true }}><FolderSearch />定位录像</Link>
+              </DropdownMenuItem>
+            )}
             {task.filePath?.trim() && !task.isSkipped && (
               <DropdownMenuItem onSelect={() => void onViewLog(task.id, title)}><FileText />查看录制日志</DropdownMenuItem>
             )}
@@ -947,7 +954,10 @@ const TasksPage = () => {
                 </div>
               )}
               {linkedTaskId !== null && (
-                <div className="border-b px-4 py-2">
+                <div className="flex flex-wrap gap-2 border-b px-4 py-2">
+                  {location.state?.fromRecordings && (
+                    <Button size="sm" variant="outline" onClick={() => navigate(-1)}><ChevronLeft />返回录像列表</Button>
+                  )}
                   <Button size="sm" variant="outline" onClick={() => timeline ? updateFilter('task', '') : resetFilters(activeTab)}>
                     {timeline ? '返回时间轴' : '返回全部任务'}
                   </Button>

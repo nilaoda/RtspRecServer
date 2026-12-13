@@ -29,6 +29,7 @@ export type AppContextValue = {
   channels: ChannelConfig[]
   channelProfiles: Record<number, ChannelProbeResult>
   recordings: RecordingFileInfo[]
+  recordingsStatus: 'loading' | 'ready' | 'error'
   timers: RecordingTimer[]
   autoRecRules: AutoRecRule[]
   systemStatus: SystemStatus | null

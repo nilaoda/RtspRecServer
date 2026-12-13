@@ -83,17 +83,22 @@ const mergeActiveTasks = (tasks: RecordingTaskDto[], updates: Iterable<Recording
 // 路由切换、恢复焦点和写操作都可能发起刷新，只接受最后一次请求的结果。
 function usePageData<T>(load: () => Promise<T>, initial: T, errorMessage?: string) {
   const [data, setData] = useState(initial)
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const latest = useRef(0)
   const reload = useCallback(async () => {
     const request = ++latest.current
     try {
       const result = await load()
-      if (latest.current === request) setData(result)
+      if (latest.current !== request) return
+      setData(result)
+      setStatus('ready')
     } catch {
-      if (latest.current === request && errorMessage) toast.error(errorMessage)
+      if (latest.current !== request) return
+      setStatus('error')
+      if (errorMessage) toast.error(errorMessage)
     }
   }, [load, errorMessage])
-  return [data, reload] as const
+  return [data, reload, status] as const
 }
 
 export const AppProvider = ({ children }: { children: React.ReactNode }) => {
@@ -113,7 +118,7 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
   const [channels, reloadChannels] = usePageData(getChannels, [], '加载频道失败')
   const [profiles, reloadChannelProfiles] = usePageData(getChannelProfiles, [])
   const channelProfiles = useMemo(() => Object.fromEntries(profiles.map((result) => [result.channelId, result])), [profiles])
-  const [recordings, reloadRecordings] = usePageData(getRecordings, [], '加载录制文件失败')
+  const [recordings, reloadRecordings, recordingsStatus] = usePageData(getRecordings, [], '加载录制文件失败')
   const [timers, reloadTimers] = usePageData(getTimers, [], '加载定时规则失败')
   const [autoRecRules, reloadAutoRecRules] = usePageData(getAutoRecRules, [], '加载自动录制规则失败')
   const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null)
@@ -768,6 +773,7 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
       channels,
       channelProfiles,
       recordings,
+      recordingsStatus,
       timers,
       autoRecRules,
       systemStatus,
@@ -819,6 +825,7 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
       channels,
       channelProfiles,
       recordings,
+      recordingsStatus,
       timers,
       autoRecRules,
       systemStatus,
