@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Loader2, Plus, Copy, Info, Download, Trash2, StopCircle, Ban, RefreshCw, CalendarClock, ChevronLeft, ChevronRight, FileText, Pencil, Sparkles } from 'lucide-react'
+import { Loader2, Plus, EllipsisVertical, Copy, Info, Download, Trash2, StopCircle, Ban, RefreshCw, CalendarClock, ChevronLeft, ChevronRight, FileText, Pencil, Sparkles } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { useAppContext } from '../../app/context'
@@ -678,131 +678,65 @@ const TasksPage = () => {
     return (
       <div className="flex shrink-0 items-center gap-1">
         {canEditTaskTime && (
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-8 w-8"
-            onClick={() => openTaskTimeEditor(task)}
-            aria-label="编辑待启动任务"
-            title="编辑开始时间、结束时间和名称"
-          >
+          <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => openTaskTimeEditor(task)} aria-label="编辑待启动任务">
             <Pencil className="h-4 w-4" />
           </Button>
         )}
-        {canFollowAutoRec && (
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-8 w-8"
-            onClick={() => void onFollowAutoRec(task)}
-            aria-label="恢复跟随节目表"
-            title="恢复跟随节目表"
-          >
-            <RefreshCw className="h-4 w-4" />
-          </Button>
-        )}
-        {canEditEndTime && (
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-8 w-8"
-            onClick={() => openEndTimeEditor(task)}
-            aria-label="修改结束时间"
-            title="修改结束时间"
-          >
-            <CalendarClock className="h-4 w-4" />
-          </Button>
-        )}
         {normalizedStatus === 'Recording' && (
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-8 w-8 text-destructive hover:bg-destructive/10 hover:text-destructive"
-            onClick={() => setStopConfirmOpen({ isOpen: true, taskId: task.id })}
-            aria-label="停止任务"
-            title="停止任务"
-          >
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" aria-label="停止任务"
+            onClick={() => setStopConfirmOpen({ isOpen: true, taskId: task.id })}>
             <StopCircle className="h-4 w-4" />
           </Button>
         )}
-        {normalizedStatus === 'Pending' && (
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-8 w-8 text-destructive hover:bg-destructive/10 hover:text-destructive"
-            onClick={() => setCancelConfirmOpen({ isOpen: true, taskId: task.id })}
-            aria-label="取消任务"
-            title="取消任务"
-          >
-            <Ban className="h-4 w-4" />
+        {canRetry && (
+          <Button variant="ghost" size="sm" className="h-8 gap-1 px-1.5 text-xs" onClick={() => openRetry(task)}>
+            <RefreshCw className="h-3.5 w-3.5" />重试
           </Button>
         )}
-        {showInfoActions && (
-          <>
-            {canRetry && (
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8"
-                onClick={() => openRetry(task)}
-                aria-label="重试任务"
-                title="重试任务"
-              >
-                <RefreshCw className="h-4 w-4" />
+        {showInfoActions && !task.isSkipped && (
+          <PlayLinkMenu path={getTaskPlayPath(task)} name={getTaskDownloadFileName(task)} />
+        )}
+        {(showInfoActions || canEditEndTime || normalizedStatus === 'Pending') && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon" className="h-8 w-8" aria-label={`任务 #${task.id} 更多操作`}>
+                <EllipsisVertical className="h-4 w-4" />
               </Button>
-            )}
-            {normalizedStatus === 'Completed' && !task.isSkipped && (
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8"
-                onClick={() => openTaskCopy(task)}
-                aria-label="使用相同参数新建任务"
-                title="使用相同参数新建任务"
-              >
-                <Copy className="h-4 w-4" />
-              </Button>
-            )}
-            {!task.isSkipped && (
-              <>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-8 w-8"
-                  onClick={() => onViewInfo(task.id, task.displayName || `Task ${task.id}`)}
-                  aria-label="查看详情"
-                  title="查看详情"
-                >
-                  <Info className="h-4 w-4" />
-                </Button>
-                <PlayLinkMenu path={getTaskPlayPath(task)} name={getTaskDownloadFileName(task)} />
-                <Button variant="ghost" size="icon" className="h-8 w-8" asChild>
-                  <a href={getTaskDownloadUrl(task)} target="_blank" rel="noreferrer" aria-label="下载文件" title="下载文件">
-                    <Download className="h-4 w-4" />
-                  </a>
-                </Button>
-              </>
-            )}
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8 text-destructive hover:bg-destructive/10 hover:text-destructive"
-              onClick={() => setDeleteConfirmOpen({ isOpen: true, taskId: task.id })}
-              aria-label="删除记录"
-              title="删除记录"
-            >
-              <Trash2 className="h-4 w-4" />
-            </Button>
-          </>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="max-w-[85vw]">
+              <DropdownMenuLabel className="break-words">#{task.id} · {task.displayName || task.taskName}</DropdownMenuLabel>
+              {canFollowAutoRec && <DropdownMenuItem onSelect={() => void onFollowAutoRec(task)}>恢复跟随节目表</DropdownMenuItem>}
+              {canEditEndTime && <DropdownMenuItem onSelect={() => openEndTimeEditor(task)}>修改结束时间</DropdownMenuItem>}
+              {normalizedStatus === 'Pending' && (
+                <DropdownMenuItem onSelect={() => setCancelConfirmOpen({ isOpen: true, taskId: task.id })}>取消任务</DropdownMenuItem>
+              )}
+              {normalizedStatus === 'Completed' && !task.isSkipped && (
+                <DropdownMenuItem onSelect={() => openTaskCopy(task)}>使用相同参数新建任务</DropdownMenuItem>
+              )}
+              {showInfoActions && !task.isSkipped && (
+                <>
+                  <DropdownMenuItem onSelect={() => void onViewInfo(task.id, task.displayName || `Task ${task.id}`)}>查看详情</DropdownMenuItem>
+                  <DropdownMenuItem asChild>
+                    <a href={getTaskDownloadUrl(task)} target="_blank" rel="noreferrer">下载文件</a>
+                  </DropdownMenuItem>
+                </>
+              )}
+              {showInfoActions && (
+                <DropdownMenuItem className="text-destructive" onSelect={() => setDeleteConfirmOpen({ isOpen: true, taskId: task.id })}>
+                  删除记录
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
         )}
       </div>
     )
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-          <Button onClick={() => setCreateOpen(true)} className="w-full sm:w-auto">
+    <div className="space-y-2 sm:space-y-6">
+      <div className={cn('flex items-center justify-between gap-4', !totalBitrateKbps && 'hidden sm:flex')}>
+          <Button onClick={() => setCreateOpen(true)} className="hidden sm:flex">
             <Plus className="mr-2 h-4 w-4" />
             新建录制任务
           </Button>
@@ -820,9 +754,9 @@ const TasksPage = () => {
           value={activeTab}
           onValueChange={resetFilters}
         >
-          <CardHeader className="flex flex-row flex-wrap items-center gap-3 space-y-0 border-b pb-3">
-            <CardTitle className="text-lg font-medium">任务列表</CardTitle>
-            <span className="text-xs text-muted-foreground sm:order-last sm:ml-auto">共 {tasks.length} 条</span>
+          <CardHeader className="flex flex-row flex-nowrap items-center gap-2 space-y-0 border-b p-2 sm:flex-wrap sm:gap-3 sm:px-6 sm:py-3">
+            <CardTitle className="hidden text-lg font-medium sm:block">任务列表</CardTitle>
+            <span className="hidden text-xs text-muted-foreground sm:order-last sm:ml-auto sm:block">共 {tasks.length} 条</span>
             <TabsList className="grid h-auto w-full grid-cols-2 gap-1 sm:order-none sm:inline-flex sm:w-auto">
               {(Object.keys(taskTabs) as TaskTab[]).map((tab) => (
                 <TabsTrigger
@@ -844,11 +778,14 @@ const TasksPage = () => {
                 </TabsTrigger>
               ))}
             </TabsList>
+            <Button size="icon" className="h-9 w-9 shrink-0 sm:hidden" aria-label="新建录制任务" onClick={() => setCreateOpen(true)}>
+              <Plus className="h-4 w-4" />
+            </Button>
           </CardHeader>
           <CardContent className="p-0">
             <TabsContent value={activeTab} className="m-0">
               {linkedTaskId === null && (
-                <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3">
+                <div className="flex flex-wrap items-center gap-2 border-b p-2 sm:px-4 sm:py-3">
                   <Input type="search" className="h-9 min-w-32 flex-1 sm:max-w-sm" placeholder="搜索任务、频道或 ID"
                     aria-label="搜索任务、频道或 ID" value={filters.query} onChange={event => updateFilter('q', event.target.value)} />
                   <Button size="sm" variant={filterCount ? 'secondary' : 'outline'} className="sm:hidden"
@@ -1379,123 +1316,64 @@ const TasksPage = () => {
                   const channel = channels.find((item) => item.id === task.channelId)
                   const autoRecRule = autoRecRules.find((rule) => rule.id === task.autoRecRuleId)
                   const selected = selectedTaskIds.has(task.id)
+                  const start = formatDateTime(new Date(display.displayStart))
+                  const end = formatDateTime(new Date(task.endTime))
+                  const untilStart = display.start - now.getTime()
+                  const reason = runtime?.pendingReasons[task.id]
                   return (
-                    <div key={task.id} className={cn("space-y-3 p-4", selected && "bg-primary/5")}>
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex min-w-0 items-start gap-2.5">
-                          <input
-                            type="checkbox"
-                            className="mt-1 h-4 w-4 shrink-0 accent-primary"
-                            checked={selected}
-                            onChange={() => toggleTaskSelection(task.id)}
-                            aria-label={`选择任务 ${task.displayName || task.id}`}
-                          />
-                          <div className="min-w-0 space-y-1.5">
-                            <div className="flex min-w-0 items-center gap-2">
-                              <TaskStatusBadge status={normalizedStatus} skipped={task.isSkipped} />
-                              <span className="truncate font-medium" title={task.displayName || '--'}>
-                                {task.displayName || '--'}
-                              </span>
-                            </div>
-                            {task.autoRecRuleId != null && (
-                              <div className="flex flex-wrap gap-1">
-                                <Badge variant="outline" className="gap-1 px-1 py-0 text-[10px]">
-                                  <Sparkles className="h-2.5 w-2.5" />
-                                  自动{autoRecRule ? ` · ${autoRecRule.name}` : ''}
-                                </Badge>
-                                {task.autoRecOverride && (
-                                  <Badge variant="secondary" className="px-1 py-0 text-[10px]">已手动调整</Badge>
-                                )}
-                              </div>
-                            )}
-                            <TaskStatusDetail task={task} status={normalizedStatus} runtime={runtime} onViewFailure={onViewFailure} />
-                            <div className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
-                              <span className="truncate">{task.channelId} - {task.channelName}</span>
-                              {channel && <ChannelProtocolBadge url={channel.url} />}
-                              {task.isLive && (
-                                <Badge variant="outline" className="shrink-0 px-1 py-0 text-[10px]">直播</Badge>
-                              )}
-                              {task.timerId && (
-                                <Badge variant="outline" className="shrink-0 px-1 py-0 text-[10px]">定时</Badge>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                        <span className="shrink-0 font-mono text-xs text-muted-foreground">#{task.id}</span>
+                    <div key={task.id} className={cn('space-y-1 p-3 text-xs', selected && 'bg-primary/5')}>
+                      <div className="flex items-center gap-2">
+                        <input type="checkbox" className="h-4 w-4 shrink-0 accent-primary" checked={selected}
+                          onChange={() => toggleTaskSelection(task.id)} aria-label={`选择任务 ${task.displayName || task.id}`} />
+                        <TaskStatusBadge status={normalizedStatus} skipped={task.isSkipped} />
+                        <span className="min-w-0 flex-1 truncate text-sm font-medium">{task.displayName || task.taskName}</span>
+                        <span className="text-muted-foreground">#{task.id}</span>
                       </div>
-
-                      <div className="grid grid-cols-2 gap-3 text-xs">
-                        <div className="space-y-1">
-                          <div className="text-muted-foreground">时间</div>
-                          <div className="whitespace-nowrap">{formatDateTime(new Date(display.displayStart))}</div>
-                          <div className="whitespace-nowrap text-muted-foreground">{formatDateTime(new Date(task.endTime))}</div>
-                        </div>
-                        <div className="space-y-1">
-                          <div className="text-muted-foreground">写入速率 / 大小</div>
-                          <div className="whitespace-nowrap font-mono">{display.bitrateDisplay}</div>
-                          <div className="whitespace-nowrap text-muted-foreground">{formatBytes(task.bytesWritten)}</div>
-                        </div>
+                      <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+                        <span className="truncate">{task.channelName}</span>
+                        {channel && <ChannelProtocolBadge url={channel.url} />}
+                        {task.isLive && <span className="shrink-0">直播</span>}
+                        {task.timerId != null && <span className="shrink-0">定时</span>}
+                        {task.autoRecRuleId != null && (
+                          <span className="truncate">自动 · {autoRecRule?.name ?? task.autoRecRuleId}{task.autoRecOverride && ' · 已手动调整'}</span>
+                        )}
                       </div>
-
-                      <TaskProgress
-                        recordedDuration={display.recordedDuration}
-                        plannedDuration={display.plannedDuration}
-                        progress={display.progress}
-                        status={normalizedStatus}
-                      />
-
-                      <div className="flex items-center justify-between gap-2">
-                        <div
-                          className={cn('min-w-0 space-y-1', canOpenTsCheck(task, normalizedStatus) && 'cursor-pointer')}
-                          role={canOpenTsCheck(task, normalizedStatus) ? 'button' : undefined}
-                          tabIndex={canOpenTsCheck(task, normalizedStatus) ? 0 : undefined}
-                          aria-haspopup={canOpenTsCheck(task, normalizedStatus) ? 'dialog' : undefined}
-                          onClick={() => {
-                            if (canOpenTsCheck(task, normalizedStatus)) {
-                              setTsDialogTaskId(task.id)
-                            }
-                          }}
-                          onKeyDown={(event) => {
-                            if (canOpenTsCheck(task, normalizedStatus) && (event.key === 'Enter' || event.key === ' ')) {
-                              event.preventDefault()
-                              setTsDialogTaskId(task.id)
-                            }
-                          }}
-                        >
-                          <div className="flex min-w-0 items-center gap-1.5">
-                            <Badge
-                              variant="outline"
-                              className={cn('shrink-0 px-1.5 py-0 text-[10px]', tsVerdictClass(task.tsCheck?.verdict))}
-                            >
-                              {task.tsCheck
-                                ? tsVerdictLabel[task.tsCheck.verdict] ?? '未知'
-                                : normalizedStatus === 'Recording'
-                                  ? '检测中'
-                                  : '--'}
-                            </Badge>
-                            <span className="truncate font-mono text-[10px] text-muted-foreground">
-                              {task.tsCheck
-                                ? tsCodecText(task.tsCheck)
-                                : normalizedStatus === 'Recording'
-                                  ? '等待数据'
-                                  : '--'}
-                            </span>
-                          </div>
-                          {task.tsCheck && (
-                            <div className="text-[10px] text-muted-foreground">
-                              错误 {task.tsCheck.errorCount} · 警告 {task.tsCheck.warningCount}
-                            </div>
-                          )}
-                          {task.tsCheck?.lastEvent && (
-                            <div className="truncate text-[10px] text-muted-foreground" title={task.tsCheck.lastEvent}>
-                              最近事件：{task.tsCheck.lastEvent}
-                            </div>
-                          )}
-                          {canOpenTsCheck(task, normalizedStatus) && (
-                            <div className="flex items-center gap-1 text-[10px] text-primary/80">
-                              <Info className="h-3 w-3" />
-                              {normalizedStatus === 'Recording' ? '点击实时查看检测' : '点击查看完整检测'}
-                            </div>
+                      <div className="tabular-nums text-muted-foreground" title={`${start} – ${end}`}>
+                        {start.slice(0, 16)} – {start.slice(0, 10) === end.slice(0, 10) ? end.slice(11, 16) : end.slice(0, 16)}
+                      </div>
+                      {normalizedStatus === 'Failed' && task.errorMessage && (
+                        <button className="block w-full truncate text-left text-destructive" onClick={() => onViewFailure(task)}>
+                          {task.errorMessage}
+                        </button>
+                      )}
+                      {normalizedStatus === 'Recording' && (
+                        <>
+                          <TaskStatusDetail task={task} status={normalizedStatus} runtime={runtime} onViewFailure={onViewFailure} />
+                          <TaskProgress recordedDuration={display.recordedDuration} plannedDuration={display.plannedDuration}
+                            progress={display.progress} status={normalizedStatus} />
+                        </>
+                      )}
+                      <div className="flex items-center justify-between gap-1">
+                        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 tabular-nums">
+                          {normalizedStatus === 'Pending' ? (
+                            <>
+                              <span>{untilStart > 0 ? `${formatDuration(untilStart)} 后开始` : waitReasonLabel[reason ?? 'dispatch']}</span>
+                              <span className="text-muted-foreground">预计 {formatDuration(display.plannedDuration)}</span>
+                            </>
+                          ) : (
+                            <>
+                              {normalizedStatus === 'Recording' && <span>{display.bitrateDisplay}</span>}
+                              {display.showInfoActions && display.recordedDuration != null && display.recordedDuration > 0 && (
+                                <span>{formatDuration(display.recordedDuration)}</span>
+                              )}
+                              {task.bytesWritten > 0 && <span>{formatBytes(task.bytesWritten)}</span>}
+                              {canOpenTsCheck(task, normalizedStatus) && (
+                                <button className={cn('rounded border px-1.5 py-0.5', tsVerdictClass(task.tsCheck?.verdict))}
+                                  aria-haspopup="dialog" onClick={() => setTsDialogTaskId(task.id)}>
+                                  TS {task.tsCheck ? tsVerdictLabel[task.tsCheck.verdict] ?? '未知' : '检测中'}
+                                </button>
+                              )}
+                            </>
                           )}
                         </div>
                         {renderMobileActions(task, display)}
