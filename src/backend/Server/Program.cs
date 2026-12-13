@@ -53,7 +53,8 @@ try
 
     builder.Services.Configure<HostOptions>(options =>
     {
-        options.ShutdownTimeout = TimeSpan.FromSeconds(2);
+        // 为录制会话排空写入缓冲并保存终态留出时间。
+        options.ShutdownTimeout = TimeSpan.FromSeconds(10);
     });
 
     // 默认压缩文本资源；不压缩 application/octet-stream（录像下载/播放）以免破坏 Range 语义
@@ -915,7 +916,8 @@ try
     {
         Log.Information("正在停止所有录制会话...");
         var manager = app.Services.GetRequiredService<RecordingManager>();
-        manager.RequestStopAllActiveSessions();
+        // 立即停止收流，RecordingBackgroundService.StopAsync 会等待同一批会话收尾。
+        _ = manager.ShutdownAsync();
     });
     Log.Information("生命周期回调注册完成");
 

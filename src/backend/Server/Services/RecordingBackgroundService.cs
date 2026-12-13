@@ -36,6 +36,20 @@ public sealed class RecordingBackgroundService : BackgroundService
         _logger = logger;
     }
 
+    public override async Task StopAsync(CancellationToken cancellationToken)
+    {
+        var recordings = _manager.ShutdownAsync();
+        await base.StopAsync(cancellationToken);
+        try
+        {
+            await recordings.WaitAsync(cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogWarning("服务关闭超时，仍有 {Count} 个录制会话未完成收尾", _manager.ActiveCount);
+        }
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         _logger.LogInformation("录制后台服务启动成功");

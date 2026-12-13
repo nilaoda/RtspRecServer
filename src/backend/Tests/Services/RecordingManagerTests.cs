@@ -1635,6 +1635,38 @@ public class RecordingManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task ShutdownAsync_WaitsForRecordingFinalizationAndRejectsNewStarts()
+    {
+        var service = new BlockingRecordingService(pauseOnStop: true);
+        var manager = CreateManager(new ConfigurationService(), service);
+        var config = new AppConfig { WriteRecordingLog = false };
+        var start = DateTimeOffset.UtcNow;
+        var active = AddTask(isLive: true, start, start.AddMinutes(30));
+        var pending = AddTask(isLive: true, start, start.AddHours(1));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+
+        Assert.True(await manager.TryStartTaskAsync(active, deadline.Token, config));
+        await service.Started.Task.WaitAsync(deadline.Token);
+        var shutdown = manager.ShutdownAsync();
+        try
+        {
+            await service.Stopping.Task.WaitAsync(deadline.Token);
+            Assert.False(shutdown.IsCompleted);
+            Assert.Same(shutdown, manager.ShutdownAsync());
+            Assert.False(await manager.TryStartTaskAsync(pending, deadline.Token, config));
+        }
+        finally
+        {
+            service.FinishStopping.TrySetResult();
+            await shutdown.WaitAsync(deadline.Token);
+        }
+
+        Assert.Equal(0, manager.ActiveCount);
+        Assert.Equal(RecordingStatus.Stopped, _store.GetById(active.Id)!.Status);
+        Assert.Equal(RecordingStatus.Pending, _store.GetById(pending.Id)!.Status);
+    }
+
+    [Fact]
     public async Task ReconcileInterruptedTasks_MarksRecordingTasksFailed()
     {
         var start = DateTimeOffset.UtcNow.AddHours(-1);

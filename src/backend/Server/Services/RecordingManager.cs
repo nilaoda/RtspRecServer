@@ -27,6 +27,7 @@ public sealed class RecordingManager
     private readonly ILogger<RecordingManager> _logger;
     private readonly ConcurrentDictionary<long, RecordingSession> _activeSessions = new();
     private readonly object _taskTransitionLock = new();
+    private Task? _shutdownCompletion;
 
     public RecordingManager(
         RecordingTaskStore taskStore,
@@ -967,6 +968,11 @@ public sealed class RecordingManager
 
         lock (_taskTransitionLock)
         {
+            if (_shutdownCompletion is not null)
+            {
+                return false;
+            }
+
             var currentTask = _taskStore.GetById(task.Id);
             if (currentTask is null || currentTask.Status != RecordingStatus.Pending)
             {
@@ -1430,14 +1436,26 @@ public sealed class RecordingManager
         return paths;
     }
 
-    public void RequestStopAllActiveSessions()
+    internal Task ShutdownAsync()
     {
         lock (_taskTransitionLock)
         {
-            foreach (var session in _activeSessions.Values)
+            if (_shutdownCompletion is not null)
             {
-                session.RequestManualStop();
+                return _shutdownCompletion;
             }
+
+            // 与启动共用锁，关闭后不再接收新会话。已在停止中的会话也必须等待收尾。
+            var sessions = _activeSessions.Values;
+            _shutdownCompletion = Task.WhenAll(sessions.Select(session => session.Completion));
+            foreach (var session in sessions)
+            {
+                if (!session.ScheduledStopRequested)
+                {
+                    session.RequestManualStop();
+                }
+            }
+            return _shutdownCompletion;
         }
     }
 
