@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -46,7 +46,8 @@ import {
   FormMessage,
 } from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
-import { ResizableTable, ResizableTableHead } from '@/components/ui/resizable-table'
+import { ResizableTable, ResizableTableCell, ResizableTableHead, TableLayoutMenu } from '@/components/ui/resizable-table'
+import { useTableLayout } from '@/components/ui/use-table-layout'
 import type { TableColumnWidth } from '@/components/ui/table-column-widths'
 import {
   TableBody,
@@ -94,12 +95,12 @@ const NEW_GROUP_VALUE = '__new_group__'
 
 const CHANNEL_TABLE_COLUMNS: readonly TableColumnWidth[] = [
   { id: 'select', width: 40 },
-  { id: 'id', width: 64 },
-  { id: 'name', width: 230, grow: true, resize: { min: 144, max: 520 } },
-  { id: 'group', width: 130, resize: { min: 112, max: 320 } },
-  { id: 'protocol', width: 72 },
-  { id: 'url', width: 260, grow: true, resize: { min: 180, max: 800 } },
-  { id: 'probe', width: 230, resize: { min: 168, max: 520 } },
+  { id: 'id', label: 'ID', width: 64 },
+  { id: 'name', label: '名称', width: 230, grow: true, resize: { min: 144, max: 520 } },
+  { id: 'group', label: '分组', hideable: true, width: 130, resize: { min: 112, max: 320 } },
+  { id: 'protocol', label: '协议', hideable: true, width: 72 },
+  { id: 'url', label: '地址', hideable: true, width: 260, grow: true, resize: { min: 180, max: 800 } },
+  { id: 'probe', label: '检测', hideable: true, width: 230, resize: { min: 168, max: 520 } },
   { id: 'actions', width: 230 },
 ]
 
@@ -177,6 +178,7 @@ const probeErrorHint = (url: string) => {
 }
 
 const ChannelsPage = () => {
+  const layout = useTableLayout('channels', CHANNEL_TABLE_COLUMNS)
   const { channels, addChannel, updateChannel, deleteChannel, reloadChannels, reloadChannelProfiles } = useAppContext()
   const [drafts, setDrafts] = useState<Record<number, ChannelDraft>>({})
   const [detailChannelId, setDetailChannelId] = useState<number | null>(null)
@@ -349,10 +351,15 @@ const ChannelsPage = () => {
   const tableVirtualizer = useVirtualizer({
     count: filteredChannels.length,
     getScrollElement: () => tableRef.current?.parentElement ?? null,
-    estimateSize: () => 56,
+    estimateSize: () => layout.compact ? 44 : 56,
     overscan: 5,
     getItemKey: (index) => filteredChannels[index]?.id ?? index,
   })
+  useLayoutEffect(() => {
+    // 列宽、可见列和密度都会影响检测信息的换行及行高。
+    tableVirtualizer.measure()
+    tableRef.current?.querySelectorAll('tbody tr[data-index]').forEach(row => tableVirtualizer.measureElement(row))
+  }, [tableVirtualizer, layout.visibleColumns, layout.compact, layout.overrides])
   const tableItems = tableVirtualizer.getVirtualItems()
   const tablePaddingTop = tableItems[0]?.start ?? 0
   const tablePaddingBottom = tableItems.length > 0
@@ -1196,6 +1203,7 @@ const ChannelsPage = () => {
                     >
                         取消选择
                     </Button>
+                    <TableLayoutMenu layout={layout} />
                 </div>
             </div>
             {selectedCount === 0 && filteredChannels.length > 0 && (
@@ -1219,8 +1227,7 @@ const ChannelsPage = () => {
             <div className="hidden min-h-0 rounded-md lg:block lg:flex-1">
                 <ResizableTable
                     ref={tableRef}
-                    tableId="channels"
-                    columns={CHANNEL_TABLE_COLUMNS}
+                    layout={layout}
                     containerClassName="max-h-[60vh] overscroll-contain lg:max-h-none lg:h-full"
                 >
                     <TableHeader className="[&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:border-b [&_th]:bg-background">
@@ -1237,26 +1244,26 @@ const ChannelsPage = () => {
                                     aria-label="全选当前列表频道"
                                 />
                             </TableHead>
-                            <TableHead>ID</TableHead>
-                            <ResizableTableHead columnId="name">名称</ResizableTableHead>
-                            <ResizableTableHead columnId="group">分组</ResizableTableHead>
-                            <TableHead>协议</TableHead>
-                            <ResizableTableHead columnId="url">地址</ResizableTableHead>
-                            <ResizableTableHead columnId="probe">检测</ResizableTableHead>
-                            <TableHead className="text-right">操作</TableHead>
+                            <ResizableTableHead columnId="id" />
+                            <ResizableTableHead columnId="name" />
+                            <ResizableTableHead columnId="group" />
+                            <ResizableTableHead columnId="protocol" />
+                            <ResizableTableHead columnId="url" />
+                            <ResizableTableHead columnId="probe" />
+                            <TableHead className="right-0 !z-20 text-right shadow-[-1px_0_hsl(var(--border))]">操作</TableHead>
                         </TableRow>
                     </TableHeader>
                     <TableBody>
                         {filteredChannels.length === 0 ? (
                             <TableRow>
-                                <TableCell colSpan={8} className="h-24 text-center">
+                                <TableCell colSpan={layout.visibleColumns.length} className="h-24 text-center">
                                     {channels.length === 0 ? '暂无频道' : '没有符合条件的频道'}
                                 </TableCell>
                             </TableRow>
                         ) : (
                             <>
                             {tablePaddingTop > 0 && (
-                                <tr aria-hidden="true"><td colSpan={8} style={{ height: tablePaddingTop, padding: 0 }} /></tr>
+                                <tr aria-hidden="true"><td colSpan={layout.visibleColumns.length} style={{ height: tablePaddingTop, padding: 0 }} /></tr>
                             )}
                             {tableItems.map((virtualItem) => {
                                 const channel = filteredChannels[virtualItem.index]
@@ -1277,7 +1284,7 @@ const ChannelsPage = () => {
                                 const selected = selectedChannelIds.has(channel.id)
                                 
                                 return (
-                                    <TableRow key={channel.id} data-index={virtualItem.index} ref={tableVirtualizer.measureElement} className={selected ? 'bg-primary/5' : undefined}>
+                                    <TableRow key={channel.id} data-index={virtualItem.index} ref={tableVirtualizer.measureElement} className={cn('bg-card hover:bg-muted', selected && 'bg-accent')}>
                                         <TableCell className="py-2">
                                             <input
                                                 type="checkbox"
@@ -1298,7 +1305,7 @@ const ChannelsPage = () => {
                                                 className="h-8"
                                             />
                                         </TableCell>
-                                        <TableCell className="py-2">
+                                        <ResizableTableCell columnId="group" className="py-2">
                                             <Select
                                                 value={draft.group || UNGROUPED}
                                                 onValueChange={(value) => {
@@ -1328,11 +1335,11 @@ const ChannelsPage = () => {
                                                     <SelectItem value={NEW_GROUP_VALUE}>新建分组…</SelectItem>
                                                 </SelectContent>
                                             </Select>
-                                        </TableCell>
-                                        <TableCell className="py-2">
+                                        </ResizableTableCell>
+                                        <ResizableTableCell columnId="protocol" className="py-2">
                                             <ChannelProtocolBadge url={draft.url} />
-                                        </TableCell>
-                                        <TableCell className="py-2">
+                                        </ResizableTableCell>
+                                        <ResizableTableCell columnId="url" className="py-2">
                                             <Input 
                                                 value={draft.url} 
                                                 onChange={(e) => setDrafts(prev => ({
@@ -1341,11 +1348,11 @@ const ChannelsPage = () => {
                                                 }))}
                                                 className="h-8 font-mono text-xs"
                                             />
-                                        </TableCell>
-                                        <TableCell className="py-2">
+                                        </ResizableTableCell>
+                                        <ResizableTableCell columnId="probe" className="py-2">
                                             {renderProbeStatus(probe, checking, 'table')}
-                                        </TableCell>
-                                        <TableCell className="text-right py-2 [&>div]:justify-end">
+                                        </ResizableTableCell>
+                                        <TableCell className="sticky right-0 z-[1] bg-inherit text-right py-2 shadow-[-1px_0_hsl(var(--border))] [&>div]:justify-end">
                                             {renderChannelActions(channel, {
                                                 hasChanged,
                                                 checking,
@@ -1358,7 +1365,7 @@ const ChannelsPage = () => {
                                 )
                             })}
                             {tablePaddingBottom > 0 && (
-                                <tr aria-hidden="true"><td colSpan={8} style={{ height: tablePaddingBottom, padding: 0 }} /></tr>
+                                <tr aria-hidden="true"><td colSpan={layout.visibleColumns.length} style={{ height: tablePaddingBottom, padding: 0 }} /></tr>
                             )}
                             </>
                         )}

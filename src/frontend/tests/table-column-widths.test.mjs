@@ -5,14 +5,30 @@ import {
   clampColumnWidth,
   clearColumnWidthOverrides,
   parseColumnWidthOverrides,
+  parseTablePreferences,
   resolveColumnWidths,
 } from '../src/components/ui/table-column-widths.ts'
 
 const columns = [
   { id: 'select', width: 40 },
   { id: 'name', width: 160, grow: true, resize: { min: 100, max: 400 } },
-  { id: 'url', width: 240, grow: true, resize: { min: 180, max: 800 } },
+  { id: 'url', hideable: true, width: 240, grow: true, resize: { min: 180, max: 800 } },
 ]
+
+test('table preferences cannot hide required or unknown columns', () => {
+  const stored = '{"hidden":["select","name","url","obsolete","url"],"compact":true}'
+  assert.deepEqual(parseTablePreferences(stored, columns), { hidden: ['url'], compact: true })
+  const defaults = { hidden: [], compact: false }
+  assert.deepEqual(parseTablePreferences('{"hidden":"url","compact":"true"}', columns), defaults)
+  assert.deepEqual(parseTablePreferences('{invalid', columns), defaults)
+})
+
+test('hidden columns do not affect width allocation or lose their saved widths', () => {
+  const overrides = parseColumnWidthOverrides('{"url":350}', columns)
+  const visible = columns.filter(column => column.id !== 'url')
+  assert.deepEqual(resolveColumnWidths(visible, 400, overrides), { select: 40, name: 360 })
+  assert.equal(resolveColumnWidths(columns, 400, overrides).url, 350)
+})
 
 test('safely restores saved widths for known resizable columns only', () => {
   const stored = '{"select":60,"name":42,"url":1000,"obsolete":200}'

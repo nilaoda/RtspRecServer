@@ -30,7 +30,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { ResizableTable, ResizableTableHead } from '@/components/ui/resizable-table'
+import { ResizableTable, ResizableTableCell, ResizableTableHead, TableLayoutMenu } from '@/components/ui/resizable-table'
+import { useTableLayout } from '@/components/ui/use-table-layout'
 import {
   TableBody,
   TableCell,
@@ -51,10 +52,10 @@ type DeleteTarget = { fileNames: string[]; totalBytes: number }
 
 const recordingColumns: readonly TableColumnWidth[] = [
   { id: 'selection', width: 36 },
-  { id: 'fileName', width: 220, grow: true, resize: { min: 120, max: 720 } },
-  { id: 'fileSize', width: 120, resize: { min: 96, max: 240 } },
-  { id: 'recordedAt', width: 180, resize: { min: 160, max: 320 } },
-  { id: 'filePath', width: 240, grow: true, resize: { min: 128, max: 1024 } },
+  { id: 'fileName', label: '文件名', width: 220, grow: true, resize: { min: 120, max: 720 } },
+  { id: 'fileSize', label: '大小', hideable: true, width: 120, resize: { min: 96, max: 240 } },
+  { id: 'recordedAt', label: '录制时间', hideable: true, width: 180, resize: { min: 160, max: 320 } },
+  { id: 'filePath', label: '路径', hideable: true, width: 240, grow: true, resize: { min: 128, max: 1024 } },
   // 预留播放、查看任务、信息和删除按钮同时显示的空间。
   { id: 'actions', width: 288 },
 ]
@@ -75,6 +76,7 @@ const RecordingTaskLink = ({ taskId }: { taskId?: number }) => taskId === undefi
 )
 
 const RecordingsPage = () => {
+  const layout = useTableLayout('recordings', recordingColumns)
   const { recordings, reloadRecordings, getRecordingMediaInfo, tasks, deleteRecordings } = useAppContext()
   const [infoModal, setInfoModal] = useState<{ title: string; content: string } | null>(null)
   const [infoLoading, setInfoLoading] = useState(false)
@@ -198,7 +200,10 @@ const RecordingsPage = () => {
 
       <Card>
         <CardHeader className="gap-3 pb-3">
-          <CardTitle className="text-lg font-medium">录制文件</CardTitle>
+          <div className="flex items-center justify-between gap-2">
+            <CardTitle className="text-lg font-medium">录制文件</CardTitle>
+            <TableLayoutMenu layout={layout} />
+          </div>
           <div className="flex flex-wrap items-center gap-2">
             <Input
               type="search"
@@ -260,9 +265,9 @@ const RecordingsPage = () => {
             </div>
           </div>
           <div className="hidden lg:block rounded-md">
-            <ResizableTable tableId="recordings" columns={recordingColumns}>
+            <ResizableTable layout={layout}>
               <TableHeader>
-                <TableRow>
+                <TableRow className="bg-card hover:bg-muted">
                   <TableHead>
                     <input
                       type="checkbox"
@@ -275,23 +280,23 @@ const RecordingsPage = () => {
                       aria-label="全选录像文件"
                     />
                   </TableHead>
-                  <ResizableTableHead columnId="fileName">文件名</ResizableTableHead>
-                  <ResizableTableHead columnId="fileSize">大小</ResizableTableHead>
-                  <ResizableTableHead columnId="recordedAt">录制时间</ResizableTableHead>
-                  <ResizableTableHead columnId="filePath">路径</ResizableTableHead>
-                  <TableHead className="text-right">操作</TableHead>
+                  <ResizableTableHead columnId="fileName" />
+                  <ResizableTableHead columnId="fileSize" />
+                  <ResizableTableHead columnId="recordedAt" />
+                  <ResizableTableHead columnId="filePath" />
+                  <TableHead className="sticky right-0 z-20 bg-inherit text-right shadow-[-1px_0_hsl(var(--border))]">操作</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {visibleRecordings.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={recordingColumns.length} className="h-24 text-center">
+                    <TableCell colSpan={layout.visibleColumns.length} className="h-24 text-center">
                       {emptyMessage}
                     </TableCell>
                   </TableRow>
                 ) : (
                   visibleRecordings.map((record) => (
-                    <TableRow key={record.filePath}>
+                    <TableRow key={record.filePath} className="bg-card hover:bg-muted">
                       <TableCell>
                         <input
                           type="checkbox"
@@ -304,16 +309,16 @@ const RecordingsPage = () => {
                       <TableCell className="font-medium truncate" title={record.fileName}>
                         {record.fileName}
                       </TableCell>
-                      <TableCell className="text-sm text-muted-foreground">
+                      <ResizableTableCell columnId="fileSize" className="text-sm text-muted-foreground">
                         {formatBytes(record.fileSizeBytes)}
-                      </TableCell>
-                      <TableCell className="text-sm">
+                      </ResizableTableCell>
+                      <ResizableTableCell columnId="recordedAt" className="text-sm">
                         {formatDateTime(new Date(record.recordedAt))}
-                      </TableCell>
-                      <TableCell className="text-xs text-muted-foreground truncate" title={record.filePath}>
+                      </ResizableTableCell>
+                      <ResizableTableCell columnId="filePath" className="text-xs text-muted-foreground truncate" title={record.filePath}>
                         {record.filePath}
-                      </TableCell>
-                      <TableCell className="text-right">
+                      </ResizableTableCell>
+                      <TableCell className="sticky right-0 z-10 bg-inherit text-right shadow-[-1px_0_hsl(var(--border))]">
                         <div className="flex justify-end gap-1">
                           <PlayLinkMenu path={getRecordingPlayPath(record.fileName)} name={record.fileName} className="h-8 w-8" />
                           <RecordingTaskLink taskId={record.taskId ?? undefined} />

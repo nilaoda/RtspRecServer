@@ -1,17 +1,21 @@
 import * as React from 'react'
+import { Columns3, RotateCcw } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
-import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
-import { Table, TableHead } from '@/components/ui/table'
 import {
-  clampColumnWidth,
-  clearColumnWidthOverrides,
-  parseColumnWidthOverrides,
-  resolveColumnWidths,
-  type TableColumnWidth,
-  type TableColumnWidthOverrides,
-} from '@/components/ui/table-column-widths'
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
+import { Table, TableCell, TableHead } from '@/components/ui/table'
+import { clampColumnWidth, resolveColumnWidths, type TableColumnWidth } from '@/components/ui/table-column-widths'
+import type { TableLayout } from '@/components/ui/use-table-layout'
 
 const dragTableWidth = '--rtsp-drag-table-width'
 const dragColumnWidth = (columnId: string) => `--rtsp-drag-column-${columnId}`
@@ -47,12 +51,44 @@ type ColumnResizeContextValue = {
 
 const ColumnResizeContext = React.createContext<ColumnResizeContextValue | null>(null)
 
-function loadOverrides(storageKey: string, columns: readonly TableColumnWidth[]): TableColumnWidthOverrides {
-  try {
-    return parseColumnWidthOverrides(window.localStorage.getItem(storageKey), columns)
-  } catch {
-    return {}
-  }
+function TableLayoutMenu({ layout }: { layout: TableLayout }) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button type="button" variant="outline" size="sm" className="hidden lg:inline-flex">
+          <Columns3 />
+          列设置
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-48">
+        <DropdownMenuLabel>显示列</DropdownMenuLabel>
+        {layout.columns.map(column => column.label && (
+          <DropdownMenuCheckboxItem
+            key={column.id}
+            checked={layout.visibleColumns.includes(column)}
+            disabled={!column.hideable}
+            onSelect={event => event.preventDefault()}
+            onCheckedChange={checked => layout.setColumnVisible(column, checked)}
+          >
+            {column.label}
+          </DropdownMenuCheckboxItem>
+        ))}
+        <DropdownMenuSeparator />
+        <DropdownMenuCheckboxItem
+          checked={layout.compact}
+          onSelect={event => event.preventDefault()}
+          onCheckedChange={layout.setCompact}
+        >
+          紧凑模式
+        </DropdownMenuCheckboxItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={layout.resetLayout}>
+          <RotateCcw />
+          恢复此表默认布局
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
 }
 
 function clearDragStyles(table: HTMLTableElement | null, columnId: string) {
@@ -70,20 +106,17 @@ function widthAtPointer(drag: ColumnDrag, pointerX: number) {
 }
 
 type ResizableTableProps = React.ComponentPropsWithoutRef<typeof Table> & {
-  tableId: string
-  columns: readonly TableColumnWidth[]
+  layout: TableLayout
 }
 
 const ResizableTable = React.forwardRef<HTMLTableElement, ResizableTableProps>(
-  ({ tableId, columns, children, className, style, ...props }, ref) => {
-    const storageKey = `rtsp_${tableId}_column_widths_v1`
+  ({ layout, children, className, style, ...props }, ref) => {
+    const { visibleColumns: columns, overrides } = layout
     const tableRef = React.useRef<HTMLTableElement>(null)
     const dragRef = React.useRef<ColumnDrag | null>(null)
     const committedColumnRef = React.useRef<string | null>(null)
     const focusOnCloseRef = React.useRef<HTMLElement | null>(null)
     const [availableWidth, setAvailableWidth] = React.useState(0)
-    const [overrides, setOverrides] = React.useState(() => loadOverrides(storageKey, columns))
-    const overridesRef = React.useRef(overrides)
     const [resetMenu, setResetMenu] = React.useState<ResetMenu | null>(null)
 
     React.useImperativeHandle(ref, () => tableRef.current!, [])
@@ -108,20 +141,6 @@ const ResizableTable = React.forwardRef<HTMLTableElement, ResizableTableProps>(
       clearDragStyles(tableRef.current, columnId)
       committedColumnRef.current = null
     }, [overrides])
-
-    const saveOverrides = (next: TableColumnWidthOverrides) => {
-      overridesRef.current = next
-      setOverrides(next)
-      try {
-        if (Object.keys(next).length === 0) {
-          window.localStorage.removeItem(storageKey)
-        } else {
-          window.localStorage.setItem(storageKey, JSON.stringify(next))
-        }
-      } catch {
-        // 禁用浏览器本地存储时仍保留当前页面的调整。
-      }
-    }
 
     const startResize = (column: TableColumnWidth, event: ResizePointerEvent) => {
       if (event.button !== 0 || event.ctrlKey || !event.isPrimary || dragRef.current) return
@@ -163,14 +182,14 @@ const ResizableTable = React.forwardRef<HTMLTableElement, ResizableTableProps>(
 
       showDragWidth(tableRef.current, drag, width)
       committedColumnRef.current = drag.column.id
-      saveOverrides({ ...overridesRef.current, [drag.column.id]: width })
+      layout.setColumnWidth(drag.column.id, width)
     }
 
     const adjustWidth = (column: TableColumnWidth, delta: number) => {
       if (dragRef.current) return
-      const currentWidth = overridesRef.current[column.id] ?? widths[column.id]
+      const currentWidth = widths[column.id]
       const width = clampColumnWidth(column, currentWidth + delta)
-      if (width !== currentWidth) saveOverrides({ ...overridesRef.current, [column.id]: width })
+      if (width !== currentWidth) layout.setColumnWidth(column.id, width)
     }
 
     const openResetMenu = (menu: ResetMenu) => {
@@ -180,7 +199,7 @@ const ResizableTable = React.forwardRef<HTMLTableElement, ResizableTableProps>(
     }
 
     const resetWidths = (columnId?: string) => {
-      saveOverrides(clearColumnWidthOverrides(overridesRef.current, columnId))
+      layout.resetWidths(columnId)
       focusOnCloseRef.current = resetMenu?.opener ?? null
       setResetMenu(null)
     }
@@ -190,7 +209,7 @@ const ResizableTable = React.forwardRef<HTMLTableElement, ResizableTableProps>(
         <Table
           {...props}
           ref={tableRef}
-          className={cn('table-fixed', className)}
+          className={cn('table-fixed', layout.compact && '[&_th]:h-8 [&_td]:py-0.5', className)}
           style={{ ...style, width: `var(${dragTableWidth}, ${totalWidth}px)` }}
         >
           <colgroup>
@@ -254,15 +273,16 @@ ResizableTable.displayName = 'ResizableTable'
 
 type ResizableTableHeadProps = Omit<React.ComponentPropsWithoutRef<typeof TableHead>, 'children'> & {
   columnId: string
-  children: string
 }
 
-function ResizableTableHead({ columnId, children, className, onContextMenu, ...props }: ResizableTableHeadProps) {
+function ResizableTableHead({ columnId, className, onContextMenu, ...props }: ResizableTableHeadProps) {
   const context = React.useContext(ColumnResizeContext)
   const gripRef = React.useRef<HTMLSpanElement>(null)
   const column = context?.columns.find((entry) => entry.id === columnId)
-  if (!context || !column?.resize) {
-    return <TableHead {...props} className={className} onContextMenu={onContextMenu}>{children}</TableHead>
+  if (!context || !column?.label) return null
+  const label = column.label
+  if (!column.resize) {
+    return <TableHead {...props} className={className} onContextMenu={onContextMenu}>{label}</TableHead>
   }
 
   return (
@@ -273,14 +293,14 @@ function ResizableTableHead({ columnId, children, className, onContextMenu, ...p
         onContextMenu?.(event)
         if (event.defaultPrevented || !gripRef.current) return
         event.preventDefault()
-        context.openResetMenu({ columnId, label: children, x: event.clientX, y: event.clientY, opener: gripRef.current })
+        context.openResetMenu({ columnId, label, x: event.clientX, y: event.clientY, opener: gripRef.current })
       }}
     >
-      {children}
+      {label}
       <span
         ref={gripRef}
         role="separator"
-        aria-label={`调整${children}列宽`}
+        aria-label={`调整${label}列宽`}
         aria-orientation="vertical"
         aria-valuemin={column.resize.min}
         aria-valuemax={column.resize.max}
@@ -302,7 +322,7 @@ function ResizableTableHead({ columnId, children, className, onContextMenu, ...p
             event.preventDefault()
             const opener = event.currentTarget
             const rect = opener.getBoundingClientRect()
-            context.openResetMenu({ columnId, label: children, x: rect.right, y: rect.bottom, opener })
+            context.openResetMenu({ columnId, label, x: rect.right, y: rect.bottom, opener })
           }
         }}
       >
@@ -312,4 +332,10 @@ function ResizableTableHead({ columnId, children, className, onContextMenu, ...p
   )
 }
 
-export { ResizableTable, ResizableTableHead }
+function ResizableTableCell({ columnId, ...props }: React.ComponentPropsWithoutRef<typeof TableCell> & { columnId: string }) {
+  const context = React.useContext(ColumnResizeContext)
+  if (!context || context.widths[columnId] === undefined) return null
+  return <TableCell {...props} />
+}
+
+export { ResizableTable, ResizableTableCell, ResizableTableHead, TableLayoutMenu }

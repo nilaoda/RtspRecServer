@@ -51,7 +51,8 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import { ResizableTable, ResizableTableHead } from '@/components/ui/resizable-table'
+import { ResizableTable, ResizableTableCell, ResizableTableHead, TableLayoutMenu } from '@/components/ui/resizable-table'
+import { useTableLayout } from '@/components/ui/use-table-layout'
 import {
   TableBody,
   TableCell,
@@ -120,14 +121,14 @@ const PAGE_SIZE = 20
 
 const taskColumns: readonly TableColumnWidth[] = [
   { id: 'selection', width: 36 },
-  { id: 'id', width: 52 },
-  { id: 'status', width: 80 },
-  { id: 'displayName', width: 124, grow: true, resize: { min: 88, max: 600 } },
-  { id: 'channel', width: 136, grow: true, resize: { min: 96, max: 480 } },
-  { id: 'time', width: 144, resize: { min: 136, max: 320 } },
-  { id: 'duration', width: 164, resize: { min: 156, max: 320 } },
-  { id: 'size', width: 128, resize: { min: 120, max: 300 } },
-  { id: 'tsCheck', width: 156, grow: true, resize: { min: 128, max: 480 } },
+  { id: 'id', label: 'ID', width: 52 },
+  { id: 'status', label: '状态', width: 80 },
+  { id: 'displayName', label: '任务名称', width: 124, grow: true, resize: { min: 88, max: 600 } },
+  { id: 'channel', label: '频道', hideable: true, width: 136, grow: true, resize: { min: 96, max: 480 } },
+  { id: 'time', label: '时间', hideable: true, width: 144, resize: { min: 136, max: 320 } },
+  { id: 'duration', label: '时长 / 进度', hideable: true, width: 164, resize: { min: 156, max: 320 } },
+  { id: 'size', label: '写入速率 / 大小', hideable: true, width: 128, resize: { min: 120, max: 300 } },
+  { id: 'tsCheck', label: 'TS 检测', hideable: true, width: 156, grow: true, resize: { min: 128, max: 480 } },
   // 历史任务最多同时显示五个操作按钮。
   { id: 'actions', width: 196 },
 ]
@@ -297,6 +298,7 @@ const TaskProgress = ({
 )
 
 const TasksPage = () => {
+  const layout = useTableLayout('tasks', taskColumns)
   const { tasks, historyTotal, taskRevision, channels, autoRecRules, reloadTasks, stopTask, stopTasks, updateTaskEndTime, updateTaskTime, followAutoRecTask, deleteTask, deleteTasks, getTaskMediaInfo, totalBitrateKbps } = useAppContext()
   const now = useNow()
   const getNow = useNowGetter()
@@ -770,6 +772,7 @@ const TasksPage = () => {
                 </TabsTrigger>
               ))}
             </TabsList>
+            <TableLayoutMenu layout={layout} />
             <Button size="icon" className="h-9 w-9 shrink-0 sm:hidden" aria-label="新建录制任务" onClick={() => setCreateOpen(true)}>
               <Plus className="h-4 w-4" />
             </Button>
@@ -900,7 +903,7 @@ const TasksPage = () => {
                 )}
               </div>
               <div className="hidden rounded-md lg:block">
-                <ResizableTable tableId="tasks" columns={taskColumns}>
+                <ResizableTable layout={layout}>
                   <TableHeader>
                     <TableRow className="bg-card hover:bg-muted">
                         <TableHead>
@@ -915,21 +918,21 @@ const TasksPage = () => {
                                 aria-label="全选当前页任务"
                             />
                         </TableHead>
-                        <TableHead>ID</TableHead>
-                        <TableHead>状态</TableHead>
-                        <ResizableTableHead columnId="displayName">任务名称</ResizableTableHead>
-                        <ResizableTableHead columnId="channel">频道</ResizableTableHead>
-                        <ResizableTableHead columnId="time">时间</ResizableTableHead>
-                        <ResizableTableHead columnId="duration">时长 / 进度</ResizableTableHead>
-                        <ResizableTableHead columnId="size">写入速率 / 大小</ResizableTableHead>
-                        <ResizableTableHead columnId="tsCheck">TS 检测</ResizableTableHead>
+                        <ResizableTableHead columnId="id" />
+                        <ResizableTableHead columnId="status" />
+                        <ResizableTableHead columnId="displayName" />
+                        <ResizableTableHead columnId="channel" />
+                        <ResizableTableHead columnId="time" />
+                        <ResizableTableHead columnId="duration" />
+                        <ResizableTableHead columnId="size" />
+                        <ResizableTableHead columnId="tsCheck" />
                         <TableHead className="sticky right-0 z-20 bg-inherit text-right shadow-[-1px_0_hsl(var(--border))]">操作</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {pagedTasks.length === 0 ? (
                         <TableRow>
-                            <TableCell colSpan={taskColumns.length} className="h-24 text-center">
+                            <TableCell colSpan={layout.visibleColumns.length} className="h-24 text-center">
                                 {emptyMessage}
                             </TableCell>
                         </TableRow>
@@ -986,7 +989,7 @@ const TasksPage = () => {
                                             </div>
                                         )}
                                     </TableCell>
-                                    <TableCell>
+                                    <ResizableTableCell columnId="channel">
                                         <div className="flex min-w-0 flex-col gap-0.5 text-sm text-muted-foreground" title={`${task.channelId} - ${task.channelName}`}>
                                             <span className="truncate">{task.channelId} - {task.channelName}</span>
                                             {(channel || task.isLive || task.timerId) && (
@@ -1001,8 +1004,8 @@ const TasksPage = () => {
                                                 </div>
                                             )}
                                         </div>
-                                    </TableCell>
-                                    <TableCell>
+                                    </ResizableTableCell>
+                                    <ResizableTableCell columnId="time">
                                         <div
                                             className="flex flex-col text-xs text-muted-foreground"
                                             title={task.isLive && displayStart !== start
@@ -1014,22 +1017,22 @@ const TasksPage = () => {
                                             <span className="whitespace-nowrap">{formatDateTime(new Date(displayStart))}</span>
                                             <span className="whitespace-nowrap">{formatDateTime(new Date(task.endTime))}</span>
                                         </div>
-                                    </TableCell>
-                                    <TableCell>
+                                    </ResizableTableCell>
+                                    <ResizableTableCell columnId="duration">
                                         <TaskProgress
                                             recordedDuration={recordedDuration}
                                             plannedDuration={plannedDuration}
                                             progress={progress}
                                             status={normalizedStatus}
                                         />
-                                    </TableCell>
-                                    <TableCell>
+                                    </ResizableTableCell>
+                                    <ResizableTableCell columnId="size">
                                         <div className="flex flex-col text-xs w-full">
                                             <span className="font-mono whitespace-nowrap">{bitrateDisplay}</span>
                                             <span className="text-muted-foreground whitespace-nowrap">{formatBytes(task.bytesWritten)}</span>
                                         </div>
-                                    </TableCell>
-                                    <TableCell>
+                                    </ResizableTableCell>
+                                    <ResizableTableCell columnId="tsCheck">
                                         <TooltipProvider>
                                             <Tooltip>
                                                 <TooltipTrigger asChild>
@@ -1095,7 +1098,7 @@ const TasksPage = () => {
                                                 )}
                                             </Tooltip>
                                         </TooltipProvider>
-                                    </TableCell>
+                                    </ResizableTableCell>
                                     <TableCell className="sticky right-0 z-10 bg-inherit text-right shadow-[-1px_0_hsl(var(--border))]">
                                         <div className="flex justify-end gap-1">
                                             {canEditEndTime && (
