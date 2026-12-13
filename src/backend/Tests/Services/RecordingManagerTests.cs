@@ -2639,7 +2639,7 @@ public class RecordingManagerTests : IDisposable
     }
 
     [Fact]
-    public void RecordingTaskIdsByPath_UseNewestNonRecordingIdAndKeepUnixCase()
+    public void RecordingTasksByPath_UseNewestNonRecordingTaskAndKeepUnixCase()
     {
         var older = _store.Add(new RecordingTask { Status = RecordingStatus.Completed, FilePath = @"C:\TV\News.ts" });
         var latest = _store.Add(older with { Status = RecordingStatus.Stopped, FilePath = "c:/tv/news.ts" });
@@ -2647,11 +2647,61 @@ public class RecordingManagerTests : IDisposable
         var unix = _store.Add(older with { FilePath = "/tv/News.ts" });
         var network = _store.Add(older with { FilePath = @"\\NAS\TV\News.ts" });
 
-        var ids = _manager.GetRecordingTaskIdsByPath();
-        Assert.Equal(latest.Id, ids[RecordingManager.RecordingPathKey(older.FilePath!)]);
-        Assert.Equal(network.Id, ids["//nas/tv/news.ts"]);
-        Assert.Equal(unix.Id, ids["/tv/News.ts"]);
-        Assert.False(ids.ContainsKey("/tv/news.ts"));
+        var retry = _store.Add(older with { RetryOfTaskId = unix.Id, FilePath = null });
+        _store.Add(older with { RetryOfTaskId = retry.Id, FilePath = "/tv/retry.ts" });
+
+        var tasks = _manager.GetRecordingTasksByPath();
+        Assert.Equal(unix.Id, tasks["/tv/retry.ts"].RetryRootTaskId);
+        Assert.Equal(latest, tasks[RecordingManager.RecordingPathKey(older.FilePath!)]);
+        Assert.Equal(network, tasks["//nas/tv/news.ts"]);
+        Assert.Equal(unix, tasks["/tv/News.ts"]);
+        Assert.False(tasks.ContainsKey("/tv/news.ts"));
+        Assert.False(tasks.ContainsKey("/other/News.ts"));
+    }
+
+    [Fact]
+    public void RecordingFileInfo_UsesRetryMetadataAndOnlyEstimatesLiveDuration()
+    {
+        var file = new FileInfo(Path.GetTempFileName());
+        try
+        {
+            var start = DateTimeOffset.UtcNow;
+            var task = new RecordingTask
+            {
+                Id = 7, RetryRootTaskId = 2, RetryOfTaskId = 5, AutoRetryAttempt = 2,
+                Status = RecordingStatus.Failed, FilePath = file.FullName, IsLive = true,
+                StartTime = start, EndTime = start.AddHours(1), StartedAt = start, FinishedAt = start.AddSeconds(12)
+            };
+            Assert.Equal(0, RecordingManager.GetRecordingFileInfo(file, task).RecordedDurationSeconds);
+            File.WriteAllBytes(file.FullName, new byte[188]);
+            file.Refresh();
+            var measured = RecordingManager.GetRecordingFileInfo(file, task with { PcrElapsedSeconds = 10.5 });
+            Assert.Equal(task.Id, measured.TaskId);
+            Assert.Equal(task.RetryRootTaskId, measured.RetryRootTaskId);
+            Assert.Equal(2, measured.AutoRetryAttempt);
+            Assert.Equal(10.5, measured.RecordedDurationSeconds);
+            Assert.False(measured.RecordedDurationEstimated);
+
+            var live = RecordingManager.GetRecordingFileInfo(file, task with { RetryRootTaskId = null });
+            Assert.Equal(task.RetryOfTaskId, live.RetryRootTaskId);
+            Assert.Equal(12, live.RecordedDurationSeconds);
+            Assert.True(live.RecordedDurationEstimated);
+
+            var playback = RecordingManager.GetRecordingFileInfo(file, task with { IsLive = false });
+            Assert.Null(playback.RecordedDurationSeconds);
+            Assert.False(playback.RecordedDurationEstimated);
+            Assert.Null(RecordingManager.GetRecordingFileInfo(file, task with { IsLookback = true }).RecordedDurationSeconds);
+            Assert.Null(RecordingManager.GetRecordingFileInfo(file, task with { FinishedAt = null }).RecordedDurationSeconds);
+
+            var unlinked = RecordingManager.GetRecordingFileInfo(file, null);
+            Assert.Null(unlinked.TaskId);
+            Assert.Null(unlinked.RetryRootTaskId);
+            Assert.Null(unlinked.RecordedDurationSeconds);
+        }
+        finally
+        {
+            file.Delete();
+        }
     }
 
     [Fact]

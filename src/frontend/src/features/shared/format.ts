@@ -45,6 +45,17 @@ export const parseInputDateTime = (value: string) => {
   return date
 }
 
+export const formatDuration = (milliseconds: number) => {
+  if (!Number.isFinite(milliseconds) || milliseconds < 0) {
+    return '--'
+  }
+  const totalSeconds = Math.floor(milliseconds / 1000)
+  const hours = Math.floor(totalSeconds / 3600)
+  const minutes = Math.floor((totalSeconds % 3600) / 60)
+  const seconds = totalSeconds % 60
+  return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`
+}
+
 export const formatBytes = (bytes: number) => {
   if (!Number.isFinite(bytes)) {
     return '-'

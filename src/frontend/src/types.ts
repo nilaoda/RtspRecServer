@@ -329,6 +329,10 @@ export type LogFileContent = {
 
 export type RecordingFileInfo = {
   taskId?: number | null
+  retryRootTaskId?: number | null
+  autoRetryAttempt?: number
+  recordedDurationSeconds?: number | null
+  recordedDurationEstimated?: boolean
   fileName: string
   filePath: string
   fileSizeBytes: number

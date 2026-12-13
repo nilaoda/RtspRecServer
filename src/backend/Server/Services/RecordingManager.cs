@@ -161,7 +161,16 @@ public sealed partial class RecordingManager
         return (task.EndTime - task.StartTime).TotalSeconds;
     }
 
-    internal static long GetRootId(RecordingTask task, IReadOnlyDictionary<long, RecordingTask> retries)
+    private static Dictionary<long, RecordingTask> IndexRetryParents(IReadOnlyCollection<RecordingTask> tasks)
+    {
+        var parentIds = tasks.Where(task => task.RetryRootTaskId is null && task.RetryOfTaskId.HasValue)
+            .Select(task => task.RetryOfTaskId!.Value).ToHashSet();
+        return parentIds.Count == 0
+            ? new Dictionary<long, RecordingTask>()
+            : tasks.Where(task => parentIds.Contains(task.Id)).ToDictionary(task => task.Id);
+    }
+
+    private static long GetRootId(RecordingTask task, IReadOnlyDictionary<long, RecordingTask> retries)
     {
         // 已知根 ID 时无需查找；旧记录只沿更小的父 ID 追溯，防止坏数据形成环。
         while (task.RetryRootTaskId is null && task.RetryOfTaskId is { } parentId &&
@@ -176,11 +185,7 @@ public sealed partial class RecordingManager
     {
         var tasks = _taskStore.GetAll();
         var since = now.AddDays(-1);
-        var parentIds = tasks.Where(task => task.RetryRootTaskId is null && task.RetryOfTaskId.HasValue)
-            .Select(task => task.RetryOfTaskId!.Value).ToHashSet();
-        var parents = parentIds.Count == 0
-            ? new Dictionary<long, RecordingTask>()
-            : tasks.Where(task => parentIds.Contains(task.Id)).ToDictionary(task => task.Id);
+        var parents = IndexRetryParents(tasks);
 
         static bool IsLater(RecordingTask task, RecordingTask failure) =>
             task.FinishedAt is { } finished && finished != failure.FinishedAt
@@ -1756,10 +1761,12 @@ public sealed partial class RecordingManager
         }
     }
 
-    internal Dictionary<string, long> GetRecordingTaskIdsByPath()
+    internal Dictionary<string, RecordingTask> GetRecordingTasksByPath()
     {
-        var ids = new Dictionary<string, long>(StringComparer.Ordinal);
-        foreach (var task in _taskStore.GetAll())
+        var snapshot = _taskStore.GetAll();
+        var parents = IndexRetryParents(snapshot);
+        var tasks = new Dictionary<string, RecordingTask>(StringComparer.Ordinal);
+        foreach (var task in snapshot)
         {
             if (task.Status == RecordingStatus.Recording || string.IsNullOrEmpty(task.FilePath))
             {
@@ -1767,12 +1774,48 @@ public sealed partial class RecordingManager
             }
 
             var key = RecordingPathKey(task.FilePath);
-            if (task.Id > ids.GetValueOrDefault(key))
+            if (task.Id > (tasks.GetValueOrDefault(key)?.Id ?? 0))
             {
-                ids[key] = task.Id;
+                tasks[key] = task.RetryRootTaskId is null && task.RetryOfTaskId.HasValue
+                    ? task with { RetryRootTaskId = GetRootId(task, parents) }
+                    : task;
             }
         }
-        return ids;
+        return tasks;
+    }
+
+    internal static RecordingFileInfo GetRecordingFileInfo(FileInfo info, RecordingTask? task)
+    {
+        double? duration = null;
+        var estimated = false;
+        if (task is not null && info.Length == 0)
+        {
+            duration = 0;
+        }
+        else if (task?.PcrElapsedSeconds is > 0 and var pcr && double.IsFinite(pcr))
+        {
+            duration = pcr;
+        }
+        // 回放可能加速下载，不能用下载耗时或计划时段代替实际媒体时长。
+        else if (task is { IsLive: true, IsLookback: false, StartedAt: { } start, FinishedAt: { } finish } && finish > start)
+        {
+            duration = (finish - start).TotalSeconds;
+            estimated = true;
+        }
+
+        return new RecordingFileInfo
+        {
+            TaskId = task?.Id,
+            RetryRootTaskId = task?.RetryRootTaskId ?? task?.RetryOfTaskId,
+            AutoRetryAttempt = task?.AutoRetryAttempt ?? 0,
+            RecordedDurationSeconds = duration,
+            RecordedDurationEstimated = estimated,
+            FileName = info.Name,
+            FilePath = info.FullName,
+            FileSizeBytes = info.Length,
+            RecordedAt = info.LastWriteTimeUtc,
+            IsProtected = RecordingFileProtection.IsProtected(info.FullName)
+        };
     }
 
     internal static string RecordingPathKey(string path)

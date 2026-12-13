@@ -229,6 +229,10 @@ public sealed record DiskStatus
 public sealed record RecordingFileInfo
 {
     public long? TaskId { get; init; }
+    public long? RetryRootTaskId { get; init; }
+    public int AutoRetryAttempt { get; init; }
+    public double? RecordedDurationSeconds { get; init; }
+    public bool RecordedDurationEstimated { get; init; }
     public string FileName { get; init; } = string.Empty;
     public string FilePath { get; init; } = string.Empty;
     public long FileSizeBytes { get; init; }

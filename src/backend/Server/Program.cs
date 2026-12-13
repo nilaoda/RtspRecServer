@@ -907,19 +907,12 @@ try
         }
 
         var activePaths = manager.GetActiveOutputPaths();
-        var taskIds = manager.GetRecordingTaskIdsByPath();
+        var tasksByPath = manager.GetRecordingTasksByPath();
         var files = new DirectoryInfo(recordPath).EnumerateFiles()
             .Where(info => string.Equals(info.Extension, ".ts", StringComparison.OrdinalIgnoreCase))
             .Where(info => info.Exists && !info.Attributes.HasFlag(FileAttributes.ReparsePoint) && !activePaths.Contains(info.FullName))
-            .Select(info => new RecordingFileInfo
-            {
-                TaskId = taskIds.TryGetValue(RecordingManager.RecordingPathKey(info.FullName), out var id) ? id : null,
-                FileName = info.Name,
-                FilePath = info.FullName,
-                FileSizeBytes = info.Length,
-                RecordedAt = info.LastWriteTimeUtc,
-                IsProtected = RecordingFileProtection.IsProtected(info.FullName)
-            })
+            .Select(info => RecordingManager.GetRecordingFileInfo(info,
+                tasksByPath.GetValueOrDefault(RecordingManager.RecordingPathKey(info.FullName))))
             .OrderByDescending(f => f.RecordedAt)
             .ToList();
 

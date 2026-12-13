@@ -7,7 +7,7 @@ import { useAppContext } from '../../app/context'
 import { useNow, useNowGetter } from '../shared/now-context'
 import { extendLiveTasks, getTaskLog, retryTask } from '../../services/api'
 import type { RecordingTaskDto, RecordingTaskRuntimeSnapshot } from '../../types'
-import { formatBytes, formatDateTime } from '../shared/format'
+import { formatBytes, formatDateTime, formatDuration } from '../shared/format'
 import {
   activeRetriesByRoot, getRecordedDurationMs, isAutoRetry, normalizeStatus, pendingLabel, retryRootId,
   type RecordingStatusKey,
@@ -94,18 +94,6 @@ import {
 // 录制中即使还没有检测数据也可打开详情，弹窗会随 WebSocket 推送实时刷新
 const canOpenTsCheck = (task: RecordingTaskDto, status: RecordingStatusKey) =>
   Boolean(task.tsCheck) || status === 'Recording'
-
-const formatDuration = (milliseconds: number) => {
-  if (!Number.isFinite(milliseconds) || milliseconds < 0) {
-    return '--'
-  }
-  const totalSeconds = Math.floor(milliseconds / 1000)
-  const hours = Math.floor(totalSeconds / 3600)
-  const minutes = Math.floor((totalSeconds % 3600) / 60)
-  const seconds = totalSeconds % 60
-  const pad = (value: number) => String(value).padStart(2, '0')
-  return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`
-}
 
 const statusVariant: Record<RecordingStatusKey, "default" | "secondary" | "destructive" | "outline"> = {
   Pending: 'secondary', // warning -> secondary (yellowish/gray)

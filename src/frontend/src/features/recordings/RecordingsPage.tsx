@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
-import { ChevronLeft, ClipboardList, Copy, EllipsisVertical, Info, Loader2, Lock, LockOpen, RefreshCw, Trash2 } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ClipboardList, Copy, EllipsisVertical, FolderTree, Info, Loader2, Lock, LockOpen, RefreshCw, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { useAppContext } from '../../app/context'
 import { setRecordingProtection } from '../../services/api'
 import type { RecordingFileInfo } from '../../types'
 import { filterRecordings, initialFilters, type RecordingFilters, type RecordingOrder } from './recording-filters'
+import { recordingRows, type RecordingGroup } from './recording-groups'
 import { useCoarseNow } from '../shared/now-context'
-import { formatBytes, formatDateTime } from '../shared/format'
+import { formatBytes, formatDateTime, formatDuration } from '../shared/format'
 import PlayLinkMenu from '../shared/play-link-menu'
 
 import { Button } from "@/components/ui/button"
@@ -58,9 +59,11 @@ import { cn } from "@/lib/utils"
 type RecordingView = {
   filters: RecordingFilters
   order: RecordingOrder
+  grouped: boolean
+  expanded: number[]
 }
 
-const defaultView: RecordingView = { filters: initialFilters, order: 'newest' }
+const defaultView: RecordingView = { filters: initialFilters, order: 'newest', grouped: false, expanded: [] }
 
 type DeleteTarget = { records: RecordingFileInfo[]; totalBytes: number }
 
@@ -100,7 +103,7 @@ const RecordingsPage = () => {
   const taskId = searchParams.get('taskId')
   // 视图跟随浏览器历史条目，不保存文件选择、确认弹窗和路径。
   const view: RecordingView = location.state?.recordingView ?? defaultView
-  const { filters, order } = view
+  const { filters, order, grouped, expanded } = view
   const updateView = (changes: Partial<RecordingView>, clearTarget = false) => {
     navigate({ search: clearTarget ? '' : location.search }, {
       replace: true, state: { ...location.state, recordingView: { ...view, ...changes } },
@@ -146,14 +149,17 @@ const RecordingsPage = () => {
     () => filterRecordings(availableRecordings, filters, order, now),
     [availableRecordings, filters, order, now],
   )
+  const rows = useMemo(() => grouped ? recordingRows(visibleRecordings, expanded) : visibleRecordings,
+    [visibleRecordings, grouped, expanded])
   const isTarget = (record: RecordingFileInfo) => record.taskId != null && String(record.taskId) === taskId
-  const located = taskId !== null && visibleRecordings.some(isTarget)
+  const target = taskId === null ? undefined : visibleRecordings.find(isTarget)
+  const located = target !== undefined
   useEffect(() => {
     if (!located || recordingsStatus !== 'ready') return
     const target = Array.from(document.querySelectorAll<HTMLElement>('[data-located-recording]'))
       .find(element => element.getClientRects().length > 0)
     target?.scrollIntoView({ block: 'center' })
-  }, [located, taskId, recordingsStatus])
+  }, [located, taskId, recordingsStatus, grouped])
 
   const totalBytes = useMemo(
     () => visibleRecordings.reduce((total, record) => total + record.fileSizeBytes, 0),
@@ -168,7 +174,9 @@ const RecordingsPage = () => {
     setSelectedPaths(new Set())
   }
 
-  const selectable = useMemo(() => visibleRecordings.filter(record => !record.isProtected), [visibleRecordings])
+  // 组头和折叠文件不参与全选、容量估算及删除确认，折叠时也清除已有选择。
+  const selectable = useMemo(() => rows.filter((row): row is RecordingFileInfo =>
+    !('files' in row) && !row.isProtected), [rows])
   const selectedRecordings = useMemo(
     () => selectable.filter(record => selectedPaths.has(record.filePath)),
     [selectable, selectedPaths],
@@ -254,8 +262,43 @@ const RecordingsPage = () => {
     />
   )
 
+  const toggleGrouping = () => {
+    const rootId = target?.retryRootTaskId ?? target?.taskId
+    const open = !grouped && rootId != null && !expanded.includes(rootId) ? [...expanded, rootId] : expanded
+    updateView({ grouped: !grouped, expanded: open })
+    setSelectedPaths(new Set())
+  }
+
+  const renderGroup = (group: RecordingGroup) => {
+    const { rootId, files, bytes, seconds, unknown, estimated } = group
+    const toggle = () => {
+      const next = group.expanded ? expanded.filter(id => id !== rootId) : [...expanded, rootId]
+      updateView({ expanded: next }, group.expanded && files.some(isTarget))
+    }
+    return (
+      <button type="button" aria-expanded={group.expanded} onClick={toggle}
+        className="flex w-full min-w-0 items-center gap-2 rounded-md bg-muted/60 px-3 py-2 text-left text-sm hover:bg-muted">
+        <ChevronDown className={cn('size-4 shrink-0 transition-transform', !group.expanded && '-rotate-90')} />
+        <span className="flex min-w-0 flex-1 flex-col gap-1 lg:flex-row lg:items-center lg:justify-between lg:gap-4">
+          <span className="truncate font-medium" title={files[0].fileName}>重试组 #{rootId} · {files[0].fileName}</span>
+          <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+            {files.length} 个文件 · {formatBytes(bytes)} · {' '}
+            {unknown === files.length ? '时长未知' : (
+              <>{unknown ? '已知' : '累计'} {formatDuration(seconds * 1000)}{estimated && '（含估算）'}{unknown > 0 && ` · ${unknown} 个时长未知`}</>
+            )}
+          </span>
+        </span>
+      </button>
+    )
+  }
+
   const renderName = (record: RecordingFileInfo) => (
     <div className="flex items-center gap-1.5 text-sm font-medium">
+      {grouped && record.taskId != null && (
+        <span className="shrink-0 text-xs text-muted-foreground">
+          #{record.taskId}{record.retryRootTaskId != null && ((record.autoRetryAttempt ?? 0) > 0 ? ` · 重试 ${record.autoRetryAttempt}` : ' · 手动重试')}
+        </span>
+      )}
       {record.isProtected && <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-xs text-primary">已保护</span>}
       <span className="truncate" title={record.fileName}>{record.fileName}</span>
     </div>
@@ -318,6 +361,9 @@ const RecordingsPage = () => {
           {location.state?.fromTasks && (
             <Button variant="outline" onClick={() => navigate(-1)}><ChevronLeft />返回任务</Button>
           )}
+          <Button variant={grouped ? 'secondary' : 'outline'} aria-pressed={grouped} onClick={toggleGrouping}>
+            <FolderTree />按重试分组
+          </Button>
           <Button onClick={reloadRecordings} variant="outline">
             <RefreshCw className="mr-2 h-4 w-4" />
             刷新列表
@@ -392,6 +438,7 @@ const RecordingsPage = () => {
               <Button variant="ghost" size="sm" onClick={() => updateView({}, true)}>取消定位</Button>
             </div>
           )}
+          {grouped && <p className="text-xs text-muted-foreground">按当前筛选结果统计。全选仅包含已展开和单独显示的未保护文件。</p>}
           {invalidRange && <p role="alert" className="text-sm text-destructive">开始日期不能晚于结束日期</p>}
         </CardHeader>
         <CardContent className="p-0">
@@ -458,7 +505,11 @@ const RecordingsPage = () => {
                     </TableCell>
                   </TableRow>
                 ) : (
-                  visibleRecordings.map((record) => (
+                  rows.map(record => 'files' in record ? (
+                    <TableRow key={`group-${record.rootId}`}>
+                      <TableCell colSpan={layout.visibleColumns.length} className="p-1">{renderGroup(record)}</TableCell>
+                    </TableRow>
+                  ) : (
                     <TableRow key={record.filePath} data-located-recording={isTarget(record) || undefined}
                       className={cn('bg-card hover:bg-muted', isTarget(record) && 'bg-accent ring-2 ring-inset ring-primary')}>
                       <TableCell>{renderSelection(record)}</TableCell>
@@ -503,7 +554,9 @@ const RecordingsPage = () => {
               {visibleRecordings.length === 0 ? (
                 <div className="py-8 text-center text-sm text-muted-foreground">{emptyMessage}</div>
               ) : (
-                visibleRecordings.map((record) => (
+                rows.map(record => 'files' in record ? (
+                  <div key={`group-${record.rootId}`}>{renderGroup(record)}</div>
+                ) : (
                   <div
                     key={record.filePath}
                     data-located-recording={isTarget(record) || undefined}
