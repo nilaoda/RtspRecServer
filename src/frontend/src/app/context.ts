@@ -22,7 +22,9 @@ export type ConnectionStatus = 'connecting' | 'connected' | 'reconnecting' | 'di
 export type TaskEditResult = 'saved' | 'conflict' | 'failed'
 
 export type AppContextValue = {
-  tasks: RecordingTaskDto[]
+  tasks: RecordingTaskDto[] // 仅待录和录制中的任务
+  historyTotal: number
+  taskRevision: number // 历史列表及单任务深链的刷新依据，不随录制进度变化
   channels: ChannelConfig[]
   channelProfiles: Record<number, ChannelProbeResult>
   recordings: RecordingFileInfo[]
@@ -50,7 +52,7 @@ export type AppContextValue = {
   updateTaskEndTime: (id: number, payload: UpdateTaskEndTimePayload) => Promise<TaskEditResult>
   updateTaskTime: (id: number, payload: UpdateTaskTimePayload) => Promise<TaskEditResult>
   followAutoRecTask: (id: number) => Promise<boolean>
-  deleteTask: (id: number) => Promise<void>
+  deleteTask: (id: number) => Promise<boolean>
   deleteTasks: (ids: number[]) => Promise<void>
   deleteRecordings: (fileNames: string[]) => Promise<RecordingFileDeleteResult | null>
   clearTaskErrorLog: () => Promise<void>

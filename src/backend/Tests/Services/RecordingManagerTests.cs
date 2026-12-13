@@ -2247,6 +2247,99 @@ public class RecordingManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task ActiveTasks_IncludeSessionProgressAndCountHistoryAcrossTransitions()
+    {
+        var directory = Directory.CreateTempSubdirectory("rtsp-active-");
+        var configuration = new ConfigurationService(directory.FullName);
+        configuration.UpdateAppConfig(new AppConfigUpdateRequest { RecordPath = directory.FullName, WriteRecordingLog = false });
+        var service = new ProgressBlockingRecordingService();
+        var manager = CreateManager(configuration, service);
+        var now = DateTimeOffset.UtcNow;
+        var live = AddTask(true, now, now.AddHours(1));
+        var pending = AddTask(true, now.AddHours(2), now.AddHours(3));
+        AddTask(true, now.AddHours(-1), now, RecordingStatus.Completed);
+        try
+        {
+            Assert.True(await manager.TryStartTaskAsync(live, CancellationToken.None));
+            await service.Started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            service.ReportProgress(15, 1_000);
+            var active = manager.GetActiveTasks();
+            Assert.Equal(1, active.HistoryTotal);
+            Assert.Equal([live.Id, pending.Id], active.Items.Select(task => task.Id));
+            Assert.Equal(1_000, active.Items[0].BytesWritten);
+            Assert.Equal(15d, active.Items[0].PcrElapsedSeconds);
+            Assert.NotNull(active.Items[0].CurrentBitrateKbps);
+
+            await manager.StopTaskAsync(live.Id, CancellationToken.None);
+            _store.Remove(pending.Id);
+            active = manager.GetActiveTasks();
+            Assert.Empty(active.Items);
+            Assert.Equal(2, active.HistoryTotal);
+        }
+        finally
+        {
+            await manager.StopTaskAsync(live.Id, CancellationToken.None);
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void TaskHistory_UsesFinishedTimeThenIdAndClampsAfterFiltering()
+    {
+        var start = DateTimeOffset.UtcNow;
+        var end = start.AddHours(1);
+        var legacy = _store.Add(new RecordingTask { Status = RecordingStatus.Completed, EndTime = start });
+        var tied = _store.Add(new RecordingTask { Status = RecordingStatus.Failed, FinishedAt = start, EndTime = end });
+        var latest = _store.Add(new RecordingTask { Status = RecordingStatus.Stopped, FinishedAt = start.AddMinutes(1) });
+        AddTask(true, start, end, RecordingStatus.Completed);
+        AddTask(true, start, start);
+        AddTask(true, start, start, RecordingStatus.Recording);
+
+        var first = _manager.GetTaskHistory(pageSize: 2, from: start, until: end);
+        Assert.Equal(3, first.Total);
+        Assert.Equal([latest.Id, tied.Id], first.Items.Select(task => task.Id));
+        var last = _manager.GetTaskHistory(page: int.MaxValue, pageSize: 2, from: start, until: end);
+        Assert.Equal(2, last.Page);
+        Assert.Equal(legacy.Id, Assert.Single(last.Items).Id);
+        Assert.Equal(2, _manager.GetTaskHistory(finishedOnly: true).Total);
+        var empty = _manager.GetTaskHistory(page: 99, from: end.AddMinutes(1));
+        Assert.Empty(empty.Items);
+        Assert.Equal(1, empty.Page);
+    }
+
+    [Fact]
+    public void TaskHistory_MatchesNamesExactIdsAndSourcePrecedence()
+    {
+        var manual = _store.Add(new RecordingTask { Status = RecordingStatus.Failed, ChannelName = "CCTV", DisplayName = "News" });
+        var timer = _store.Add(new RecordingTask { Status = RecordingStatus.Completed, TimerId = 2, TaskName = $"News #{manual.Id}" });
+        var auto = _store.Add(timer with { AutoRecRuleId = 3, TaskName = "SPORT" });
+
+        Assert.Equal(manual.Id, Assert.Single(_manager.GetTaskHistory(q: " cctv ", source: "manual").Items).Id);
+        Assert.Equal(manual.Id, Assert.Single(_manager.GetTaskHistory(q: "NEWS", status: RecordingStatus.Failed).Items).Id);
+        Assert.Equal(timer.Id, Assert.Single(_manager.GetTaskHistory(source: "timer").Items).Id);
+        Assert.Equal(auto.Id, Assert.Single(_manager.GetTaskHistory(source: "auto", q: "port").Items).Id);
+        Assert.Equal(2, _manager.GetTaskHistory(q: $"{manual.Id}").Total);
+        Assert.Equal(manual.Id, Assert.Single(_manager.GetTaskHistory(q: $" #{manual.Id} ").Items).Id);
+        Assert.Empty(_manager.GetTaskHistory(q: $"#0{manual.Id}").Items);
+    }
+
+    [Fact]
+    public void RecordingTaskIdsByPath_UseNewestNonRecordingIdAndKeepUnixCase()
+    {
+        var older = _store.Add(new RecordingTask { Status = RecordingStatus.Completed, FilePath = @"C:\TV\News.ts" });
+        var latest = _store.Add(older with { Status = RecordingStatus.Stopped, FilePath = "c:/tv/news.ts" });
+        _store.Add(older with { Status = RecordingStatus.Recording });
+        var unix = _store.Add(older with { FilePath = "/tv/News.ts" });
+        var network = _store.Add(older with { FilePath = @"\\NAS\TV\News.ts" });
+
+        var ids = _manager.GetRecordingTaskIdsByPath();
+        Assert.Equal(latest.Id, ids[RecordingManager.RecordingPathKey(older.FilePath!)]);
+        Assert.Equal(network.Id, ids["//nas/tv/news.ts"]);
+        Assert.Equal(unix.Id, ids["/tv/News.ts"]);
+        Assert.False(ids.ContainsKey("/tv/news.ts"));
+    }
+
+    [Fact]
     public void TaskStore_ThrottlesOnlyProgressAndFlushesOnShutdown()
     {
         var directory = Directory.CreateTempSubdirectory("rtsp-snapshot-");

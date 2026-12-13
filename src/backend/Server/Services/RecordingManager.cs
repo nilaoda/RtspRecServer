@@ -71,6 +71,86 @@ public sealed class RecordingManager
         return mergedTasks;
     }
 
+    internal ActiveRecordingTasks GetActiveTasks()
+    {
+        var (tasks, historyTotal) = _taskStore.GetActive();
+        Array.Sort(tasks, (left, right) => left.Id.CompareTo(right.Id));
+        var items = Array.ConvertAll(tasks, task =>
+        {
+            var dto = ToDto(task);
+            if (task.Status != RecordingStatus.Recording || !_activeSessions.TryGetValue(task.Id, out var session))
+            {
+                return dto;
+            }
+
+            return dto with
+            {
+                BytesWritten = session.BytesWritten,
+                PcrElapsedSeconds = session.GetPcrElapsedSeconds(),
+                CurrentBitrateKbps = session.GetCurrentBitrateKbps()
+            };
+        });
+        return new ActiveRecordingTasks { Items = items, HistoryTotal = historyTotal };
+    }
+
+    internal RecordingTaskHistoryPage GetTaskHistory(
+        int page = 1,
+        int pageSize = 20,
+        string? q = null,
+        RecordingStatus? status = null,
+        string? source = null,
+        DateTimeOffset? from = null,
+        DateTimeOffset? until = null,
+        bool finishedOnly = false)
+    {
+        var query = q?.Trim() ?? string.Empty;
+        var idOnly = query.StartsWith('#');
+        var idText = idOnly ? query[1..] : query;
+        var hasId = long.TryParse(idText, NumberStyles.None, CultureInfo.InvariantCulture, out var id) &&
+                    id.ToString(CultureInfo.InvariantCulture) == idText;
+
+        var matches = _taskStore.GetAll().Where(task =>
+        {
+            if (task.Status is not (RecordingStatus.Completed or RecordingStatus.Failed or RecordingStatus.Stopped) ||
+                (status.HasValue && task.Status != status) || (finishedOnly && task.FinishedAt is null))
+            {
+                return false;
+            }
+
+            var time = task.FinishedAt ?? task.EndTime;
+            if (time < from || time >= until)
+            {
+                return false;
+            }
+
+            var taskSource = task.AutoRecRuleId.HasValue ? "auto" : task.TimerId.HasValue ? "timer" : "manual";
+            if (source is not null && source != taskSource)
+            {
+                return false;
+            }
+
+            if (query.Length == 0 || (hasId && task.Id == id))
+            {
+                return true;
+            }
+
+            return !idOnly && (task.DisplayName?.Contains(query, StringComparison.OrdinalIgnoreCase) == true ||
+                               task.TaskName?.Contains(query, StringComparison.OrdinalIgnoreCase) == true ||
+                               task.ChannelName?.Contains(query, StringComparison.OrdinalIgnoreCase) == true);
+        }).ToList();
+
+        pageSize = Math.Clamp(pageSize, 1, 100);
+        var lastPage = matches.Count == 0 ? 1 : (matches.Count - 1) / pageSize + 1;
+        page = Math.Clamp(page, 1, lastPage);
+        var items = matches.OrderByDescending(task => task.FinishedAt ?? task.EndTime)
+            .ThenByDescending(task => task.Id)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .Select(ToDto)
+            .ToArray();
+        return new RecordingTaskHistoryPage { Items = items, Total = matches.Count, Page = page };
+    }
+
     internal RecordingTask[] GetPendingTasks()
     {
         var pending = _taskStore.GetPending();
@@ -1432,6 +1512,34 @@ public sealed class RecordingManager
                 return RecordingFileDeletion.TryDelete(fullRoot, fileName, GetActiveOutputPaths(), clientIp);
             }
         });
+    }
+
+    internal Dictionary<string, long> GetRecordingTaskIdsByPath()
+    {
+        var ids = new Dictionary<string, long>(StringComparer.Ordinal);
+        foreach (var task in _taskStore.GetAll())
+        {
+            if (task.Status == RecordingStatus.Recording || string.IsNullOrEmpty(task.FilePath))
+            {
+                continue;
+            }
+
+            var key = RecordingPathKey(task.FilePath);
+            if (task.Id > ids.GetValueOrDefault(key))
+            {
+                ids[key] = task.Id;
+            }
+        }
+        return ids;
+    }
+
+    internal static string RecordingPathKey(string path)
+    {
+        // 与旧版录像列表一致：只对 Windows 盘符和 UNC 路径统一分隔符、忽略大小写。
+        var drivePath = path.Length >= 3 && char.IsAsciiLetter(path[0]) && path[1] == ':' && path[2] is '/' or '\\';
+        return drivePath || path.StartsWith(@"\\", StringComparison.Ordinal)
+            ? path.Replace('\\', '/').ToLowerInvariant()
+            : path;
     }
 
     public IReadOnlySet<string> GetActiveOutputPaths()

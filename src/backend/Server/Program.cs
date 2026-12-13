@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Encodings.Web;
@@ -434,6 +435,32 @@ try
         return Results.Ok(tasks);
     });
 
+    app.MapGet("/api/tasks/active", (RecordingManager manager) => Results.Ok(manager.GetActiveTasks()));
+
+    app.MapGet("/api/tasks/history", (RecordingManager manager, int? page, int? pageSize, string? q,
+        string? status, string? source, string? from, string? until, bool? finishedOnly) =>
+    {
+        if (pageSize <= 0)
+        {
+            return Results.BadRequest(ApiResponse.Create("pageSize 必须为正整数"));
+        }
+        if (status is not (null or "Completed" or "Failed" or "Stopped"))
+        {
+            return Results.BadRequest(ApiResponse.Create("无效的历史任务状态"));
+        }
+        if (source is not (null or "manual" or "timer" or "auto"))
+        {
+            return Results.BadRequest(ApiResponse.Create("无效的任务来源"));
+        }
+        if (!TryParseHistoryTime(from, out var start) || !TryParseHistoryTime(until, out var end) || start >= end)
+        {
+            return Results.BadRequest(ApiResponse.Create("时间范围无效，请使用带时区的 ISO 8601 时间，且 from 必须早于 until"));
+        }
+
+        return Results.Ok(manager.GetTaskHistory(page ?? 1, pageSize ?? 20, q,
+            status is null ? null : Enum.Parse<RecordingStatus>(status), source, start, end, finishedOnly ?? false));
+    });
+
     app.MapGet("/api/tasks/{id:long}", (RecordingManager manager, long id) =>
     {
         var task = manager.GetTask(id);
@@ -842,6 +869,7 @@ try
         }
 
         var activePaths = manager.GetActiveOutputPaths();
+        var taskIds = manager.GetRecordingTaskIdsByPath();
         var files = Directory.EnumerateFiles(recordPath, "*.*", SearchOption.TopDirectoryOnly)
             .Where(path => string.Equals(Path.GetExtension(path), ".ts", StringComparison.OrdinalIgnoreCase))
             .Where(path => !activePaths.Contains(Path.GetFullPath(path)))
@@ -850,6 +878,7 @@ try
                 var info = new FileInfo(path);
                 return new RecordingFileInfo
                 {
+                    TaskId = taskIds.TryGetValue(RecordingManager.RecordingPathKey(info.FullName), out var id) ? id : null,
                     FileName = info.Name,
                     FilePath = info.FullName,
                     FileSizeBytes = info.Length,
@@ -942,6 +971,27 @@ finally
 }
 
 static RecordingTaskDto ToDto(RecordingTask task) => RecordingManager.ToDto(task);
+
+static bool TryParseHistoryTime(string? value, out DateTimeOffset? time)
+{
+    time = null;
+    if (value is null)
+    {
+        return true;
+    }
+
+    if (!DateTimeOffset.TryParseExact(value,
+        [
+            "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFzzz",
+            "yyyy-MM-dd'T'HH:mm'Z'", "yyyy-MM-dd'T'HH:mmzzz"
+        ],
+        CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed))
+    {
+        return false;
+    }
+    time = parsed;
+    return true;
+}
 
 static async Task<string> GetMediaInfoAsync(string filePath)
 {

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import { toast } from 'sonner'
-import type { AppConfig, AutoRecRule, AutoRecUpsertPayload, ChannelConfig, ChannelProbeResult, CreateTaskPayload, RecordingFileDeleteResult, RecordingFileInfo, RecordingTaskDto, RecordingTimer, SystemStatus, TaskErrorLogEntry, TaskErrorLogMessage, TimerUpsertPayload, UpdateTaskEndTimePayload, UpdateTaskTimePayload } from '../types'
+import type { AppConfig, AutoRecUpsertPayload, ChannelConfig, CreateTaskPayload, RecordingFileDeleteResult, RecordingTaskDto, SystemStatus, TaskErrorLogEntry, TaskErrorLogMessage, TimerUpsertPayload, UpdateTaskEndTimePayload, UpdateTaskTimePayload } from '../types'
 import {
   addChannel,
   ApiRequestError,
@@ -14,6 +15,7 @@ import {
   deleteRecordings as deleteRecordingsApi,
   deleteTimer as deleteTimerApi,
   followAutoRecTask as followAutoRecTaskApi,
+  getActiveTasks,
   getAutoRecRules,
   getChannels,
   getChannelProfiles,
@@ -23,7 +25,6 @@ import {
   getSystemStatus,
   getTaskErrorLog,
   getTaskMediaInfo,
-  getTasks,
   getTimers,
   removeChannel,
   stopTask,
@@ -40,6 +41,7 @@ import type { UpdateConfigPayload } from '../services/api'
 import { connectWebSocket } from '../services/ws'
 import { AppContext, type AppContextValue } from './context'
 import { useTheme } from '@/components/theme-context'
+import { isActiveTask } from '../features/epg/lib/recording'
 import { getRecordingBitrateKbps, normalizeStatus } from '../features/shared/recording-task'
 import NowContextProvider from '../features/shared/now-context'
 
@@ -56,17 +58,55 @@ const mergeTaskErrorEntries = (previous: TaskErrorLogEntry[], incoming: TaskErro
   return Array.from(byId.values()).sort((left, right) => left.id - right.id).slice(-CLIENT_ERROR_LOG_LIMIT)
 }
 
+const mergeActiveTasks = (tasks: RecordingTaskDto[], updates: Iterable<RecordingTaskDto>) => {
+  const byId = new Map(tasks.map((task) => [task.id, task]))
+  let added = false
+  for (const task of updates) {
+    if (isActiveTask(task)) {
+      if (!byId.has(task.id)) added = true
+      byId.set(task.id, task)
+    } else {
+      byId.delete(task.id)
+    }
+  }
+  return { tasks: Array.from(byId.values()), added }
+}
+
+// 路由切换、恢复焦点和写操作都可能发起刷新，只接受最后一次请求的结果。
+function usePageData<T>(load: () => Promise<T>, initial: T, errorMessage?: string) {
+  const [data, setData] = useState(initial)
+  const latest = useRef(0)
+  const reload = useCallback(async () => {
+    const request = ++latest.current
+    try {
+      const result = await load()
+      if (latest.current === request) setData(result)
+    } catch {
+      if (latest.current === request && errorMessage) toast.error(errorMessage)
+    }
+  }, [load, errorMessage])
+  return [data, reload] as const
+}
+
 export const AppProvider = ({ children }: { children: React.ReactNode }) => {
-  const [tasks, setTasks] = useState<RecordingTaskDto[]>([])
+  const { pathname } = useLocation()
+  const path = pathname.toLowerCase().replace(/\/+$/, '') || '/'
+  const page = path === '/epg/current' || path.startsWith('/epg/channels/') ? '/epg' : path
+  const [{ tasks, historyTotal, taskRevision }, setTaskState] = useState({
+    tasks: [] as RecordingTaskDto[],
+    historyTotal: 0,
+    taskRevision: 0,
+  })
   const taskUpdatesDuringReload = useRef<Map<number, RecordingTaskDto> | null>(null)
-  // 每个录制任务的 WebSocket 推送到达时刻随任务各自错开，
-  // 攒进缓冲后随每秒 tick 一次性应用，避免任务表各行逐个刷新。
   const pendingTaskUpdatesRef = useRef(new Map<number, RecordingTaskDto>())
-  const [channels, setChannels] = useState<ChannelConfig[]>([])
-  const [channelProfiles, setChannelProfiles] = useState<Record<number, ChannelProbeResult>>({})
-  const [recordings, setRecordings] = useState<RecordingFileInfo[]>([])
-  const [timers, setTimers] = useState<RecordingTimer[]>([])
-  const [autoRecRules, setAutoRecRules] = useState<AutoRecRule[]>([])
+  const historyDirtyRef = useRef(false)
+  const recordingsDirtyRef = useRef(false)
+  const [channels, reloadChannels] = usePageData(getChannels, [], '加载频道失败')
+  const [profiles, reloadChannelProfiles] = usePageData(getChannelProfiles, [])
+  const channelProfiles = useMemo(() => Object.fromEntries(profiles.map((result) => [result.channelId, result])), [profiles])
+  const [recordings, reloadRecordings] = usePageData(getRecordings, [], '加载录制文件失败')
+  const [timers, reloadTimers] = usePageData(getTimers, [], '加载定时规则失败')
+  const [autoRecRules, reloadAutoRecRules] = usePageData(getAutoRecRules, [], '加载自动录制规则失败')
   const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null)
   const [appConfig, setAppConfig] = useState<AppConfig | null>(null)
   const [configLoading, setConfigLoading] = useState(true)
@@ -95,73 +135,34 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
     toast.error(text)
   }, [])
 
-  // Theme effect handled by ThemeProvider
-
   const reloadTasks = useCallback(async () => {
     const updates = new Map<number, RecordingTaskDto>()
     taskUpdatesDuringReload.current = updates
+    historyDirtyRef.current = false
     try {
-      const data = await getTasks()
-      if (taskUpdatesDuringReload.current === updates) {
-        const byId = new Map(data.map((task) => [task.id, task]))
-        for (const [id, task] of updates) {
-          byId.set(id, task)
-        }
-        setTasks(Array.from(byId.values()))
-      }
+      const data = await getActiveTasks()
+      if (taskUpdatesDuringReload.current !== updates) return
+
+      // 快照覆盖请求前的缓冲；请求期间的推送（包括已攒批应用的）则覆盖快照。
+      const merged = mergeActiveTasks(data.items, updates.values())
+      pendingTaskUpdatesRef.current.clear()
+      // 若途中又有任务结束，下一批会重新取总数，不能用这次快照通知历史页。
+      const staleHistory = historyDirtyRef.current
+      setTaskState((previous) => ({
+        tasks: merged.tasks,
+        historyTotal: staleHistory ? previous.historyTotal : data.historyTotal,
+        taskRevision: staleHistory ? previous.taskRevision : previous.taskRevision + 1,
+      }))
     } catch {
       if (taskUpdatesDuringReload.current === updates) {
         notifyError('加载任务失败')
+        // 写操作可能已经成功，历史和单条查询不依赖活动任务请求成功。
+        setTaskState((previous) => ({ ...previous, taskRevision: previous.taskRevision + 1 }))
       }
     } finally {
       if (taskUpdatesDuringReload.current === updates) {
         taskUpdatesDuringReload.current = null
       }
-    }
-  }, [notifyError])
-
-  const reloadChannels = useCallback(async () => {
-    try {
-      const data = await getChannels()
-      setChannels(data)
-    } catch {
-      notifyError('加载频道失败')
-    }
-  }, [notifyError])
-
-  const reloadChannelProfiles = useCallback(async () => {
-    try {
-      const data = await getChannelProfiles()
-      setChannelProfiles(Object.fromEntries(data.map((result) => [result.channelId, result])))
-    } catch {
-      // 检测档案加载失败不阻塞主流程
-    }
-  }, [])
-
-  const reloadRecordings = useCallback(async () => {
-    try {
-      const data = await getRecordings()
-      setRecordings(data)
-    } catch {
-      notifyError('加载录制文件失败')
-    }
-  }, [notifyError])
-
-  const reloadTimers = useCallback(async () => {
-    try {
-      const data = await getTimers()
-      setTimers(data)
-    } catch {
-      notifyError('加载定时规则失败')
-    }
-  }, [notifyError])
-
-  const reloadAutoRecRules = useCallback(async () => {
-    try {
-      const data = await getAutoRecRules()
-      setAutoRecRules(data)
-    } catch {
-      notifyError('加载自动录制规则失败')
     }
   }, [notifyError])
 
@@ -234,6 +235,7 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
   const refreshSystemStatus = useCallback(async () => {
     try {
       const status = await getSystemStatus()
+      setLastApiSuccessAt(Date.now())
       serverOffsetMsRef.current = new Date(status.systemTime).getTime() - Date.now()
       setSystemStatus(status)
     } catch {
@@ -244,36 +246,56 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
   useEffect(() => {
     const timer = window.setTimeout(() => {
       refreshSystemStatus()
-      reloadTasks()
-      reloadChannels()
-      reloadChannelProfiles()
-      reloadRecordings()
-      reloadTimers()
-      reloadAutoRecRules()
       reloadConfig()
-      reloadTaskErrorLog()
     }, 0)
     return () => window.clearTimeout(timer)
-  }, [refreshSystemStatus, reloadTasks, reloadChannels, reloadChannelProfiles, reloadRecordings, reloadTimers, reloadAutoRecRules, reloadConfig, reloadTaskErrorLog])
+  }, [refreshSystemStatus, reloadConfig])
+
+  const reloadPageData = useCallback((onFocus: boolean) => {
+    const hasRecordingForm = ['/tasks', '/epg', '/timers', '/autorec'].includes(page)
+    if (hasRecordingForm || ['/', '/overview', '/channels', '/channels/import'].includes(page)) {
+      void reloadChannels()
+    }
+    // 频道页挂载和检测结束时会自行加载档案，录像页挂载时也会自行加载文件。
+    if (hasRecordingForm || (onFocus && page === '/channels')) void reloadChannelProfiles()
+    if (onFocus && page === '/recordings') void reloadRecordings()
+    if (page === '/timers') void reloadTimers()
+    if (page === '/autorec' || page === '/tasks') void reloadAutoRecRules()
+  }, [page, reloadChannels, reloadChannelProfiles, reloadRecordings, reloadTimers, reloadAutoRecRules])
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => reloadPageData(false), 0)
+    return () => window.clearTimeout(timer)
+  }, [reloadPageData])
 
   // 每秒 tick 已移至 NowContextProvider（见渲染部分），避免本 context
   // 的 value 每秒变化把所有消费者（含 EPG 网格里数千个录制按钮）拖下水重渲染
 
-  // 任务推送以 200ms 为窗口攒批统一应用：既消除各行错峰刷新，又让新建/删除等生命周期事件保持跟手
+  // 每批只同步一次终态总数和录像文件，普通进度推送不触发历史查询。
   useEffect(() => {
     const timer = window.setInterval(() => {
       const pending = pendingTaskUpdatesRef.current
-      if (pending.size === 0) return
-      const updates = Array.from(pending.values())
-      pending.clear()
-      setTasks((prev) => {
-        const byId = new Map(prev.map((task) => [task.id, task]))
-        for (const task of updates) byId.set(task.id, task)
-        return Array.from(byId.values())
-      })
+      if (pending.size > 0) {
+        const updates = Array.from(pending.values())
+        pending.clear()
+        const resyncing = historyDirtyRef.current || taskUpdatesDuringReload.current !== null
+        setTaskState((previous) => {
+          const merged = mergeActiveTasks(previous.tasks, updates)
+          return {
+            ...previous,
+            tasks: merged.tasks,
+            taskRevision: merged.added && !resyncing ? previous.taskRevision + 1 : previous.taskRevision,
+          }
+        })
+      }
+      if (historyDirtyRef.current) void reloadTasks()
+      if (recordingsDirtyRef.current) {
+        recordingsDirtyRef.current = false
+        if (page === '/recordings') void reloadRecordings()
+      }
     }, 200)
     return () => window.clearInterval(timer)
-  }, [])
+  }, [page, reloadTasks, reloadRecordings])
 
   useEffect(() => {
     const onOnline = () => setBrowserOnline(true)
@@ -287,28 +309,25 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
   }, [])
 
   useEffect(() => {
-    const sync = () => {
-      refreshSystemStatus()
-      reloadTasks()
-      reloadChannels()
-      reloadChannelProfiles()
-      reloadRecordings()
-      reloadTimers()
-      reloadAutoRecRules()
-      reloadConfig()
+    let timer: number | undefined
+    const scheduleSync = () => {
+      window.clearTimeout(timer)
+      if (document.visibilityState !== 'visible') return
+      timer = window.setTimeout(() => {
+        refreshSystemStatus()
+        reloadTasks()
+        reloadConfig()
+        reloadPageData(true)
+      }, 150)
     }
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') {
-        sync()
-      }
-    }
-    document.addEventListener('visibilitychange', onVisible)
-    window.addEventListener('focus', sync)
+    document.addEventListener('visibilitychange', scheduleSync)
+    window.addEventListener('focus', scheduleSync)
     return () => {
-      document.removeEventListener('visibilitychange', onVisible)
-      window.removeEventListener('focus', sync)
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', scheduleSync)
+      window.removeEventListener('focus', scheduleSync)
     }
-  }, [refreshSystemStatus, reloadTasks, reloadChannels, reloadChannelProfiles, reloadRecordings, reloadTimers, reloadAutoRecRules, reloadConfig])
+  }, [refreshSystemStatus, reloadTasks, reloadConfig, reloadPageData])
 
   useEffect(() => {
     let cancelled = false
@@ -325,7 +344,6 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
       }
     }
 
-    ping()
     const timer = window.setInterval(ping, 15000)
     return () => {
       cancelled = true
@@ -334,28 +352,39 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
   }, [])
 
   useEffect(() => {
+    const syncTasks = () => {
+      void reloadTasks()
+      void reloadTaskErrorLog()
+    }
+    // 优先在推送通道就绪后取初始快照；连接慢或不可用时不阻塞首屏。
+    const fallback = window.setTimeout(syncTasks, 250)
     const disconnect = connectWebSocket({
       onTaskUpdate: (task) => {
         taskUpdatesDuringReload.current?.set(task.id, task)
         pendingTaskUpdatesRef.current.set(task.id, task)
+        if (!isActiveTask(task)) {
+          historyDirtyRef.current = true
+          recordingsDirtyRef.current = true
+        }
       },
       onSystemStatus: (status) => {
         serverOffsetMsRef.current = new Date(status.systemTime).getTime() - Date.now()
         setSystemStatus(status)
       },
       onTaskErrorLog: applyTaskErrorLogMessage,
-      onConnectionStatus: setWsConnectionStatus,
+      onConnectionStatus: (status) => {
+        setWsConnectionStatus(status)
+        if (status === 'connected') {
+          window.clearTimeout(fallback)
+          syncTasks()
+        }
+      },
     })
-    return () => disconnect()
-  }, [applyTaskErrorLogMessage])
-
-  useEffect(() => {
-    if (wsConnectionStatus === 'connected') {
-      // 补齐连接建立前和断线期间错过的更新。
-      void reloadTasks()
-      void reloadTaskErrorLog()
+    return () => {
+      window.clearTimeout(fallback)
+      disconnect()
     }
-  }, [wsConnectionStatus, reloadTasks, reloadTaskErrorLog])
+  }, [applyTaskErrorLogMessage, reloadTasks, reloadTaskErrorLog])
 
   const createTaskAction = useCallback(
     async (payload: CreateTaskPayload) => {
@@ -380,17 +409,28 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
     [notifyError, notifySuccess, reloadTasks, reloadChannels],
   )
 
+  const removeActiveTasks = useCallback((ids: number[]) => {
+    if (ids.length === 0) return
+    const removed = new Set(ids)
+    for (const id of removed) pendingTaskUpdatesRef.current.delete(id)
+    setTaskState((previous) => ({
+      ...previous,
+      tasks: previous.tasks.filter((task) => !removed.has(task.id)),
+    }))
+  }, [])
+
   const stopTaskAction = useCallback(
     async (id: number) => {
       try {
         await stopTask(id)
+        removeActiveTasks([id])
         notifySuccess('已发送停止请求')
         reloadTasks()
       } catch {
         return
       }
     },
-    [notifySuccess, reloadTasks],
+    [notifySuccess, reloadTasks, removeActiveTasks],
   )
 
   const stopTasksAction = useCallback(
@@ -399,6 +439,7 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
 
       try {
         const result = await stopTasksApi(ids)
+        removeActiveTasks(result.succeededIds)
         if (result.failed === 0) {
           notifySuccess(`已发送 ${result.succeeded} 个停止请求`)
         } else if (result.succeeded > 0) {
@@ -412,14 +453,14 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
         reloadTasks()
       }
     },
-    [notifyError, notifySuccess, reloadTasks],
+    [notifyError, notifySuccess, reloadTasks, removeActiveTasks],
   )
 
   const updateTaskEndTimeAction = useCallback(
     async (id: number, payload: UpdateTaskEndTimePayload) => {
       try {
         const updated = await updateTaskEndTimeApi(id, payload)
-        setTasks((prev) => prev.map((task) => (task.id === id ? updated : task)))
+        void reloadTasks()
         notifySuccess(updated.autoRecRuleId != null ? '结束时间已更新，之后不再跟随节目表' : '结束时间已更新')
         return 'saved' as const
       } catch (error) {
@@ -437,7 +478,7 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
     async (id: number, payload: UpdateTaskTimePayload) => {
       try {
         const updated = await updateTaskTimeApi(id, payload)
-        setTasks((prev) => prev.map((task) => (task.id === id ? updated : task)))
+        void reloadTasks()
         const changedTime = payload.startTime !== undefined || payload.endTime !== undefined
         notifySuccess(changedTime && updated.autoRecRuleId != null
           ? '任务信息已更新，之后不再跟随节目表'
@@ -457,8 +498,7 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
   const followAutoRecTaskAction = useCallback(
     async (id: number) => {
       try {
-        const updated = await followAutoRecTaskApi(id)
-        setTasks((prev) => prev.map((task) => (task.id === id ? updated : task)))
+        await followAutoRecTaskApi(id)
         notifySuccess('已恢复跟随节目表')
         reloadTasks()
         return true
@@ -473,14 +513,15 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
     async (id: number) => {
       try {
         await deleteTask(id)
-        setTasks((prev) => prev.filter((task) => task.id !== id))
+        removeActiveTasks([id])
         notifySuccess('已删除任务')
-        reloadTasks()
+        void reloadTasks()
+        return true
       } catch {
-        return
+        return false
       }
     },
-    [notifySuccess, reloadTasks],
+    [notifySuccess, reloadTasks, removeActiveTasks],
   )
 
   const deleteTasksAction = useCallback(
@@ -489,6 +530,7 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
 
       try {
         const result = await deleteTasksApi(ids)
+        removeActiveTasks(result.succeededIds)
         if (result.failed === 0) {
           notifySuccess(`已删除 ${result.succeeded} 条任务记录`)
         } else if (result.succeeded > 0) {
@@ -502,7 +544,7 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
         reloadTasks()
       }
     },
-    [notifyError, notifySuccess, reloadTasks],
+    [notifyError, notifySuccess, reloadTasks, removeActiveTasks],
   )
 
   const deleteRecordingsAction = useCallback(
@@ -706,6 +748,8 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
   const value = useMemo<AppContextValue>(
     () => ({
       tasks,
+      historyTotal,
+      taskRevision,
       channels,
       channelProfiles,
       recordings,
@@ -754,6 +798,8 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
     }),
     [
       tasks,
+      historyTotal,
+      taskRevision,
       channels,
       channelProfiles,
       recordings,

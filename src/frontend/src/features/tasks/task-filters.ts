@@ -29,17 +29,26 @@ export function taskFilters(params: URLSearchParams, now: Date) {
   } else if (range === 'next') {
     // 包含已经到点但仍在等待调度的任务，与概览一致。
     until = now.getTime() + dayMs + 1
-  } else if (range === 'recent') {
-    from = now.getTime() - dayMs
-  } else if (range) {
+  } else if (range && range !== 'recent') {
     from = midnight(range === 'week' ? -6 : range === 'yesterday' ? -1 : 0)
     until = midnight(range === 'yesterday' ? 0 : 1)
   }
   return { tab, status, source, query, range, start, end, from, until } as const
 }
 
-export function matchesTask(task: RecordingTaskDto, status: RecordingStatusKey, filters: ReturnType<typeof taskFilters>) {
-  if (!tabStatuses[filters.tab].includes(status) || (filters.status && filters.status !== status)) return false
+export function historyQuery(filters: ReturnType<typeof taskFilters>, page: number, pageSize: number) {
+  const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) })
+  if (filters.query.trim()) params.set('q', filters.query.trim())
+  if (filters.source) params.set('source', filters.source)
+  if (filters.status) params.set('status', filters.status)
+  if (filters.range === 'recent') params.set('finishedOnly', 'true')
+  if (filters.from != null && Number.isFinite(filters.from)) params.set('from', new Date(filters.from).toISOString())
+  if (filters.until != null && Number.isFinite(filters.until)) params.set('until', new Date(filters.until).toISOString())
+  return params.toString()
+}
+
+export function matchesActiveTask(task: RecordingTaskDto, status: RecordingStatusKey, filters: ReturnType<typeof taskFilters>) {
+  if (filters.status && filters.status !== status) return false
   const source = task.autoRecRuleId != null ? 'auto' : task.timerId != null ? 'timer' : 'manual'
   if (filters.source && source !== filters.source) return false
   const query = filters.query.trim().toLowerCase()
@@ -50,7 +59,6 @@ export function matchesTask(task: RecordingTaskDto, status: RecordingStatusKey, 
     return false
   }
   if (!filters.range) return true
-  const end = filters.range === 'recent' ? task.finishedAt : task.finishedAt ?? task.endTime
-  const time = Date.parse(filters.tab === 'active' ? task.startTime : end ?? '')
+  const time = Date.parse(task.startTime)
   return (filters.from == null || time >= filters.from) && (filters.until == null || time < filters.until)
 }

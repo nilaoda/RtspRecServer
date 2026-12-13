@@ -5,12 +5,12 @@ import { Toaster } from "@/components/ui/sonner"
 
 const App = () => {
   return (
-    <AppProvider>
-      <BrowserRouter>
+    <BrowserRouter>
+      <AppProvider>
         <LayoutShell />
         <Toaster />
-      </BrowserRouter>
-    </AppProvider>
+      </AppProvider>
+    </BrowserRouter>
   )
 }
 

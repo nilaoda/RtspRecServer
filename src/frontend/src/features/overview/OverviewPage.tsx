@@ -16,6 +16,7 @@ import { formatBytes, formatDateTime } from '../shared/format'
 import { getRecordingBitrateKbps, normalizeStatus, waitReasonLabel } from '../shared/recording-task'
 import { useRecordingRuntime } from '../shared/useRecordingRuntime'
 import { dayMs as nextDay } from '../tasks/task-filters'
+import { useTaskPage } from '../tasks/useTaskPage'
 
 const recentTsWindow = 15 * 60 * 1000
 const clock = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
@@ -110,7 +111,10 @@ export default function OverviewPage() {
   const planned = useMemo(() => tasks.filter(task =>
     normalizeStatus(task.status) === 'Pending' && Date.parse(task.startTime) <= now + nextDay)
     .sort((left, right) => Date.parse(left.startTime) - Date.parse(right.startTime)), [tasks, now])
-  const alerts = useMemo(() => getAlerts(tasks, taskErrorLog, disk, now), [tasks, taskErrorLog, disk, now])
+  const failures = useTaskPage('status=Failed&finishedOnly=true&pageSize=5', null, app.taskRevision)
+  const alerts = useMemo(() => getAlerts([...tasks, ...(failures?.items ?? [])], taskErrorLog, disk, now),
+    [tasks, failures, taskErrorLog, disk, now])
+  const alertCount = alerts.length + (failures ? failures.total - failures.items.length : 0)
   const channelById = useMemo(() => new Map(channels.map(channel => [channel.id, channel])), [channels])
   const diskWarning = alerts[0]?.kind === 'disk'
   const [freeSpace, freeUnit] = disk ? formatBytes(disk.freeBytes).split(' ') : ['—']
@@ -144,9 +148,9 @@ export default function OverviewPage() {
               正在录制
             </h2>
             <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-              {alerts.length > 0 && (
+              {alertCount > 0 && (
                 <a href="#overview-alerts" className="flex items-center gap-1.5 rounded-md bg-amber-300/10 px-2 py-1 text-xs font-medium text-amber-100 transition-colors hover:bg-amber-300/20">
-                  <TriangleAlert aria-hidden="true" className="h-3.5 w-3.5" />{alerts.length} 项需处理
+                  <TriangleAlert aria-hidden="true" className="h-3.5 w-3.5" />{alertCount} 项需处理
                 </a>
               )}
               <Link to="/tasks" className="flex items-center gap-1 rounded-md px-2 py-1 text-xs text-[#c5d8d1] transition-colors hover:bg-white/10 hover:text-white sm:text-sm">
@@ -252,7 +256,7 @@ export default function OverviewPage() {
             <h2 id="overview-alerts" className="scroll-mt-4 text-lg font-semibold tracking-tight sm:text-xl">需要处理</h2>
             <Link className="text-xs text-primary hover:underline" to="/tasks?tab=completed&status=Failed&range=recent">查看近 24 小时失败 ›</Link>
           </div>
-          {alerts.length === 0 ? <Empty>{runtime ? '暂无需要处理的异常' : '正在获取异常状态…'}</Empty> : (
+          {alerts.length === 0 ? <Empty>{failures?.error ?? (runtime && failures ? '暂无需要处理的异常' : '正在获取异常状态…')}</Empty> : (
             <ul className="divide-y">
               {alerts.slice(0, 5).map(alert => {
                 const Icon = alert.kind === 'disk' ? HardDrive : alert.kind === 'error' ? CircleAlert : TriangleAlert

@@ -104,23 +104,15 @@ const RecordingsPage = () => {
     [getRecordingMediaInfo],
   )
 
-  const { availableRecordings, taskIdByPath } = useMemo(() => {
+  const availableRecordings = useMemo(() => {
     const activePaths = new Set<string>()
-    const taskIdByPath = new Map<string, number>()
     for (const task of tasks) {
-      if (!task.filePath) continue
-      const path = recordingPathKey(task.filePath)
-      if (task.status === 'Recording' || task.status === 1) {
-        activePaths.add(path)
-      } else if (task.id > (taskIdByPath.get(path) ?? 0)) {
-        taskIdByPath.set(path, task.id)
+      if (task.filePath && (task.status === 'Recording' || task.status === 1)) {
+        activePaths.add(recordingPathKey(task.filePath))
       }
     }
-    return {
-      availableRecordings: recordings.filter((record) =>
-        record.fileName.toLowerCase().endsWith('.ts') && !activePaths.has(recordingPathKey(record.filePath))),
-      taskIdByPath,
-    }
+    return recordings.filter((record) =>
+      record.fileName.toLowerCase().endsWith('.ts') && !activePaths.has(recordingPathKey(record.filePath)))
   }, [recordings, tasks])
 
   const visibleRecordings = useMemo(() => {
@@ -324,7 +316,7 @@ const RecordingsPage = () => {
                       <TableCell className="text-right">
                         <div className="flex justify-end gap-1">
                           <PlayLinkMenu path={getRecordingPlayPath(record.fileName)} name={record.fileName} className="h-8 w-8" />
-                          <RecordingTaskLink taskId={taskIdByPath.get(recordingPathKey(record.filePath))} />
+                          <RecordingTaskLink taskId={record.taskId ?? undefined} />
                           <TooltipProvider>
                             <Tooltip>
                               <TooltipTrigger asChild>
@@ -403,7 +395,7 @@ const RecordingsPage = () => {
                     </div>
                     <div className="flex flex-wrap justify-end gap-1">
                       <PlayLinkMenu path={getRecordingPlayPath(record.fileName)} name={record.fileName} withLabel />
-                      <RecordingTaskLink taskId={taskIdByPath.get(recordingPathKey(record.filePath))} />
+                      <RecordingTaskLink taskId={record.taskId ?? undefined} />
                       <Button variant="ghost" size="sm" onClick={() => onViewInfo(record.filePath, record.fileName)}>
                         <Info className="mr-1.5 h-4 w-4" />
                         信息

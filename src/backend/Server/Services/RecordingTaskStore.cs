@@ -10,6 +10,7 @@ public sealed class RecordingTaskStore : IDisposable
 {
     private readonly ConcurrentDictionary<long, RecordingTask> _tasks = new();
     private readonly Dictionary<long, RecordingTask> _pending = new();
+    private readonly HashSet<long> _recordingIds = new();
     private readonly object _fileLock = new();
     private readonly object _stateLock = new();
     private readonly string _tasksPath;
@@ -46,6 +47,22 @@ public sealed class RecordingTaskStore : IDisposable
         lock (_stateLock)
         {
             return _pending.Values.ToArray();
+        }
+    }
+
+    internal (RecordingTask[] Tasks, int HistoryTotal) GetActive()
+    {
+        lock (_stateLock)
+        {
+            // 录制进度会替换任务对象，按 ID 读取最新版本，也包含重启后尚未处理的录制任务。
+            var tasks = new RecordingTask[_pending.Count + _recordingIds.Count];
+            _pending.Values.CopyTo(tasks, 0);
+            var index = _pending.Count;
+            foreach (var id in _recordingIds)
+            {
+                tasks[index++] = _tasks[id];
+            }
+            return (tasks, _tasks.Count - tasks.Length);
         }
     }
 
@@ -115,6 +132,15 @@ public sealed class RecordingTaskStore : IDisposable
         {
             _pending.Remove(id);
         }
+
+        if (task.Status == RecordingStatus.Recording)
+        {
+            _recordingIds.Add(id);
+        }
+        else
+        {
+            _recordingIds.Remove(id);
+        }
     }
 
     public bool Remove(long id)
@@ -125,6 +151,7 @@ public sealed class RecordingTaskStore : IDisposable
             if (removed)
             {
                 _pending.Remove(id);
+                _recordingIds.Remove(id);
                 _stateDirty = true;
             }
 

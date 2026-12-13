@@ -23,7 +23,8 @@ import {
   type TaskEditorSession,
 } from './task-edit-policy'
 import { getTaskFormInitialValues, type TaskFormInitialValues } from './task-form-values'
-import { matchesTask, tabStatuses, taskFilters } from './task-filters'
+import { historyQuery, matchesActiveTask, tabStatuses, taskFilters } from './task-filters'
+import { useTaskPage } from './useTaskPage'
 import TsCheckDialog from './TsCheckDialog'
 import PlayLinkMenu from '../shared/play-link-menu'
 import { tsCodecText, tsTrackText, tsVerdictClass, tsVerdictLabel } from './ts-display'
@@ -151,11 +152,6 @@ const parseTaskTime = (value?: string) => {
   return Number.isFinite(time) ? time : Number.NaN
 }
 
-const getTaskEndTime = (task: RecordingTaskDto) => {
-  const finishedAt = parseTaskTime(task.finishedAt)
-  return Number.isFinite(finishedAt) ? finishedAt : parseTaskTime(task.endTime)
-}
-
 type TaskDisplay = {
   normalizedStatus: RecordingStatusKey
   start: number
@@ -182,10 +178,11 @@ const getTaskDisplay = (task: RecordingTaskDto, nowMs: number): TaskDisplay => {
   // - 普通直播已实际开始：用 startedAt
   // - 普通直播已过预约开始但还没开始：用当前时间（实际会立即开录剩余部分）
   // - 回看及其余任务：用预约开始时间
-  const effectiveStart = task.isLive && !task.isLookback
-    ? (Number.isFinite(startedAt) ? startedAt : Math.max(start, nowMs))
-    : start
-  const displayStart = effectiveStart
+  let displayStart = start
+  if (task.isLive && !task.isLookback) {
+    if (Number.isFinite(startedAt)) displayStart = startedAt
+    else if (normalizedStatus === 'Pending') displayStart = Math.max(start, nowMs)
+  }
   // 统一按秒截断，和 formatDateTime/formatDuration 的显示精度保持一致
   const toWholeSecond = (value: number) => Math.floor(value / 1000) * 1000
   const plannedDuration = Number.isFinite(displayStart) && Number.isFinite(end)
@@ -300,20 +297,18 @@ const TaskProgress = ({
 )
 
 const TasksPage = () => {
-  const { tasks, channels, autoRecRules, reloadTasks, stopTask, stopTasks, updateTaskEndTime, updateTaskTime, followAutoRecTask, deleteTask, deleteTasks, getTaskMediaInfo, totalBitrateKbps } = useAppContext()
+  const { tasks, historyTotal, taskRevision, channels, autoRecRules, reloadTasks, stopTask, stopTasks, updateTaskEndTime, updateTaskTime, followAutoRecTask, deleteTask, deleteTasks, getTaskMediaInfo, totalBitrateKbps } = useAppContext()
   const now = useNow()
   const getNow = useNowGetter()
   const [searchParams, setSearchParams] = useSearchParams()
   const linkedTaskId = searchParams.get('task')
-  const linkedTask = linkedTaskId === null ? undefined : tasks.find((task) => String(task.id) === linkedTaskId)
+  const linkedActive = linkedTaskId === null ? undefined : tasks.find((task) => String(task.id) === linkedTaskId)
   const [createOpen, setCreateOpen] = useState(false)
   const [copyTaskInitialValues, setCopyTaskInitialValues] = useState<TaskFormInitialValues | null>(null)
   const [rescheduleTask, setRescheduleTask] = useState<RecordingTaskDto | null>(null)
   const [retryTarget, setRetryTarget] = useState<RecordingTaskDto | null>(null)
   const [retrySubmitting, setRetrySubmitting] = useState(false)
   const [tsDialogTaskId, setTsDialogTaskId] = useState<number | null>(null)
-  const tsDialogTask =
-    tsDialogTaskId == null ? null : (tasks.find((task) => task.id === tsDialogTaskId) ?? null)
   const [infoModal, setInfoModal] = useState<{ title: string; content: string; wrap?: boolean } | null>(null)
   const [infoTaskId, setInfoTaskId] = useState<number | null>(null)
   const [infoLoading, setInfoLoading] = useState(false)
@@ -321,16 +316,22 @@ const TasksPage = () => {
   const [logModal, setLogModal] = useState<{ title: string; content: string; truncated: boolean } | null>(null)
   const [logLoading, setLogLoading] = useState(false)
   const range = searchParams.get('range')
-  const filterTime = range === 'next' || range === 'recent' ? now.getTime() : new Date(now).setHours(0, 0, 0, 0)
+  const filterTime = range === 'next' ? now.getTime() : new Date(now).setHours(0, 0, 0, 0)
   const filters = useMemo(() => taskFilters(searchParams, new Date(filterTime)), [searchParams, filterTime])
+  const requestedPage = Number(searchParams.get('page'))
+  const page = Number.isInteger(requestedPage) && requestedPage > 0 ? Math.min(requestedPage, 2147483647) : 1
+  const isHistory = linkedTaskId === null && filters.tab === 'completed'
+  const query = useMemo(() => isHistory ? historyQuery(filters, page, PAGE_SIZE) : null, [isHistory, filters, page])
+  const remote = useTaskPage(query, linkedActive ? null : linkedTaskId, taskRevision)
+  const linkedTask = linkedTaskId !== null ? linkedActive ?? remote?.items[0] : undefined
   const activeTab = linkedTask ? getTaskTab(normalizeStatus(linkedTask.status)) : filters.tab
   const filterCount = [filters.status, filters.source, filters.range].filter(Boolean).length
   const hasFilters = filterCount > 0 || Boolean(filters.query)
   const [showFilters, setShowFilters] = useState(false)
-  const emptyMessage = linkedTaskId !== null ? '未找到该录制任务'
-    : hasFilters ? '没有符合筛选条件的任务' : taskTabs[activeTab].empty
-  const requestedPage = Number(searchParams.get('page'))
-  const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1
+  const loading = (isHistory || linkedTaskId !== null) && !linkedActive && !remote
+  const emptyMessage = loading ? '正在加载任务…' : remote?.error ?? (
+    hasFilters ? '没有符合筛选条件的任务' : taskTabs[activeTab].empty
+  )
   const updateFilter = (key: string, value: string) => {
     const next = new URLSearchParams(searchParams)
     next.delete('page')
@@ -349,55 +350,33 @@ const TasksPage = () => {
   const [bulkDeleteConfirmOpen, setBulkDeleteConfirmOpen] = useState(false)
   const [extending, setExtending] = useState(false)
 
-  const taskCounts = useMemo(() => {
-    const counts: Record<TaskTab, number> = { active: 0, completed: 0 }
-    for (const task of tasks) {
-      counts[getTaskTab(normalizeStatus(task.status))] += 1
-    }
-    return counts
-  }, [tasks])
-
-  const runtime = useRecordingRuntime(taskCounts.active > 0)
-
+  const taskCounts = { active: tasks.length, completed: historyTotal }
+  const runtime = useRecordingRuntime(activeTab === 'active' && !loading && tasks.length > 0)
   const visibleTasks = useMemo(() => {
     if (linkedTaskId !== null) return linkedTask ? [linkedTask] : []
-    const filtered = tasks.filter((task) => matchesTask(task, normalizeStatus(task.status), filters))
-    return [...filtered].sort((left, right) => {
-      if (activeTab === 'active') {
-        const leftStatus = normalizeStatus(left.status)
-        const rightStatus = normalizeStatus(right.status)
-        if (leftStatus !== rightStatus) {
-          return leftStatus === 'Recording' ? -1 : 1
-        }
-        if (leftStatus === 'Recording') {
-          return right.id - left.id
-        }
-
-        const leftStart = parseTaskTime(left.startTime)
-        const rightStart = parseTaskTime(right.startTime)
-        return (Number.isFinite(leftStart) ? leftStart : 0) - (Number.isFinite(rightStart) ? rightStart : 0) || right.id - left.id
-      }
-
-      const leftEnd = getTaskEndTime(left)
-      const rightEnd = getTaskEndTime(right)
-      if (Number.isFinite(leftEnd) && Number.isFinite(rightEnd) && leftEnd !== rightEnd) {
-        return rightEnd - leftEnd
-      }
-      if (Number.isFinite(leftEnd) !== Number.isFinite(rightEnd)) {
-        return Number.isFinite(leftEnd) ? -1 : 1
-      }
-      return right.id - left.id
+    if (isHistory) return remote?.items ?? []
+    const filtered = tasks.filter(task => matchesActiveTask(task, normalizeStatus(task.status), filters))
+    return filtered.sort((left, right) => {
+      const leftStatus = normalizeStatus(left.status)
+      const rightStatus = normalizeStatus(right.status)
+      if (leftStatus !== rightStatus) return leftStatus === 'Recording' ? -1 : 1
+      if (leftStatus === 'Recording') return right.id - left.id
+      const leftStart = parseTaskTime(left.startTime)
+      const rightStart = parseTaskTime(right.startTime)
+      return (Number.isFinite(leftStart) ? leftStart : 0) - (Number.isFinite(rightStart) ? rightStart : 0) || right.id - left.id
     })
-  }, [tasks, activeTab, linkedTask, linkedTaskId, filters])
+  }, [tasks, linkedTask, linkedTaskId, filters, isHistory, remote])
 
-  const totalPages = Math.max(1, Math.ceil(visibleTasks.length / PAGE_SIZE))
-  const currentPage = Math.min(page, totalPages)
+  const total = isHistory ? remote?.total ?? 0 : visibleTasks.length
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
+  const currentPage = isHistory ? remote?.page ?? 1 : Math.min(page, totalPages)
   const pagedTasks = useMemo(
-    () => visibleTasks.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE),
-    [visibleTasks, currentPage],
+    () => isHistory ? visibleTasks : visibleTasks.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE),
+    [visibleTasks, currentPage, isHistory],
   )
-  const rangeStart = visibleTasks.length === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1
-  const rangeEnd = Math.min(currentPage * PAGE_SIZE, visibleTasks.length)
+  const rangeStart = total === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1
+  const rangeEnd = Math.min(currentPage * PAGE_SIZE, total)
+  const tsDialogTask = tsDialogTaskId == null ? null : visibleTasks.find(task => task.id === tsDialogTaskId) ?? null
 
   const selectedTasks = useMemo(
     () => visibleTasks.filter((task) => selectedTaskIds.has(task.id)),
@@ -412,13 +391,15 @@ const TasksPage = () => {
     [selectedTasks],
   )
   const selectedDeletableIds = useMemo(
-    () => selectedTasks.filter((task) => normalizeStatus(task.status) !== 'Recording').map((task) => task.id),
-    [selectedTasks],
+    // 历史任务均已结束，跨页只需保留 ID；批量删除时服务端会再次检查状态。
+    () => isHistory ? Array.from(selectedTaskIds)
+      : selectedTasks.filter((task) => normalizeStatus(task.status) !== 'Recording').map((task) => task.id),
+    [isHistory, selectedTaskIds, selectedTasks],
   )
   const pageTaskIds = useMemo(() => pagedTasks.map((task) => task.id), [pagedTasks])
   const allPageSelected = pageTaskIds.length > 0 && pageTaskIds.every((id) => selectedTaskIds.has(id))
   const somePageSelected = pageTaskIds.some((id) => selectedTaskIds.has(id)) && !allPageSelected
-  const selectedCount = selectedTasks.length
+  const selectedCount = isHistory ? selectedTaskIds.size : selectedTasks.length
 
   const toggleTaskSelection = useCallback((id: number) => {
     setSelectedTaskIds((previous) => {
@@ -455,6 +436,7 @@ const TasksPage = () => {
   }, [clearSelection, linkedTaskId, activeTab, filters.query, filters.status, filters.source, filters.range, filters.start, filters.end])
 
   useEffect(() => {
+    if (isHistory) return
     setSelectedTaskIds((previous) => {
       if (!previous.size) return previous
       const existing = new Set(visibleTasks.map((task) => task.id))
@@ -469,7 +451,7 @@ const TasksPage = () => {
       }
       return changed ? next : previous
     })
-  }, [visibleTasks])
+  }, [visibleTasks, isHistory])
 
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState<{ isOpen: boolean; taskId: number | null }>({ isOpen: false, taskId: null })
   const [stopConfirmOpen, setStopConfirmOpen] = useState<{ isOpen: boolean; taskId: number | null }>({ isOpen: false, taskId: null })
@@ -662,6 +644,16 @@ const TasksPage = () => {
     setSelectedTaskIds(new Set())
   }
 
+  const onDelete = async (id: number) => {
+    if (!await deleteTask(id)) return
+    setSelectedTaskIds(previous => {
+      if (!previous.has(id)) return previous
+      const next = new Set(previous)
+      next.delete(id)
+      return next
+    })
+  }
+
   const onBulkDelete = async () => {
     const ids = [...selectedDeletableIds]
     setBulkDeleteConfirmOpen(false)
@@ -756,7 +748,7 @@ const TasksPage = () => {
         >
           <CardHeader className="flex flex-row flex-nowrap items-center gap-2 space-y-0 border-b p-2 sm:flex-wrap sm:gap-3 sm:px-6 sm:py-3">
             <CardTitle className="hidden text-lg font-medium sm:block">任务列表</CardTitle>
-            <span className="hidden text-xs text-muted-foreground sm:order-last sm:ml-auto sm:block">共 {tasks.length} 条</span>
+            <span className="hidden text-xs text-muted-foreground sm:order-last sm:ml-auto sm:block">共 {tasks.length + historyTotal} 条</span>
             <TabsList className="grid h-auto w-full grid-cols-2 gap-1 sm:order-none sm:inline-flex sm:w-auto">
               {(Object.keys(taskTabs) as TaskTab[]).map((tab) => (
                 <TabsTrigger
@@ -1387,11 +1379,11 @@ const TasksPage = () => {
           <div className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3 text-sm">
             <span className="text-muted-foreground">
               <span className="hidden sm:inline">
-                {visibleTasks.length === 0
+                {total === 0
                   ? '共 0 条'
-                  : `第 ${rangeStart}-${rangeEnd} 条，共 ${visibleTasks.length} 条`}
+                  : `第 ${rangeStart}-${rangeEnd} 条，共 ${total} 条`}
               </span>
-              <span className="sm:hidden">共 {visibleTasks.length} 条</span>
+              <span className="sm:hidden">共 {total} 条</span>
             </span>
             <div className="ml-auto flex flex-wrap items-center gap-2">
               <span className="hidden whitespace-nowrap text-xs text-muted-foreground sm:inline">每页 {PAGE_SIZE} 条</span>
@@ -1439,7 +1431,7 @@ const TasksPage = () => {
                 <AlertDialogCancel>取消</AlertDialogCancel>
                 <AlertDialogAction 
                     onClick={() => {
-                        if (deleteConfirmOpen.taskId) deleteTask(deleteConfirmOpen.taskId)
+                        if (deleteConfirmOpen.taskId != null) void onDelete(deleteConfirmOpen.taskId)
                         setDeleteConfirmOpen({ isOpen: false, taskId: null })
                     }} 
                     className="bg-destructive hover:bg-destructive/90"

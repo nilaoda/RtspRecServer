@@ -294,6 +294,7 @@ export type LogFileContent = {
 }
 
 export type RecordingFileInfo = {
+  taskId?: number | null
   fileName: string
   filePath: string
   fileSizeBytes: number

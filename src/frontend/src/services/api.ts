@@ -116,7 +116,14 @@ const fetchJson = async <T>(url: string, options?: FetchOptions) => {
 
 export const getSystemStatus = () => fetchJson<SystemStatus>('/api/system/status', { silent: true })
 
-export const getTasks = () => fetchJson<RecordingTaskDto[]>('/api/tasks', { silent: true })
+export const getActiveTasks = () =>
+  fetchJson<{ items: RecordingTaskDto[]; historyTotal: number }>('/api/tasks/active', { silent: true })
+
+export const getTask = (id: string, signal: AbortSignal) =>
+  fetchJson<RecordingTaskDto>(`/api/tasks/${encodeURIComponent(id)}`, { silent: true, signal })
+
+export const getTaskHistory = (query: URLSearchParams, signal: AbortSignal) =>
+  fetchJson<{ items: RecordingTaskDto[]; total: number; page: number }>(`/api/tasks/history?${query}`, { silent: true, signal })
 
 export const getTaskRuntime = (signal: AbortSignal) =>
   fetchJson<RecordingTaskRuntimeSnapshot>('/api/tasks/runtime', { silent: true, cache: 'no-store', signal })

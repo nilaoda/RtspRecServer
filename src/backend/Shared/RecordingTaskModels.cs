@@ -139,6 +139,19 @@ public sealed record RecordingTaskDto
     public bool AutoRecOverride { get; init; }
 }
 
+public sealed record ActiveRecordingTasks
+{
+    public RecordingTaskDto[] Items { get; init; } = [];
+    public int HistoryTotal { get; init; }
+}
+
+public sealed record RecordingTaskHistoryPage
+{
+    public RecordingTaskDto[] Items { get; init; } = [];
+    public int Total { get; init; }
+    public int Page { get; init; }
+}
+
 public sealed record RecordingTaskStatusUpdate
 {
     public long TaskId { get; init; }
@@ -160,6 +173,7 @@ public sealed record DiskStatus
 
 public sealed record RecordingFileInfo
 {
+    public long? TaskId { get; init; }
     public string FileName { get; init; } = string.Empty;
     public string FilePath { get; init; } = string.Empty;
     public long FileSizeBytes { get; init; }
