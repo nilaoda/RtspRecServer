@@ -891,13 +891,14 @@ const TasksPage = () => {
                   </div>
                 </div>
               )}
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/20 px-4 py-2">
+              {linkedTaskId !== null && (
+                <div className="border-b px-4 py-2">
+                  <Button size="sm" variant="outline" onClick={() => resetFilters(activeTab)}>返回全部任务</Button>
+                </div>
+              )}
+              <div className={cn('flex flex-wrap items-center justify-between gap-2 border-b bg-muted/20 px-4 py-2',
+                !selectedCount && (pagedTasks.length ? 'lg:hidden' : 'hidden'))}>
                 <div className="flex items-center gap-3">
-                  {linkedTaskId !== null && (
-                    <Button size="sm" variant="outline" onClick={() => {
-                      resetFilters(activeTab)
-                    }}>返回全部任务</Button>
-                  )}
                   <label className="flex items-center gap-2 text-xs text-muted-foreground lg:hidden">
                     <input
                       type="checkbox"
@@ -911,65 +912,68 @@ const TasksPage = () => {
                     />
                     全选本页
                   </label>
-                  <span className="text-xs text-muted-foreground">
-                    已选 <span className="font-medium text-foreground">{selectedCount}</span> 项
-                  </span>
+                  {selectedCount > 0 && <span className="text-xs text-muted-foreground">已选 {selectedCount} 项</span>}
                 </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button type="button" variant="outline" size="sm" className="h-8" disabled={selectedLiveRecordingIds.length === 0 || extending}>
-                        <CalendarClock className="mr-1 h-3.5 w-3.5" />
-                        {extending ? '正在延长…' : '批量延长'}
+                {selectedCount > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {selectedLiveRecordingIds.length > 0 && (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button type="button" variant="outline" size="sm" className="h-8" disabled={extending}>
+                            <CalendarClock className="mr-1 h-3.5 w-3.5" />
+                            {extending ? '正在延长…' : '批量延长'}
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          <DropdownMenuLabel>选中的 {selectedLiveRecordingIds.length} 条直播录制</DropdownMenuLabel>
+                          {[5, 15, 30].map((minutes) => (
+                            <DropdownMenuItem key={minutes} onSelect={() => void onBulkExtend(minutes)}>延长 {minutes} 分钟</DropdownMenuItem>
+                          ))}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    )}
+                    {selectedRecordingIds.length > 0 && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-8"
+                        onClick={() => setBulkStopConfirmOpen(true)}
+                        title="仅停止正在录制的任务"
+                      >
+                        <StopCircle className="mr-1 h-3.5 w-3.5" />
+                        停止录制
                       </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      <DropdownMenuLabel>选中的 {selectedLiveRecordingIds.length} 条直播录制</DropdownMenuLabel>
-                      {[5, 15, 30].map((minutes) => (
-                        <DropdownMenuItem key={minutes} onSelect={() => void onBulkExtend(minutes)}>延长 {minutes} 分钟</DropdownMenuItem>
-                      ))}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-8"
-                    onClick={() => setBulkStopConfirmOpen(true)}
-                    disabled={selectedRecordingIds.length === 0}
-                    title="仅停止正在录制的任务"
-                  >
-                    <StopCircle className="mr-1 h-3.5 w-3.5" />
-                    停止录制
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-8"
-                    onClick={() => setBulkDeleteConfirmOpen(true)}
-                    disabled={selectedDeletableIds.length === 0}
-                    title="删除任务记录；等待中的任务会被取消，录像文件不会删除"
-                  >
-                    <Trash2 className="mr-1 h-3.5 w-3.5" />
-                    删除记录
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-8"
-                    onClick={clearSelection}
-                    disabled={selectedCount === 0}
-                  >
-                    取消选择
-                  </Button>
-                </div>
+                    )}
+                    {selectedDeletableIds.length > 0 && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-8"
+                        onClick={() => setBulkDeleteConfirmOpen(true)}
+                        title="删除任务记录；等待中的任务会被取消，录像文件不会删除"
+                      >
+                        <Trash2 className="mr-1 h-3.5 w-3.5" />
+                        删除记录
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-8"
+                      onClick={clearSelection}
+                    >
+                      取消选择
+                    </Button>
+                  </div>
+                )}
               </div>
               <div className="hidden rounded-md lg:block">
                 <ResizableTable tableId="tasks" columns={taskColumns}>
                   <TableHeader>
-                    <TableRow>
+                    <TableRow className="bg-card hover:bg-muted">
                         <TableHead>
                             <input
                                 type="checkbox"
@@ -990,7 +994,7 @@ const TasksPage = () => {
                         <ResizableTableHead columnId="duration">时长 / 进度</ResizableTableHead>
                         <ResizableTableHead columnId="size">写入速率 / 大小</ResizableTableHead>
                         <ResizableTableHead columnId="tsCheck">TS 检测</ResizableTableHead>
-                        <TableHead className="text-right">操作</TableHead>
+                        <TableHead className="sticky right-0 z-20 bg-inherit text-right shadow-[-1px_0_hsl(var(--border))]">操作</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -1022,7 +1026,7 @@ const TasksPage = () => {
                             const selected = selectedTaskIds.has(task.id)
 
                             return (
-                                <TableRow key={task.id} className={selected ? 'bg-primary/5' : undefined}>
+                                <TableRow key={task.id} className={cn('bg-card hover:bg-muted', selected && 'bg-accent')}>
                                     <TableCell>
                                         <input
                                             type="checkbox"
@@ -1163,7 +1167,7 @@ const TasksPage = () => {
                                             </Tooltip>
                                         </TooltipProvider>
                                     </TableCell>
-                                    <TableCell className="text-right">
+                                    <TableCell className="sticky right-0 z-10 bg-inherit text-right shadow-[-1px_0_hsl(var(--border))]">
                                         <div className="flex justify-end gap-1">
                                             {canEditEndTime && (
                                                 <TooltipProvider>
