@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { ChevronDown, ChevronLeft, ClipboardList, Copy, EllipsisVertical, FolderTree, Info, Loader2, Lock, LockOpen, RefreshCw, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -104,6 +104,8 @@ const RecordingsPage = () => {
   // 视图跟随浏览器历史条目，不保存文件选择、确认弹窗和路径。
   const view: RecordingView = location.state?.recordingView ?? defaultView
   const { filters, order, grouped, expanded } = view
+  const [searchDraft, setSearchDraft] = useState(filters.query)
+  const composingSearch = useRef(false)
   const updateView = (changes: Partial<RecordingView>, clearTarget = false) => {
     navigate({ search: clearTarget ? '' : location.search }, {
       replace: true, state: { ...location.state, recordingView: { ...view, ...changes } },
@@ -173,6 +175,9 @@ const RecordingsPage = () => {
     updateView({ filters: { ...filters, ...changes } }, true)
     setSelectedPaths(new Set())
   }
+  useEffect(() => {
+    if (!composingSearch.current) setSearchDraft(filters.query)
+  }, [filters.query])
 
   // 组头和折叠文件不参与全选、容量估算及删除确认，折叠时也清除已有选择。
   const selectable = useMemo(() => rows.filter((row): row is RecordingFileInfo =>
@@ -383,7 +388,19 @@ const RecordingsPage = () => {
           <div className="flex flex-wrap items-center gap-2">
             <Input
               type="search" aria-label="搜索录像文件名" placeholder="搜索文件名"
-              value={filters.query} onChange={event => updateFilters({ query: event.target.value })}
+              value={searchDraft}
+              onChange={event => {
+                const value = event.target.value
+                setSearchDraft(value)
+                if (!composingSearch.current) updateFilters({ query: value })
+              }}
+              onCompositionStart={() => { composingSearch.current = true }}
+              onCompositionEnd={event => {
+                composingSearch.current = false
+                const value = event.currentTarget.value
+                setSearchDraft(value)
+                updateFilters({ query: value })
+              }}
               className="h-9 w-full sm:w-52"
             />
             <select aria-label="录制日期筛选" className="h-9 rounded-md border bg-card px-2 text-sm"

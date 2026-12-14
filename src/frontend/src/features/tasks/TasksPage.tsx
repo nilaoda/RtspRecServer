@@ -325,6 +325,8 @@ const TasksPage = () => {
     if (timeline) params.delete('range')
     return taskFilters(params, new Date(filterTime))
   }, [searchParams, filterTime, timeline])
+  const [searchDraft, setSearchDraft] = useState(filters.query)
+  const composingSearch = useRef(false)
   const requestedPage = Number(searchParams.get('page'))
   const page = Number.isInteger(requestedPage) && requestedPage > 0 ? Math.min(requestedPage, 2147483647) : 1
   const isHistory = linkedTaskId === null && filters.tab === 'completed'
@@ -351,6 +353,9 @@ const TasksPage = () => {
     else next.delete(key)
     setSearchParams(next, { replace: true })
   }
+  useEffect(() => {
+    if (!composingSearch.current) setSearchDraft(filters.query)
+  }, [filters.query])
   const toggleView = () => {
     const next = new URLSearchParams(searchParams)
     next.delete('page')
@@ -880,7 +885,19 @@ const TasksPage = () => {
               {linkedTaskId === null && (
                 <div className="flex flex-wrap items-center gap-2 border-b p-2 sm:px-4 sm:py-3">
                   <Input type="search" className="h-9 min-w-32 flex-1 sm:max-w-sm" placeholder="搜索任务、频道或 ID"
-                    aria-label="搜索任务、频道或 ID" value={filters.query} onChange={event => updateFilter('q', event.target.value)} />
+                    aria-label="搜索任务、频道或 ID" value={searchDraft}
+                    onChange={event => {
+                      const value = event.target.value
+                      setSearchDraft(value)
+                      if (!composingSearch.current) updateFilter('q', value)
+                    }}
+                    onCompositionStart={() => { composingSearch.current = true }}
+                    onCompositionEnd={event => {
+                      composingSearch.current = false
+                      const value = event.currentTarget.value
+                      setSearchDraft(value)
+                      updateFilter('q', value)
+                    }} />
                   <Button size="sm" variant={filterCount ? 'secondary' : 'outline'} className="sm:hidden"
                     aria-expanded={showFilters} onClick={() => setShowFilters(!showFilters)}>
                     筛选{filterCount > 0 && ` (${filterCount})`}
