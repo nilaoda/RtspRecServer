@@ -307,7 +307,7 @@ public sealed class ChannelProbeService
                 cancellationToken: timeout.Token,
                 output: Stream.Null);
 
-            return MapResult(channel.Id, recording, checkedAt, startedAt.Elapsed);
+            return MapResult(channel.Id, recording, checkedAt, startedAt.Elapsed, isHls);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -403,15 +403,26 @@ public sealed class ChannelProbeService
         int channelId,
         RecordingResult recording,
         DateTimeOffset checkedAt,
-        TimeSpan elapsed)
+        TimeSpan elapsed,
+        bool isHls)
     {
         var tsCheck = recording.TsCheck;
         var accessible = recording.BytesWritten > 0 && tsCheck is { PacketCount: > 0 };
-        var bitrate = tsCheck?.BitrateKbps is > 0
-            ? tsCheck.BitrateKbps
-            : accessible && elapsed.TotalSeconds > 0
-                ? recording.BytesWritten * 8 / elapsed.TotalSeconds / 1000
-                : (double?)null;
+        double? bitrate;
+        if (isHls)
+        {
+            bitrate = recording.PcrElapsedSeconds is > 0
+                ? recording.BytesWritten * 8 / recording.PcrElapsedSeconds.Value / 1000
+                : null;
+        }
+        else
+        {
+            bitrate = tsCheck?.BitrateKbps is > 0
+                ? tsCheck.BitrateKbps
+                : accessible && elapsed.TotalSeconds > 0
+                    ? recording.BytesWritten * 8 / elapsed.TotalSeconds / 1000
+                    : null;
+        }
 
         return new ChannelProbeResult
         {
