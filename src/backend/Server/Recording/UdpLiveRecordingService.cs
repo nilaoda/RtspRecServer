@@ -1,5 +1,7 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Net.Sockets;
 using System.Net;
 using System.Threading.Channels;
@@ -13,7 +15,8 @@ internal sealed record DirectUdpSource(
     bool IsRtp,
     IPAddress GroupAddress,
     int Port,
-    IPAddress? LocalAddress);
+    IPAddress? LocalAddress,
+    int? FecPort = null);
 
 internal static class DirectUdpSourceParser
 {
@@ -95,6 +98,7 @@ internal static class DirectUdpSourceParser
         }
 
         IPAddress? localAddress = null;
+        int? fecPort = null;
         foreach (var part in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
         {
             var equalsIndex = part.IndexOf('=');
@@ -104,6 +108,19 @@ internal static class DirectUdpSourceParser
             }
 
             var key = Uri.UnescapeDataString(part[..equalsIndex]).Trim();
+            if (key.Equals("fec", StringComparison.OrdinalIgnoreCase))
+            {
+                // 无效或非 RTP 源的 fec 参数静默忽略，由服务记录是否成功启用。
+                if (isRtp &&
+                    int.TryParse(Uri.UnescapeDataString(part[(equalsIndex + 1)..]).Trim(),
+                        NumberStyles.None, CultureInfo.InvariantCulture, out var parsedFecPort) &&
+                    parsedFecPort is >= 1 and <= 65535)
+                {
+                    fecPort = parsedFecPort;
+                }
+                continue;
+            }
+
             if (!key.Equals("localaddr", StringComparison.OrdinalIgnoreCase) &&
                 !key.Equals("localaddress", StringComparison.OrdinalIgnoreCase))
             {
@@ -121,7 +138,7 @@ internal static class DirectUdpSourceParser
             localAddress = parsed.Equals(IPAddress.Any) ? null : parsed;
         }
 
-        source = new DirectUdpSource(isRtp, groupAddress, port, localAddress);
+        source = new DirectUdpSource(isRtp, groupAddress, port, localAddress, fecPort);
         return true;
     }
 }
@@ -198,6 +215,12 @@ public sealed class UdpLiveRecordingService : IRecordingService
             }
 
             var groupAddress = UdpEndpointReceiver.IsMulticast(source.GroupAddress) ? source.GroupAddress : null;
+            var fecPort = source.IsRtp && groupAddress is not null ? source.FecPort : null;
+            if (source.FecPort is { } ignoredFecPort && fecPort is null)
+            {
+                Log.Information("RTP FEC 需要组播 RTP 源，忽略 fec 参数 {FecPort}，继续普通录制: {Url}", ignoredFecPort, task.Url);
+            }
+
             await using var ownedFile = output is null
                 ? new FileStream(
                     outputPath,
@@ -233,10 +256,16 @@ public sealed class UdpLiveRecordingService : IRecordingService
                     groupAddress,
                     source.LocalAddress,
                     source.Port);
-                using var rtpReorder = source.IsRtp ? new RtpReorderBuffer() : null;
+                using var rtpFec = fecPort is { } configuredFecPort
+                    ? new RtpFecDecoder(configuredFecPort, task.Url)
+                    : null;
+                using var rtpReorder = source.IsRtp ? new RtpReorderBuffer(fec: rtpFec) : null;
                 using var idleCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 using var stopReceiving = cancellationToken.UnsafeRegister(
                     static state => ((UdpSubscription)state!).StopReceiving(), subscription);
+                await using var fecLease = CreateFecLease(rtpFec, fecPort, groupAddress, source, task.Url, cancellationToken);
+                var fecWaitStarted = Stopwatch.GetTimestamp();
+                var fecMissingLogged = false;
                 uint? lastSsrc = null;
                 IPAddress? lastSourceAddress = null;
                 var idleTimedOut = false;
@@ -261,8 +290,24 @@ public sealed class UdpLiveRecordingService : IRecordingService
                     }
                 }
 
+                async Task DrainFecAsync()
+                {
+                    while (rtpReorder is not null && fecLease is not null && fecLease.TryRead(out var fecDatagram))
+                    {
+                        using (fecDatagram)
+                        {
+                            if (rtpFec is not null && RtpFecPacket.IsFecPacket(fecDatagram.Payload.Span))
+                            {
+                                await WriteReorderedAsync(rtpReorder.ProcessFecPacket(
+                                    fecDatagram.Payload.Span, fecDatagram.ReceivedTimestamp));
+                            }
+                        }
+                    }
+                }
+
                 async Task FlushReorderedAsync()
                 {
+                    await DrainFecAsync();
                     if (rtpReorder is null)
                     {
                         return;
@@ -284,6 +329,8 @@ public sealed class UdpLiveRecordingService : IRecordingService
                         subscription.StopReceiving();
                         draining = true;
                     }
+
+                    await DrainFecAsync();
 
                     UdpDatagram datagram;
                     try
@@ -322,6 +369,7 @@ public sealed class UdpLiveRecordingService : IRecordingService
                     }
                     catch (OperationCanceledException) when (!idleCts.IsCancellationRequested && rtpReorder is not null)
                     {
+                        await DrainFecAsync();
                         await WriteReorderedAsync(rtpReorder.ReleaseDue(Stopwatch.GetTimestamp()));
                         continue;
                     }
@@ -350,6 +398,28 @@ public sealed class UdpLiveRecordingService : IRecordingService
                     using (datagram)
                     {
                         var datagramSpan = datagram.Payload.Span;
+                        if (rtpFec is not null && !fecMissingLogged && rtpFec.FecPacketsReceived == 0 &&
+                            Stopwatch.GetElapsedTime(fecWaitStarted, datagram.ReceivedTimestamp) >= TimeSpan.FromSeconds(5))
+                        {
+                            fecMissingLogged = true;
+                            if (fecLease is not null || fecPort == source.Port)
+                            {
+                                Log.Information(
+                                    "RTP FEC 端口已加入但 5 秒内未收到有效 FEC 包，可能该源未启用 FEC: FEC 端口 {FecPort}: {Url}",
+                                    fecPort, task.Url);
+                            }
+                        }
+
+                        if (rtpFec is not null && RtpFecPacket.IsFecPacket(datagramSpan))
+                        {
+                            invalidDataSince = null;
+                            if (rtpReorder is not null)
+                            {
+                                await WriteReorderedAsync(rtpReorder.ProcessFecPacket(datagramSpan, datagram.ReceivedTimestamp));
+                            }
+                            continue;
+                        }
+
                         if (!TryResolveTsPayload(
                                 datagramSpan,
                                 source.IsRtp,
@@ -485,6 +555,165 @@ public sealed class UdpLiveRecordingService : IRecordingService
         {
             Log.Error(ex, "UDP 直播录制失败: {Url}", task.Url);
             return Finish(false, ex.Message, bytesWritten);
+        }
+    }
+
+    private FecLease? CreateFecLease(
+        RtpFecDecoder? rtpFec,
+        int? fecPort,
+        IPAddress? groupAddress,
+        DirectUdpSource source,
+        string url,
+        CancellationToken cancellationToken)
+    {
+        if (rtpFec is null || fecPort is not { } activeFecPort)
+        {
+            return null;
+        }
+
+        if (activeFecPort == source.Port)
+        {
+            Log.Information("RTP FEC 使用媒体端口混合模式: 端口 {Port}: {Url}", source.Port, url);
+            return null;
+        }
+
+        try
+        {
+            var lease = FecLease.Start(
+                _receiverHub, groupAddress!, source.LocalAddress, activeFecPort, cancellationToken);
+            Log.Information(
+                "RTP FEC 已启用独立端口接收: 组播组 {Group}，媒体端口 {Port}，FEC 端口 {FecPort}: {Url}",
+                groupAddress, source.Port, activeFecPort, url);
+            return lease;
+        }
+        catch (Exception ex)
+        {
+            Log.Information(
+                "RTP FEC 端口 {FecPort} 不可用，跳过独立 FEC 端口并继续普通录制: {Error}: {Url}",
+                activeFecPort, ex.Message, url);
+            return null;
+        }
+    }
+
+    private sealed class FecLease : IAsyncDisposable
+    {
+        private readonly UdpSubscription _subscription;
+        private readonly Channel<UdpDatagram> _channel;
+        private readonly CancellationTokenSource _cancellation;
+        private readonly Task _pump;
+        private int _disposed;
+
+        private FecLease(
+            UdpSubscription subscription,
+            Channel<UdpDatagram> channel,
+            CancellationTokenSource cancellation,
+            Task pump)
+        {
+            _subscription = subscription;
+            _channel = channel;
+            _cancellation = cancellation;
+            _pump = pump;
+        }
+
+        public static FecLease Start(
+            UdpReceiveHub hub,
+            IPAddress groupAddress,
+            IPAddress? localAddress,
+            int fecPort,
+            CancellationToken cancellationToken)
+        {
+            UdpSubscription? subscription = null;
+            CancellationTokenSource? cancellation = null;
+            try
+            {
+                subscription = hub.Subscribe(groupAddress, localAddress, fecPort);
+                var channel = Channel.CreateBounded<UdpDatagram>(new BoundedChannelOptions(4096)
+                {
+                    SingleReader = true,
+                    SingleWriter = true,
+                    AllowSynchronousContinuations = false
+                });
+                cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                var pump = PumpAsync(subscription, channel.Writer, cancellation.Token);
+                return new FecLease(subscription, channel, cancellation, pump);
+            }
+            catch
+            {
+                cancellation?.Dispose();
+                if (subscription is not null)
+                {
+                    subscription.StopReceiving();
+                    while (subscription.TryRead(out var pending))
+                    {
+                        pending.Dispose();
+                    }
+                }
+
+                throw;
+            }
+        }
+
+        public bool TryRead([NotNullWhen(true)] out UdpDatagram? datagram) =>
+            _channel.Reader.TryRead(out datagram);
+
+        public async ValueTask DisposeAsync()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            {
+                return;
+            }
+
+            await _cancellation.CancelAsync();
+            try
+            {
+                await _pump;
+            }
+            catch (Exception)
+            {
+            }
+
+            await _subscription.DisposeAsync();
+            while (_channel.Reader.TryRead(out var pending))
+            {
+                pending.Dispose();
+            }
+
+            _cancellation.Dispose();
+        }
+
+        private static async Task PumpAsync(
+            UdpSubscription source, ChannelWriter<UdpDatagram> target, CancellationToken cancellationToken)
+        {
+            try
+            {
+                while (!cancellationToken.IsCancellationRequested)
+                {
+                    var datagram = await source.ReadAsync(cancellationToken);
+                    try
+                    {
+                        await target.WriteAsync(datagram, cancellationToken);
+                    }
+                    catch
+                    {
+                        datagram.Dispose();
+                        throw;
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (ChannelClosedException)
+            {
+            }
+            catch (Exception ex)
+            {
+                Log.Debug(ex, "RTP FEC 接收通道已停止");
+            }
+            finally
+            {
+                target.TryComplete();
+            }
         }
     }
 

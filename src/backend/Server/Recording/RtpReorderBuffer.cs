@@ -11,11 +11,17 @@ internal readonly record struct BufferedRtpPacket(
 internal sealed class RtpReorderBuffer : IDisposable
 {
     private static readonly TimeSpan DefaultDelay = TimeSpan.FromMilliseconds(80);
+    private static readonly TimeSpan FecDefaultDelay = TimeSpan.FromSeconds(1);
     private const int DefaultMaxPackets = 512;
+    private const int FecHistoryCapacity = 1024;
 
     private readonly TimeSpan _delay;
     private readonly int _maxPackets;
+    private readonly RtpFecDecoder? _fec;
     private readonly SortedDictionary<long, BufferedRtpPacket> _packets = new();
+    // FEC 需要已按顺序写出的近期 RTP 包参与同组解码；保留数量覆盖重排窗口和 FEC 组跨度。
+    private readonly Dictionary<long, BufferedRtpPacket> _history = new();
+    private readonly Queue<long> _historyOrder = new();
     private long _referenceSequence;
     private long _nextSequence;
     private long _startupTimestamp;
@@ -25,16 +31,20 @@ internal sealed class RtpReorderBuffer : IDisposable
 
     public long MissingSequences { get; private set; }
     public long OldPackets { get; private set; }
+    public long? BaseSequence => _initialized ? _nextSequence : null;
+    public long? ReferenceSequence => _initialized ? _referenceSequence : null;
 
-    public RtpReorderBuffer(TimeSpan? delay = null, int maxPackets = DefaultMaxPackets)
+    public RtpReorderBuffer(TimeSpan? delay = null, int maxPackets = DefaultMaxPackets, RtpFecDecoder? fec = null)
     {
-        _delay = delay ?? DefaultDelay;
+        _delay = delay ?? (fec is null ? DefaultDelay : FecDefaultDelay);
         _maxPackets = Math.Max(1, maxPackets);
+        _fec = fec;
     }
 
     public bool TryReleaseInOrder(ushort sequence)
     {
-        if (_disposed || !_hasReleased || _packets.Count != 0 || sequence != unchecked((ushort)_nextSequence))
+        if (_disposed || _fec is not null || !_hasReleased || _packets.Count != 0 ||
+            sequence != unchecked((ushort)_nextSequence))
         {
             return false;
         }
@@ -62,6 +72,10 @@ internal sealed class RtpReorderBuffer : IDisposable
 
         datagram.Retain();
         _packets.Add(extendedSequence, new BufferedRtpPacket(extendedSequence, datagram, payload));
+        if (_fec is not null)
+        {
+            AddHistory(extendedSequence, datagram);
+        }
 
         if (!_initialized)
         {
@@ -80,6 +94,18 @@ internal sealed class RtpReorderBuffer : IDisposable
         }
 
         return ReleaseDue(datagram.ReceivedTimestamp);
+    }
+
+    // FEC 包到达后可能补齐恢复所需冗余，立即尝试消化当前未补齐的序列。
+    public IReadOnlyList<BufferedRtpPacket> ProcessFecPacket(ReadOnlySpan<byte> packet, long timestamp)
+    {
+        if (_disposed || _fec is null)
+        {
+            return [];
+        }
+
+        _fec.ProcessPacket(packet, ReferenceSequence, BaseSequence);
+        return ReleaseDue(timestamp);
     }
 
     public TimeSpan? GetReleaseDelay(long timestamp)
@@ -104,6 +130,17 @@ internal sealed class RtpReorderBuffer : IDisposable
         List<BufferedRtpPacket>? ready = null;
         while (_packets.Count > 0)
         {
+            if (_fec is not null && _hasReleased)
+            {
+                while (_packets.Count > 0 && _packets.First().Value.Sequence > _nextSequence)
+                {
+                    if (!TryRecoverSequence(_nextSequence, timestamp))
+                    {
+                        break;
+                    }
+                }
+            }
+
             var first = _packets.First();
             var packet = first.Value;
             var due = force ||
@@ -123,10 +160,46 @@ internal sealed class RtpReorderBuffer : IDisposable
 
             _nextSequence = packet.Sequence + 1;
             _hasReleased = true;
+            _fec?.ReleaseExpired(_nextSequence);
             (ready ??= []).Add(packet);
         }
 
         return ready ?? [];
+    }
+
+    private bool TryRecoverSequence(long sequence, long timestamp)
+    {
+        if (_fec is null || !_fec.TryRecover(sequence, GetHistoryPacket, out var payload))
+        {
+            return false;
+        }
+
+        var datagram = new UdpDatagram(payload, timestamp);
+        _packets.Add(sequence, new BufferedRtpPacket(sequence, datagram, datagram.Payload));
+        return true;
+    }
+
+    private ReadOnlyMemory<byte>? GetHistoryPacket(long sequence) =>
+        _history.TryGetValue(sequence, out var buffered) ? buffered.Datagram.Payload : null;
+
+    private void AddHistory(long sequence, UdpDatagram datagram)
+    {
+        if (_history.ContainsKey(sequence))
+        {
+            return;
+        }
+
+        datagram.Retain();
+        _history[sequence] = new BufferedRtpPacket(sequence, datagram, datagram.Payload);
+        _historyOrder.Enqueue(sequence);
+        while (_history.Count > FecHistoryCapacity)
+        {
+            var oldest = _historyOrder.Dequeue();
+            if (_history.Remove(oldest, out var removed))
+            {
+                removed.Dispose();
+            }
+        }
     }
 
     private TimeSpan DelayRemaining(BufferedRtpPacket packet, long timestamp) =>
@@ -165,7 +238,15 @@ internal sealed class RtpReorderBuffer : IDisposable
             packet.Dispose();
         }
 
+        foreach (var packet in _history.Values)
+        {
+            packet.Dispose();
+        }
+
         _packets.Clear();
+        _history.Clear();
+        _historyOrder.Clear();
+        _fec?.Reset();
         MissingSequences = 0;
         OldPackets = 0;
         _referenceSequence = 0;
@@ -187,6 +268,13 @@ internal sealed class RtpReorderBuffer : IDisposable
             packet.Dispose();
         }
 
+        foreach (var packet in _history.Values)
+        {
+            packet.Dispose();
+        }
+
         _packets.Clear();
+        _history.Clear();
+        _historyOrder.Clear();
     }
 }

@@ -31,6 +31,21 @@ public class UdpLiveRecordingServiceTests
     }
 
     [Theory]
+    [InlineData("rtp://239.1.1.1:8000?fec=8002", 8002)]
+    [InlineData("rtp://239.1.1.1:8000?localaddr=192.0.2.10&fec=8002", 8002)]
+    [InlineData("rtp://239.1.1.1:8000?fec=0", null)]
+    [InlineData("rtp://239.1.1.1:8000?fec=abc", null)]
+    [InlineData("rtp://239.1.1.1:8000?fec=%ZZ", null)]
+    [InlineData("rtp://239.1.1.1:8000?fec=70000", null)]
+    [InlineData("udp://239.1.1.1:9000?fec=8002", null)]
+    public void TryParse_ReadsOptionalFecPortAndIgnoresUnusableValues(string url, int? expectedFecPort)
+    {
+        Assert.True(DirectUdpSourceParser.TryParse(url, out var source, out var error), error);
+        Assert.NotNull(source);
+        Assert.Equal(expectedFecPort, source!.FecPort);
+    }
+
+    [Theory]
     [InlineData("http://example.com/live.m3u8")]
     [InlineData("rtsp://example.com/live")]
     [InlineData("rtp://239.1.1.1")]

@@ -22,7 +22,7 @@
 - **M3U 导入**：支持拖入 `.m3u` / `.m3u8` 播放列表，本地解析后选择频道批量导入。
 - **Web 管理界面**：响应式布局，桌面和手机均可使用；默认跟随系统主题，可切换浅色/深色模式，可添加到主屏幕。
 - **多实例标识**：可自定义站点名称（默认 `RTSP Hub`），用于区分同一局域网内的直播、录播等多个部署；侧边栏、手机顶部栏和浏览器标题同步显示。
-- **协议支持**：回放录制支持 MP2T/TCP 和 MP2T/RTP/TCP；直播源支持 udpxy HTTP、`rtp://` RTP、`udp://` 裸 MPEG-TS 和简单 HLS（单视频单音频 TS 分片）；RTP 支持短窗口乱序恢复和去重，同网卡、同端口频道共享 UDP 接收。
+- **协议支持**：回放录制支持 MP2T/TCP 和 MP2T/RTP/TCP；直播源支持 udpxy HTTP、`rtp://` RTP（支持 `?fec=端口号` 的 Reed-Solomon FEC 纠错）、`udp://` 裸 MPEG-TS 和简单 HLS（单视频单音频 TS 分片）；RTP 支持短窗口乱序恢复和去重，同网卡、同端口频道共享 UDP 接收。
 - **频道播放**：从频道列表复制播放链接、下载 M3U 或调用外部播放器。支持将 RTP、UDP、HTTP(S) MPEG-TS 和 IPTV RTSP 实时转发为 HTTP MPEG-TS，同频道的播放器共享上游连接。
 - **EPG 电子节目表**：支持配置 XMLTV 节目表源和自动刷新间隔（默认每日一次）；按分类/频道浏览，支持节目搜索和当前节目进度。已播节目可选择 HLS、RTSP 等频道尝试回看录制，明确的 RTP、UDP 和 udpxy 直播源不在回看列表中；录制失败时可在任务列表查看原因。未来节目可一键预约，从节目表创建任务时默认前后各留 20 分钟冗余，可手动调整。
 - **自动录制**：按 EPG 节目标题/副标题关键词自动创建任务；一个 EPG 频道可绑定多个录制源（例如 4K 和高清同时录），支持前后余量、节目表变化自动跟随；手动修改任务时间后不再跟随，可随时恢复。
@@ -121,7 +121,7 @@
 
 ### 2. 频道列表 (`channels.json`)
 
-在这里添加 RTSP 回放地址或直播地址。直播地址可以是 udpxy 的 `http://.../rtp/组播地址:端口`、`http://.../udp/组播地址:端口`，也可以直接使用 `rtp://239.1.1.1:8000` 或 `udp://@239.1.1.1:8000`。非 udpxy 的 HTTP(S) 地址按简单 HLS 处理；填写 HLS 主播放列表/媒体播放列表地址后，程序会按任务起止时间自动拼接 `starttime`/`endtime` 进行时移回放，也可以直接使用带时间参数的地址。多网卡环境可在直接组播地址后追加 `?localaddr=本机地址` 指定接收网卡。
+在这里添加 RTSP 回放地址或直播地址。直播地址可以是 udpxy 的 `http://.../rtp/组播地址:端口`、`http://.../udp/组播地址:端口`，也可以直接使用 `rtp://239.1.1.1:8000` 或 `udp://@239.1.1.1:8000`。非 udpxy 的 HTTP(S) 地址按简单 HLS 处理；填写 HLS 主播放列表/媒体播放列表地址后，程序会按任务起止时间自动拼接 `starttime`/`endtime` 进行时移回放，也可以直接使用带时间参数的地址。多网卡环境可在直接组播地址后追加 `?localaddr=本机地址` 指定接收网卡；`rtp://` 组播地址可追加 `fec=端口号` 开启同组播地址独立 FEC 端口的 RTP FEC 纠错（无效或不可用时忽略并继续普通录制），HTTP 代理地址中的 `fec` 参数会原样转交上游代理处理。
 
 ```json
 [
@@ -153,3 +153,5 @@ RTSP 默认使用回放录制。「优先直接录制 RTSP 直播」和「允许
 部分 TS 检测能力适配自同作者的 [TSCutter.GUI](https://github.com/nilaoda/TSCutter.GUI)。
 
 组播绑定和 RTP 顺序收流的设计参考了 [msd_lite](https://github.com/rozhuk-im/msd_lite) 和 [rtp2httpd](https://github.com/stackia/rtp2httpd)。Linux 按组播地址绑定和批量读取的设计参考了 [TVHeadend](https://github.com/tvheadend/tvheadend)。本项目使用 C# 独立实现。
+
+RTP FEC 纠错（`rtp://...?fec=端口号`）参考了 [rtp2httpd](https://github.com/stackia/rtp2httpd) 的 `rtp_fec.c` 和 `rs_fec.c` 实现，包括其从抓包逆向得到的 `k=100, m=5` 生成矩阵；本项目使用 C# 重写，并结合预展开查表、Span 及 x86 AVX2/SSSE3、ARM64 AdvSimd 向量指令优化恢复路径。
