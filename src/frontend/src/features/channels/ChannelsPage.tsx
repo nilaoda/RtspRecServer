@@ -86,7 +86,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 
 const PROBE_CONCURRENCY_KEY = 'rtsp_probe_concurrency'
 const PROBE_RETRIES_KEY = 'rtsp_probe_retries'
@@ -135,7 +143,33 @@ const hasChannelChanges = (channel: ChannelConfig, draft?: ChannelDraft) => !!dr
 const canPlayChannel = (channel: ChannelConfig) => /^(rtsp|rtp|udp|https?):\/\//i.test(channel.url.trim())
 const channelPlayPath = (id: number) => `/api/channels/${id}/play.ts`
 
-const exportChannelPlaylist = async (channels: readonly ChannelConfig[], fileName: string, useAuth: boolean) => {
+type M3uExportMode = 'proxy' | 'original'
+
+const exportChannelPlaylist = async (
+  channels: readonly ChannelConfig[],
+  fileName: string,
+  useAuth: boolean,
+  mode: M3uExportMode,
+) => {
+  if (mode === 'original') {
+    const entries = new Map<number, { name: string; group?: string | null; url: string }>()
+    for (const channel of channels) {
+      const url = channel.url.trim()
+      if (!url || entries.has(channel.id)) continue
+      entries.set(channel.id, { name: channel.name, group: channel.group, url })
+    }
+
+    if (entries.size === 0) {
+      toast.error('没有可导出的频道')
+      return
+    }
+
+    downloadM3u(fileName, [...entries.values()])
+    const omitted = channels.length - entries.size
+    toast.success(`已导出 ${entries.size} 个频道（原始地址）${omitted > 0 ? `，跳过 ${omitted} 个不可导出的条目` : ''}`)
+    return
+  }
+
   const entries = new Map<number, { name: string; group?: string | null; url: string }>()
   for (const channel of channels) {
     if (!canPlayChannel(channel) || entries.has(channel.id)) continue
@@ -152,7 +186,7 @@ const exportChannelPlaylist = async (channels: readonly ChannelConfig[], fileNam
   if (urls.length !== playlist.length) return
   downloadM3u(fileName, playlist.map((entry, index) => ({ ...entry, url: urls[index] })))
   const omitted = channels.length - entries.size
-  toast.success(`已导出 ${entries.size} 个频道${omitted > 0 ? `，跳过 ${omitted} 个不可导出的条目` : ''}`)
+  toast.success(`已导出 ${entries.size} 个频道（代理地址）${omitted > 0 ? `，跳过 ${omitted} 个不可导出的条目` : ''}`)
 }
 
 const trackLabels = (tracks: ChannelProbeResult['videoTracks']) => {
@@ -528,12 +562,12 @@ const ChannelsPage = () => {
   }
 
   const probeChannels = (targets: ChannelConfig[]) => void runProbe(savedChannels(targets).map(channel => channel.id))
-  const exportChannels = (targets: readonly ChannelConfig[], fileName: string) =>
-    void exportChannelPlaylist(targets, fileName, appConfig?.useAuth !== false)
+  const exportChannels = (targets: readonly ChannelConfig[], fileName: string, mode: M3uExportMode) =>
+    void exportChannelPlaylist(targets, fileName, appConfig?.useAuth !== false, mode)
 
-  const exportFiltered = () => {
+  const exportFiltered = (mode: M3uExportMode) => {
     const saved = savedChannels(filteredChannels)
-    if (saved.length) exportChannels(saved, '筛选频道')
+    if (saved.length) exportChannels(saved, '筛选频道', mode)
   }
 
   const assignGroupToChannels = useCallback(async (ids: number[], group: string | null, oldGroup?: string) => {
@@ -1013,21 +1047,39 @@ const ChannelsPage = () => {
                         </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
-                        <DropdownMenuItem disabled={channels.length === 0} onSelect={() => exportChannels(channels, '全部频道')}>
-                            <FileDown className="mr-2 h-4 w-4" />
-                            导出全部频道
-                        </DropdownMenuItem>
-                        {hasFilters && (
-                            <DropdownMenuItem disabled={filteredChannels.length === 0} onSelect={exportFiltered}>
+                        <DropdownMenuSub>
+                            <DropdownMenuSubTrigger disabled={channels.length === 0}>
                                 <FileDown className="mr-2 h-4 w-4" />
-                                导出当前筛选
-                            </DropdownMenuItem>
+                                导出全部频道
+                            </DropdownMenuSubTrigger>
+                            <DropdownMenuSubContent>
+                                <DropdownMenuItem onSelect={() => exportChannels(channels, '全部频道', 'proxy')}>代理播放地址</DropdownMenuItem>
+                                <DropdownMenuItem onSelect={() => exportChannels(channels, '全部频道', 'original')}>原始频道地址</DropdownMenuItem>
+                            </DropdownMenuSubContent>
+                        </DropdownMenuSub>
+                        {hasFilters && (
+                            <DropdownMenuSub>
+                                <DropdownMenuSubTrigger disabled={filteredChannels.length === 0}>
+                                    <FileDown className="mr-2 h-4 w-4" />
+                                    导出当前筛选
+                                </DropdownMenuSubTrigger>
+                                <DropdownMenuSubContent>
+                                    <DropdownMenuItem onSelect={() => exportFiltered('proxy')}>代理播放地址</DropdownMenuItem>
+                                    <DropdownMenuItem onSelect={() => exportFiltered('original')}>原始频道地址</DropdownMenuItem>
+                                </DropdownMenuSubContent>
+                            </DropdownMenuSub>
                         )}
                         {selectedCount > 0 && (
-                            <DropdownMenuItem onSelect={() => exportChannels(selectedChannels, '选中频道')}>
-                                <FileDown className="mr-2 h-4 w-4" />
-                                导出选中频道
-                            </DropdownMenuItem>
+                            <DropdownMenuSub>
+                                <DropdownMenuSubTrigger>
+                                    <FileDown className="mr-2 h-4 w-4" />
+                                    导出选中频道
+                                </DropdownMenuSubTrigger>
+                                <DropdownMenuSubContent>
+                                    <DropdownMenuItem onSelect={() => exportChannels(selectedChannels, '选中频道', 'proxy')}>代理播放地址</DropdownMenuItem>
+                                    <DropdownMenuItem onSelect={() => exportChannels(selectedChannels, '选中频道', 'original')}>原始频道地址</DropdownMenuItem>
+                                </DropdownMenuSubContent>
+                            </DropdownMenuSub>
                         )}
                         <DropdownMenuItem disabled={scanning} onSelect={openGroupManager}>
                             <Tags className="mr-2 h-4 w-4" />
@@ -1053,14 +1105,30 @@ const ChannelsPage = () => {
                         </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
-                        <DropdownMenuItem onSelect={() => exportChannels(channels, '全部频道')}>全部频道</DropdownMenuItem>
+                        <DropdownMenuSub>
+                            <DropdownMenuSubTrigger disabled={channels.length === 0}>全部频道</DropdownMenuSubTrigger>
+                            <DropdownMenuSubContent>
+                                <DropdownMenuItem onSelect={() => exportChannels(channels, '全部频道', 'proxy')}>代理播放地址</DropdownMenuItem>
+                                <DropdownMenuItem onSelect={() => exportChannels(channels, '全部频道', 'original')}>原始频道地址</DropdownMenuItem>
+                            </DropdownMenuSubContent>
+                        </DropdownMenuSub>
                         {hasFilters && (
-                            <DropdownMenuItem disabled={filteredChannels.length === 0} onSelect={exportFiltered}>
-                                当前筛选
-                            </DropdownMenuItem>
+                            <DropdownMenuSub>
+                                <DropdownMenuSubTrigger disabled={filteredChannels.length === 0}>当前筛选</DropdownMenuSubTrigger>
+                                <DropdownMenuSubContent>
+                                    <DropdownMenuItem onSelect={() => exportFiltered('proxy')}>代理播放地址</DropdownMenuItem>
+                                    <DropdownMenuItem onSelect={() => exportFiltered('original')}>原始频道地址</DropdownMenuItem>
+                                </DropdownMenuSubContent>
+                            </DropdownMenuSub>
                         )}
                         {selectedCount > 0 && (
-                            <DropdownMenuItem onSelect={() => exportChannels(selectedChannels, '选中频道')}>选中频道</DropdownMenuItem>
+                            <DropdownMenuSub>
+                                <DropdownMenuSubTrigger>选中频道</DropdownMenuSubTrigger>
+                                <DropdownMenuSubContent>
+                                    <DropdownMenuItem onSelect={() => exportChannels(selectedChannels, '选中频道', 'proxy')}>代理播放地址</DropdownMenuItem>
+                                    <DropdownMenuItem onSelect={() => exportChannels(selectedChannels, '选中频道', 'original')}>原始频道地址</DropdownMenuItem>
+                                </DropdownMenuSubContent>
+                            </DropdownMenuSub>
                         )}
                     </DropdownMenuContent>
                 </DropdownMenu>
