@@ -110,7 +110,7 @@
 
 `siteName` 会显示在侧边栏、手机顶部栏和浏览器标题中；同一局域网部署多个实例时，可分别设置为「直播服务」「录制中心」等。留空时回退为 `RTSP Hub`。
 
-`timeZone` 使用 IANA 名称（如 `Asia/Shanghai`），用于文件名和定时规则窗口；请与使用地区/浏览器时区保持一致。
+`timeZone` 使用 IANA 名称（如 `Asia/Shanghai`），用于文件名、定时规则窗口和 EPG 自动刷新时间；请与使用地区/浏览器时区保持一致。
 
 `huaweiTimeOffsetHours` 和 `zteTimeOffsetHours` 用于 HLS/RTSP 回放 URL 的时间参数，单位为小时，默认分别为 `+8` 和 `0`（UTC）。路径含 `/PLTV/` 或 `/TVOD/` 的源按华为处理，其余 HLS/RTSP 源按中兴处理。该偏移不影响直播任务、任务调度或录像文件名。
 

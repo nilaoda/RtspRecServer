@@ -46,12 +46,12 @@ namespace RtspRecServer.Server.Services.Epg
                 try
                 {
                     // 分段等待到下次更新时间：期间修改更新时间可在约 1 分钟内生效，无需重启
-                    var nextUpdate = GetNextUpdateTime(DateTime.Now);
+                    var nextUpdate = GetNextUpdateTime(DateTimeOffset.UtcNow);
                     _logger.LogInformation("下次EPG数据自动更新时间: {NextUpdate:yyyy-MM-dd HH:mm:ss}", nextUpdate);
 
                     while (!stoppingToken.IsCancellationRequested)
                     {
-                        var remaining = nextUpdate - DateTime.Now;
+                        var remaining = nextUpdate - DateTimeOffset.UtcNow;
                         if (remaining <= TimeSpan.Zero)
                         {
                             break;
@@ -60,12 +60,12 @@ namespace RtspRecServer.Server.Services.Epg
                         var chunk = remaining > TimeSpan.FromMinutes(1) ? TimeSpan.FromMinutes(1) : remaining;
                         await Task.Delay(chunk, stoppingToken);
 
-                        if (DateTime.Now >= nextUpdate)
+                        if (DateTimeOffset.UtcNow >= nextUpdate)
                         {
                             break;
                         }
 
-                        var refreshed = GetNextUpdateTime(DateTime.Now);
+                        var refreshed = GetNextUpdateTime(DateTimeOffset.UtcNow);
                         if (refreshed != nextUpdate)
                         {
                             nextUpdate = refreshed;
@@ -105,13 +105,13 @@ namespace RtspRecServer.Server.Services.Epg
             _logger.LogInformation("EPG更新后台服务停止");
         }
 
-        private DateTime GetNextUpdateTime(DateTime now)
+        private DateTimeOffset GetNextUpdateTime(DateTimeOffset now)
         {
             var config = _configurationService.GetAppConfig();
-            return CalculateNextUpdateTime(now, config.Epg);
+            return CalculateNextUpdateTime(now, config.Epg, ConfigurationService.ResolveTimeZone(config.TimeZone));
         }
 
-        internal static DateTime CalculateNextUpdateTime(DateTime now, EpgConfig? config)
+        internal static DateTimeOffset CalculateNextUpdateTime(DateTimeOffset now, EpgConfig? config, TimeZoneInfo timeZone)
         {
             config ??= new EpgConfig();
             var updateTimeStr = config.UpdateTime;
@@ -123,16 +123,26 @@ namespace RtspRecServer.Server.Services.Epg
             var intervalHours = config.RefreshIntervalHours is < 1 or > 24
                 ? 24
                 : config.RefreshIntervalHours;
-            // 用固定的本地日历基准日维持周期相位，跨过每日基准时刻时不重新排程。
+            // 以应用业务时区的本地日历计算，用固定基准日维持周期相位，跨过每日基准时刻时不重新排程。
+            var localNow = DateTime.SpecifyKind(TimeZoneInfo.ConvertTime(now, timeZone).DateTime, DateTimeKind.Unspecified);
             var anchorTicks = DateTime.UnixEpoch.Ticks + updateTime.Ticks;
             var intervalTicks = intervalHours * TimeSpan.TicksPerHour;
-            var remainder = (now.Ticks - anchorTicks) % intervalTicks;
+            var remainder = (localNow.Ticks - anchorTicks) % intervalTicks;
             if (remainder < 0)
             {
                 remainder += intervalTicks;
             }
 
-            return now.AddTicks(intervalTicks - remainder);
+            var nextLocal = DateTime.SpecifyKind(localNow.AddTicks(intervalTicks - remainder), DateTimeKind.Unspecified);
+            while (timeZone.IsInvalidTime(nextLocal))
+            {
+                nextLocal = nextLocal.AddMinutes(1);
+            }
+
+            var offset = timeZone.IsAmbiguousTime(nextLocal)
+                ? timeZone.GetAmbiguousTimeOffsets(nextLocal).Max()
+                : timeZone.GetUtcOffset(nextLocal);
+            return new DateTimeOffset(nextLocal, offset);
         }
 
         private async Task UpdateEpgDataAsync(CancellationToken cancellationToken)

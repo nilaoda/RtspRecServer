@@ -314,7 +314,7 @@ const SettingsForm = ({ appConfig }: { appConfig: AppConfig }) => {
                       <Input placeholder="Asia/Shanghai" {...field} />
                     </FormControl>
                     <FormDescription>
-                      IANA 时区名称，例如 Asia/Shanghai。用于文件名和定时规则；请与使用地区/浏览器时区保持一致，保存后立即生效。
+                      IANA 时区名称，例如 Asia/Shanghai。用于文件名、定时规则和 EPG 自动刷新时间；请与使用地区/浏览器时区保持一致，保存后立即生效。
                     </FormDescription>
                     <FormMessage />
                   </FormItem>
