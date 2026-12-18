@@ -74,13 +74,14 @@ export function resolveTableLayout(
   availableWidth: number,
   preferences: TablePreferences,
   overrides: TableColumnWidthOverrides,
+  horizontalScroll = false,
 ) {
   const enabled = columns.filter(column => !column.hideable || !preferences.hidden.includes(column.id))
   const autoHidden = new Set<string>()
   let minimum = enabled.reduce((sum, column) => sum + minimumWidth(column, overrides), 0)
 
   // 首次测量前或移动端表格被隐藏时，宽度为 0 不代表空间不足。
-  if (availableWidth > 0 && minimum > availableWidth) {
+  if (!horizontalScroll && availableWidth > 0 && minimum > availableWidth) {
     const candidates = enabled.filter(column =>
       column.hideable && column.collapsePriority !== undefined &&
       !preferences.shown.includes(column.id) && overrides[column.id] === undefined,

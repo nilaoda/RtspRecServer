@@ -65,6 +65,20 @@ test('shrink to readable minima before folding by priority, then restore as spac
   assert.deepEqual(preferences, { hidden: [], shown: [], compact: false })
 })
 
+test('horizontal scroll keeps flexible columns at readable widths instead of folding', () => {
+  const scrollable = [
+    columns[0],
+    { ...columns[1], autoMin: 120 },
+    { ...columns[2], autoMin: 180 },
+    { id: 'protocol', width: 60, hideable: true, collapsePriority: 1 },
+    { id: 'actions', width: 80 },
+  ]
+  const preferences = parseTablePreferences(null, scrollable)
+  const layout = resolveTableLayout(scrollable, 300, preferences, {}, true)
+  assert.deepEqual([...layout.autoHidden], [])
+  assert.deepEqual(layout.widths, { select: 40, name: 120, url: 180, protocol: 60, actions: 80 })
+})
+
 test('manual visibility and saved widths override folding, but manual hiding wins', () => {
   const shown = parseTablePreferences('{"shown":["url","name","obsolete"]}', columns)
   assert.deepEqual(shown.shown, ['url'])

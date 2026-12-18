@@ -27,7 +27,11 @@ function savePreference(key: string, value: object | null) {
   }
 }
 
-export function useTableLayout(tableId: string, columns: readonly TableColumnWidth[]) {
+export function useTableLayout(
+  tableId: string,
+  columns: readonly TableColumnWidth[],
+  horizontalScroll = false,
+) {
   const layoutKey = `rtsp_${tableId}_table_layout_v1`
   const widthKey = `rtsp_${tableId}_column_widths_v1`
   const [preferences, setPreferences] = useState(() => parseTablePreferences(readPreference(layoutKey), columns))
@@ -36,8 +40,10 @@ export function useTableLayout(tableId: string, columns: readonly TableColumnWid
   const overridesRef = useRef(overrides)
   const [availableWidth, setAvailableWidth] = useState(0)
   // 表头、空行、虚拟占位行和列设置都使用同一份实际布局。
-  const resolved = useMemo(() => resolveTableLayout(columns, availableWidth, preferences, overrides),
-    [columns, availableWidth, preferences, overrides])
+  const resolved = useMemo(
+    () => resolveTableLayout(columns, availableWidth, preferences, overrides, horizontalScroll),
+    [columns, availableWidth, preferences, overrides, horizontalScroll],
+  )
 
   const savePreferences = (next: TablePreferences) => {
     setPreferences(next)

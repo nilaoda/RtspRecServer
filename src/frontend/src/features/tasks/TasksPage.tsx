@@ -112,12 +112,12 @@ const taskColumns: readonly TableColumnWidth[] = [
   { id: 'selection', width: 36 },
   { id: 'id', label: 'ID', width: 52 },
   { id: 'status', label: '状态', width: 96 },
-  { id: 'displayName', label: '任务名称', width: 124, autoMin: 108, grow: true, resize: { min: 88, max: 600 } },
-  { id: 'channel', label: '频道', hideable: true, collapsePriority: 3, width: 136, grow: true, resize: { min: 96, max: 480 } },
-  { id: 'time', label: '时间', hideable: true, width: 144, resize: { min: 136, max: 320 } },
-  { id: 'duration', label: '时长 / 进度', hideable: true, width: 164, resize: { min: 156, max: 320 } },
-  { id: 'size', label: '写入速率 / 大小', hideable: true, collapsePriority: 2, width: 128, resize: { min: 120, max: 300 } },
-  { id: 'tsCheck', label: 'TS 检测', hideable: true, collapsePriority: 1, width: 156, grow: true, resize: { min: 128, max: 480 } },
+  { id: 'displayName', label: '任务名称', width: 132, autoMin: 116, grow: true, resize: { min: 88, max: 600 } },
+  { id: 'channel', label: '频道', hideable: true, collapsePriority: 3, width: 244, autoMin: 232, grow: true, resize: { min: 120, max: 480 } },
+  { id: 'time', label: '时间', hideable: true, width: 152, autoMin: 144, resize: { min: 136, max: 320 } },
+  { id: 'duration', label: '时长 / 进度', hideable: true, width: 168, autoMin: 160, resize: { min: 156, max: 320 } },
+  { id: 'size', label: '写入速率 / 大小', hideable: true, collapsePriority: 2, width: 140, autoMin: 132, resize: { min: 120, max: 300 } },
+  { id: 'tsCheck', label: 'TS 检测', hideable: true, collapsePriority: 1, width: 156, autoMin: 144, grow: true, resize: { min: 128, max: 480 } },
   { id: 'actions', width: 124 },
 ]
 
@@ -294,7 +294,7 @@ const TaskProgress = ({
 )
 
 const TasksPage = () => {
-  const layout = useTableLayout('tasks', taskColumns)
+  const layout = useTableLayout('tasks', taskColumns, true)
   const { tasks, historyTotal, taskRevision, channels, autoRecRules, reloadTasks, stopTask, stopTasks, updateTaskEndTime, updateTaskTime, followAutoRecTask, deleteTask, deleteTasks, getTaskMediaInfo, totalBitrateKbps } = useAppContext()
   const now = useNow()
   const getNow = useNowGetter()
