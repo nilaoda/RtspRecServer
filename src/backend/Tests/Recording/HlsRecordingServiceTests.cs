@@ -121,9 +121,10 @@ public class HlsRecordingServiceTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task RecordAsync_PrefetchesConcurrentlyAndWritesInOrder(bool failFirstPrefetch)
+    [InlineData(false, 4)]
+    [InlineData(true, 4)]
+    [InlineData(false, 32768)]
+    public async Task RecordAsync_PrefetchesConcurrentlyAndWritesInOrder(bool failFirstPrefetch, int secondPackets)
     {
         var directory = Directory.CreateTempSubdirectory("hls-concurrent-");
         using var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -131,9 +132,9 @@ public class HlsRecordingServiceTests
         listener.Start();
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
         var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var secondCompleted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var first = CreateTsPayload(4, 0x11);
-        var second = CreateTsPayload(4, 0x22);
+        var second = CreateTsPayload(secondPackets, 0x22);
         var playlist = Utf8("#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:1\n#EXTINF:6,\nfirst.ts\n#EXTINF:6,\nsecond.ts\n#EXT-X-ENDLIST\n");
         var requests = new List<Task>();
         var secondRequests = 0;
@@ -153,7 +154,7 @@ public class HlsRecordingServiceTests
                         if (path == "/first.ts")
                         {
                             firstStarted.TrySetResult();
-                            await secondCompleted.Task.WaitAsync(deadline.Token);
+                            await secondReady.Task.WaitAsync(deadline.Token);
                         }
                         else if (path == "/second.ts")
                         {
@@ -162,13 +163,24 @@ public class HlsRecordingServiceTests
                             if (failFirstPrefetch && requestNumber == 1)
                             {
                                 await stream.WriteAsync("HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"u8.ToArray(), deadline.Token);
-                                secondCompleted.TrySetResult();
+                                secondReady.TrySetResult();
                                 return;
                             }
                         }
                         await WriteResponseHeadersAsync(stream, "application/octet-stream", body.Length, deadline.Token);
-                        await stream.WriteAsync(body, deadline.Token);
-                        if (path == "/second.ts") secondCompleted.TrySetResult();
+                        // 只等第二片开始传输，避免在小内存环境中与预取背压互相等待。
+                        const int prefix = 1024 * 1024;
+                        if (path == "/second.ts" && body.Length > prefix)
+                        {
+                            await stream.WriteAsync(body.AsMemory(0, prefix), deadline.Token);
+                            secondReady.TrySetResult();
+                            await stream.WriteAsync(body.AsMemory(prefix), deadline.Token);
+                        }
+                        else
+                        {
+                            await stream.WriteAsync(body, deadline.Token);
+                            if (path == "/second.ts") secondReady.TrySetResult();
+                        }
                     }
                 }, deadline.Token));
             }
