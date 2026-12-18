@@ -9,6 +9,7 @@ import RecordProgramButton from '../components/RecordProgramButton'
 import { useEpgContext } from '../context/useEpgContext'
 import { isActiveTask, matchRecordingChannel, namesRelated } from '../lib/recording'
 import { isDefinitelyLiveOnlySource } from '../../shared/recording-source'
+import ChannelLogo from '../../shared/ChannelLogo'
 import Loading from '../../shared/Loading'
 import type { EpgProgram } from '../types/epg'
 import { cn } from '@/lib/utils'
@@ -191,13 +192,12 @@ const ChannelRow = memo(function ChannelRow({
         )}
         style={{ width: channelWidth }}
       >
-        {col.iconUrl ? (
-          <img src={col.iconUrl} alt="" className="h-6 w-6 flex-none rounded-md object-contain sm:h-7 sm:w-7" />
-        ) : (
-          <span className="flex h-6 w-6 flex-none items-center justify-center rounded-md bg-muted text-xs font-semibold text-muted-foreground sm:h-7 sm:w-7">
-            {col.channelName.charAt(0)}
-          </span>
-        )}
+        <ChannelLogo
+          name={col.channelName}
+          fallbackSrc={col.iconUrl}
+          className="h-7 w-12 flex-none sm:h-8 sm:w-14"
+          fallbackClassName="text-xs"
+        />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-xs font-semibold sm:text-sm" title={col.channelName}>
             {col.channelName}

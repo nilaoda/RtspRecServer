@@ -51,4 +51,5 @@ test('normalizes fullwidth signs, plus spellings and frame-rate markers', () => 
   assert.strictEqual(namesRelated('DEMO-5＋', 'DEMO5PLUS'), true)
   assert.strictEqual(namesRelated('DEMO-5 (AVS+)', 'DEMO5'), true)
   assert.strictEqual(namesRelated('示例卫视4K超高清（50P）', '示例卫视'), true)
+  assert.strictEqual(namesRelated('DEMO示例卫视', '示例卫视'), true)
 })

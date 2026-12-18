@@ -83,10 +83,12 @@ const normalizeAlias = (key: string) => {
   return key
 }
 
-const compareKey = (name: string) => normalizeAlias(stripQualitySuffix(stripSeparators(normalizeName(name))))
+export const channelNameKey = (name: string) => normalizeAlias(stripQualitySuffix(stripSeparators(normalizeName(name))))
 
-// 互相包含时的频道边界守卫：避免数字或加号等延续字符导致不同频道号/变体互相匹配。
-const isTokenContinuation = (char: string) => /[a-z0-9+]/i.test(char)
+// 互相包含时的频道边界守卫：避免数字或加号等延续字符导致不同频道号/变体互相匹配；
+// 前缀品牌词（如位于中文频道名前的英文缩写）不影响包含匹配。
+const isDigit = (char: string) => /\d/.test(char)
+const isAsciiAlphanumeric = (char: string) => /[a-z0-9]/i.test(char)
 const containsWithDigitGuard = (longer: string, shorter: string): boolean => {
   if (!shorter) return false
   let start = longer.indexOf(shorter)
@@ -94,7 +96,13 @@ const containsWithDigitGuard = (longer: string, shorter: string): boolean => {
     const end = start + shorter.length
     const before = start > 0 ? longer[start - 1] : ''
     const after = end < longer.length ? longer[end] : ''
-    if (!isTokenContinuation(before) && !isTokenContinuation(after)) {
+    const shorterEndsWithDigit = /\d$/.test(shorter)
+    const beforeConflict = isDigit(before)
+    const afterConflict = isDigit(after)
+      || (after === '+' && !shorter.endsWith('+'))
+      || (shorterEndsWithDigit && isAsciiAlphanumeric(after))
+      || (shorter.endsWith('+') && isAsciiAlphanumeric(after))
+    if (!beforeConflict && !afterConflict) {
       return true
     }
     start = longer.indexOf(shorter, start + 1)
@@ -103,8 +111,8 @@ const containsWithDigitGuard = (longer: string, shorter: string): boolean => {
 }
 
 export const namesRelated = (a: string, b: string) => {
-  const ka = compareKey(a)
-  const kb = compareKey(b)
+  const ka = channelNameKey(a)
+  const kb = channelNameKey(b)
   if (!ka || !kb) return false
   return containsWithDigitGuard(ka, kb) || containsWithDigitGuard(kb, ka)
 }
@@ -113,12 +121,12 @@ export const matchRecordingChannel = (
   epgChannelName: string,
   channels: ChannelConfig[],
 ): ChannelConfig | null => {
-  const target = compareKey(epgChannelName)
+  const target = channelNameKey(epgChannelName)
   if (!target) {
     return null
   }
 
-  const exact = channels.find((channel) => compareKey(channel.name) === target)
+  const exact = channels.find((channel) => channelNameKey(channel.name) === target)
   if (exact) {
     return exact
   }
@@ -126,7 +134,7 @@ export const matchRecordingChannel = (
   let best: ChannelConfig | null = null
   let bestLength = 0
   for (const channel of channels) {
-    const name = compareKey(channel.name)
+    const name = channelNameKey(channel.name)
     if (!name || !(containsWithDigitGuard(name, target) || containsWithDigitGuard(target, name))) {
       continue
     }

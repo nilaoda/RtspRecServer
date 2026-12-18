@@ -16,6 +16,7 @@ import { CancelTaskDialog, TaskRetryInfo } from '../shared/TaskRetry'
 import { useRecordingRuntime } from '../shared/useRecordingRuntime'
 import { ConflictWarning } from '../shared/ConflictWarning'
 import { ChannelProtocolBadge } from '@/components/channel-protocol-badge'
+import ChannelLogo from '../shared/ChannelLogo'
 import TaskDetailsSheet from './TaskDetailsSheet'
 import TaskFormDialog from './TaskFormDialog'
 import TaskTimeline from './TaskTimeline'
@@ -1129,19 +1130,22 @@ const TasksPage = () => {
                                         )}
                                     </TableCell>
                                     <ResizableTableCell columnId="channel">
-                                        <div className="flex min-w-0 flex-col gap-0.5 text-sm text-muted-foreground" title={`${task.channelId} - ${task.channelName}`}>
-                                            <span className="truncate">{task.channelId} - {task.channelName}</span>
-                                            {(channel || task.isLive || task.timerId) && (
-                                                <div className="flex flex-wrap items-center gap-1">
-                                                    {channel && <ChannelProtocolBadge url={channel.url} />}
-                                                    {task.isLive && (
-                                                        <Badge variant="outline" className="shrink-0 px-1 py-0 text-[10px]">直播</Badge>
-                                                    )}
-                                                    {task.timerId && (
-                                                        <Badge variant="outline" className="shrink-0 px-1 py-0 text-[10px]">定时</Badge>
-                                                    )}
-                                                </div>
-                                            )}
+                                        <div className="flex min-w-0 items-center gap-2" title={`${task.channelId} - ${task.channelName}`}>
+                                            <ChannelLogo name={task.channelName} className="h-6 w-10" />
+                                            <div className="flex min-w-0 flex-col gap-0.5 text-sm text-muted-foreground">
+                                                <span className="truncate">{task.channelId} - {task.channelName}</span>
+                                                {(channel || task.isLive || task.timerId) && (
+                                                    <div className="flex flex-wrap items-center gap-1">
+                                                        {channel && <ChannelProtocolBadge url={channel.url} />}
+                                                        {task.isLive && (
+                                                            <Badge variant="outline" className="shrink-0 px-1 py-0 text-[10px]">直播</Badge>
+                                                        )}
+                                                        {task.timerId && (
+                                                            <Badge variant="outline" className="shrink-0 px-1 py-0 text-[10px]">定时</Badge>
+                                                        )}
+                                                    </div>
+                                                )}
+                                            </div>
                                         </div>
                                     </ResizableTableCell>
                                     <ResizableTableCell columnId="time">
@@ -1276,6 +1280,7 @@ const TasksPage = () => {
                         <span className="text-muted-foreground">#{task.id}</span>
                       </div>
                       <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+                        <ChannelLogo name={task.channelName} className="h-6 w-10" />
                         <span className="truncate">{task.channelName}</span>
                         {channel && <ChannelProtocolBadge url={channel.url} />}
                         {task.isLive && <span className="shrink-0">直播</span>}

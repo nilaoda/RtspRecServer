@@ -6,8 +6,8 @@ import {
   Card,
   CardContent,
 } from "@/components/ui/card"
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
+import ChannelLogo from '../../shared/ChannelLogo'
 
 export default function EpgChannelsPage() {
   const { channels } = useEpgContext()
@@ -30,12 +30,12 @@ export default function EpgChannelsPage() {
             >
               <Card className="h-full transition-shadow hover:shadow-md">
                 <CardContent className="flex items-center gap-3 p-3 sm:p-4">
-                  <Avatar className="h-10 w-10 shrink-0">
-                    <AvatarImage src={channel.iconUrl} alt={channel.name} />
-                    <AvatarFallback className="bg-primary font-bold text-primary-foreground">
-                      {channel.name.charAt(0)}
-                    </AvatarFallback>
-                  </Avatar>
+                  <ChannelLogo
+                    name={channel.name}
+                    fallbackSrc={channel.iconUrl}
+                    className="h-10 w-16 shrink-0"
+                    fallbackClassName="text-sm"
+                  />
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-sm font-semibold" title={channel.name}>
                       {channel.name}

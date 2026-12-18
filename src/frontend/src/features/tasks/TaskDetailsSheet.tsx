@@ -7,6 +7,7 @@ import { getTaskLog, getTaskMediaInfo } from '../../services/api'
 import type { RecordingTaskDto } from '../../types'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
+import ChannelLogo from '../shared/ChannelLogo'
 import { formatBytes, formatDateTime } from '../shared/format'
 import { isAutoRetry, normalizeStatus } from '../shared/recording-task'
 import { TaskRetryInfo } from '../shared/TaskRetry'
@@ -140,8 +141,11 @@ export default function TaskDetailsSheet({
           <div key={task.id} className="min-h-0 flex-1 divide-y overflow-y-auto overscroll-contain px-5 pb-6 text-sm [overflow-wrap:anywhere] sm:px-6">
             <section className="space-y-4 py-5">
               <div className="space-y-3 rounded-lg border bg-muted/30 p-3">
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <span className="font-medium">{task.channelName} · #{task.channelId}</span>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <ChannelLogo name={task.channelName} className="h-6 w-10" />
+                    <span className="font-medium">{task.channelName} · #{task.channelId}</span>
+                  </div>
                   <span className="text-xs text-muted-foreground">
                     {task.isLookback ? '回看' : task.isLive ? '直播' : '回放'} · {task.autoRecRuleId != null ? 'EPG 自动录制' : task.timerId != null ? '定时录制' : '手动录制'}
                   </span>

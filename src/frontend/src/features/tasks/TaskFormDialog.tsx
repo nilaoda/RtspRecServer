@@ -7,6 +7,7 @@ import { useAppContext } from '../../app/context'
 import type { ChannelConfig, CreateTaskPayload } from '../../types'
 import { namesRelated } from '../epg/lib/recording'
 import { ConflictWarning } from '../shared/ConflictWarning'
+import ChannelLogo from '../shared/ChannelLogo'
 import { useNow, useNowGetter } from '../shared/now-context'
 import { formatChannelCodecSummary } from '../shared/channel-probe'
 import { formatBytes } from '../shared/format'
@@ -519,6 +520,7 @@ export default function TaskFormDialog({
                             {selectedChannel ? (
                               <span className="flex w-full min-w-0 flex-col items-start gap-0.5 text-left">
                                 <span className="flex w-full min-w-0 items-center gap-2">
+                                  <ChannelLogo name={selectedChannel.name} className="h-7 w-12 shrink-0" />
                                   <span className="truncate">{selectedChannel.name}</span>
                                   <ChannelProtocolBadge url={selectedChannel.url} className="shrink-0" />
                                 </span>
@@ -582,6 +584,7 @@ export default function TaskFormDialog({
                                           channel.id === selectedChannel?.id ? 'opacity-100' : 'opacity-0',
                                         )}
                                       />
+                                      <ChannelLogo name={channel.name} className="h-7 w-12 shrink-0" />
                                       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                                         <span className="truncate">
                                           {channel.id} - {channel.name}

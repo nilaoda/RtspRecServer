@@ -11,6 +11,7 @@ import { useAppContext } from '../../app/context'
 import { bulkEditChannels, createTasks, deleteChannels, startChannelScan, stopChannelScan } from '../../services/api'
 import type { ChannelBulkEditItem, ChannelConfig, ChannelProbeResult, CreateTaskPayload } from '../../types'
 import { formatDateTime } from '../shared/format'
+import ChannelLogo from '../shared/ChannelLogo'
 import { formatProbeBitrate } from '../shared/channel-probe'
 import PlayLinkMenu from '../shared/play-link-menu'
 import { downloadM3u, playbackUrls } from '../shared/m3u-download'
@@ -1343,14 +1344,17 @@ const ChannelsPage = () => {
                                         </TableCell>
                                         <TableCell className="font-mono text-xs py-2">{channel.id}</TableCell>
                                         <TableCell className="py-2">
-                                            <Input 
-                                                value={draft.name} 
-                                                onChange={(e) => setDrafts(prev => ({
-                                                    ...prev,
-                                                    [channel.id]: { ...draft, name: e.target.value }
-                                                }))}
-                                                className="h-8"
-                                            />
+                                            <div className="flex min-w-0 items-center gap-2">
+                                                <ChannelLogo name={draft.name || channel.name} className="h-8 w-14" />
+                                                <Input
+                                                    value={draft.name}
+                                                    onChange={(e) => setDrafts(prev => ({
+                                                        ...prev,
+                                                        [channel.id]: { ...draft, name: e.target.value }
+                                                    }))}
+                                                    className="h-8 min-w-0 flex-1"
+                                                />
+                                            </div>
                                         </TableCell>
                                         <ResizableTableCell columnId="group" className="py-2">
                                             <Select
@@ -1466,15 +1470,18 @@ const ChannelsPage = () => {
                                             <ChannelProtocolBadge url={draft.url} />
                                             {selected && <span className="text-[11px] text-primary">已选择</span>}
                                         </div>
-                                        <Input
-                                            value={draft.name}
-                                            onChange={(e) => setDrafts(prev => ({
-                                                ...prev,
-                                                [channel.id]: { ...draft, name: e.target.value }
-                                            }))}
-                                            className="h-9 font-medium"
-                                            aria-label={`频道名称 ${channel.name}`}
-                                        />
+                                        <div className="flex items-center gap-2">
+                                            <ChannelLogo name={draft.name || channel.name} className="h-10 w-16" />
+                                            <Input
+                                                value={draft.name}
+                                                onChange={(e) => setDrafts(prev => ({
+                                                    ...prev,
+                                                    [channel.id]: { ...draft, name: e.target.value }
+                                                }))}
+                                                className="h-9 min-w-0 flex-1 font-medium"
+                                                aria-label={`频道名称 ${channel.name}`}
+                                            />
+                                        </div>
                                         <Select
                                             value={draft.group || UNGROUPED}
                                             onValueChange={(value) => {
@@ -1810,8 +1817,11 @@ const ChannelsPage = () => {
         <DialogContent className="max-w-[calc(100vw-2rem)] sm:max-w-[520px]">
           <DialogHeader>
             <DialogTitle>检测详情</DialogTitle>
-            <DialogDescription>
-              {selectedProbeChannel ? `${selectedProbeChannel.name} · 每次采样约 5 秒` : '暂无内容'}
+            <DialogDescription className="flex items-center gap-2">
+              {selectedProbeChannel && (
+                <ChannelLogo name={selectedProbeChannel.name} className="h-6 w-12" />
+              )}
+              <span>{selectedProbeChannel ? `${selectedProbeChannel.name} · 每次采样约 5 秒` : '暂无内容'}</span>
             </DialogDescription>
           </DialogHeader>
 

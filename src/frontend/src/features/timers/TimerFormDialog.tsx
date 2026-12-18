@@ -4,6 +4,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import * as z from 'zod'
 import { Check, ChevronsUpDown } from 'lucide-react'
 import { useAppContext } from '../../app/context'
+import ChannelLogo from '../shared/ChannelLogo'
 import { formatChannelCodecSummary } from '../shared/channel-probe'
 import { ChannelProtocolBadge } from '@/components/channel-protocol-badge'
 import { cn } from '@/lib/utils'
@@ -230,6 +231,7 @@ export default function TimerFormDialog({
                             {selectedChannel ? (
                               <span className="flex w-full min-w-0 flex-col items-start gap-0.5 text-left">
                                 <span className="flex w-full min-w-0 items-center gap-2">
+                                  <ChannelLogo name={selectedChannel.name} className="h-7 w-12 shrink-0" />
                                   <span className="truncate">{selectedChannel.name}</span>
                                   <ChannelProtocolBadge url={selectedChannel.url} className="shrink-0" />
                                 </span>
@@ -282,6 +284,7 @@ export default function TimerFormDialog({
                                           channel.id.toString() === field.value ? 'opacity-100' : 'opacity-0',
                                         )}
                                       />
+                                      <ChannelLogo name={channel.name} className="h-7 w-12 shrink-0" />
                                       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                                         <span className="truncate">
                                           {channel.id} - {channel.name}

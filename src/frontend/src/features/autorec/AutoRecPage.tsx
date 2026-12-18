@@ -4,6 +4,7 @@ import { Check, ChevronsUpDown, Pencil, Plus, RefreshCw, Sparkles, Trash2 } from
 import { useAppContext } from '../../app/context'
 import { getEpgChannels } from '../../services/api'
 import type { AutoRecRule, AutoRecUpsertPayload, ChannelConfig, ChannelProbeResult } from '../../types'
+import ChannelLogo from '../shared/ChannelLogo'
 import { formatChannelCodecSummary } from '../shared/channel-probe'
 import type { EpgChannel } from '../epg/types/epg'
 import { formatDateTime } from '../shared/format'
@@ -399,6 +400,7 @@ function RuleDialog({
                                           selected ? 'opacity-100' : 'opacity-0',
                                         )}
                                       />
+                                      <ChannelLogo name={channel.name} className="h-7 w-12 shrink-0" />
                                       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                                         <span className="truncate">{channel.name}</span>
                                         <span className="truncate text-[11px] text-muted-foreground">

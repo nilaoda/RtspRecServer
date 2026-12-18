@@ -219,7 +219,7 @@ export default function EpgChannelPage() {
                 selectedChannelId === channel.id ? 'bg-emerald-50 font-semibold text-emerald-900 dark:bg-emerald-500/15 dark:text-emerald-200' : 'hover:bg-muted',
               )}
             >
-              <ChannelMark channel={channel} className="h-7 w-7 rounded-md" />
+              <ChannelMark channel={channel} className="h-7 w-12" />
               <span className="truncate" title={channel.name}>{channel.name}</span>
             </Link>
           ))}
@@ -230,7 +230,7 @@ export default function EpgChannelPage() {
         <header className="shrink-0 border-b px-4 py-4 sm:px-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-3">
-              <ChannelMark channel={selectedChannel} className="h-11 w-11" />
+              <ChannelMark channel={selectedChannel} className="h-11 w-20" />
               <div className="min-w-0">
                 <h2 id="epg-channel-name" className="truncate text-xl font-semibold tracking-tight sm:text-2xl" title={selectedChannel.name}>
                   {selectedChannel.name}
