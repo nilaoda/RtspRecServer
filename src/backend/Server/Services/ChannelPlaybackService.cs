@@ -24,7 +24,7 @@ internal sealed class ChannelPlaybackService(
     private readonly object _sync = new();
     private readonly Dictionary<int, PlaybackSession> _sessions = [];
 
-    public IResult Subscribe(int channelId)
+    public IResult Subscribe(int channelId, bool headOnly = false)
     {
         var channel = configuration.GetChannels().FirstOrDefault(channel => channel.Id == channelId);
         if (channel is null)
@@ -38,6 +38,11 @@ internal sealed class ChannelPlaybackService(
         if (scheme is not ("rtp" or "udp" or "http" or "https" or "rtsp"))
         {
             return Results.BadRequest(ApiResponse.Create("当前协议不支持频道播放"));
+        }
+
+        if (headOnly)
+        {
+            return Results.Content(string.Empty, "video/mp2t");
         }
 
         var transport = scheme == "rtsp" ? configuration.GetAppConfig().RecordingTransport : string.Empty;

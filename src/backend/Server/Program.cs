@@ -97,11 +97,13 @@ try
     app.UseResponseCompression();
     app.UseWebSockets();
 
+    var configService = app.Services.GetRequiredService<ConfigurationService>();
+    var playbackLinks = new PlaybackLinks(configService, app.Services.GetRequiredService<RecordingTaskStore>());
+
     app.Use(async (context, next) =>
     {
-        var configService = context.RequestServices.GetRequiredService<ConfigurationService>();
         var config = configService.GetAppConfig();
-        if (!config.UseAuth)
+        if (!config.UseAuth || playbackLinks.IsAuthorized(context, config))
         {
             await next();
             return;
@@ -136,6 +138,8 @@ try
             return;
         }
 
+        // 签发播放链接只使用本次 Basic 认证通过的配置。
+        context.Features.Set(config);
         await next();
     });
 
@@ -315,13 +319,27 @@ try
             ? Results.Accepted()
             : Results.NotFound(ApiResponse.Create("该模拟录制已结束")));
 
-    app.MapGet("/api/channels/{id:int}/play.ts", (ChannelPlaybackService playback, int id) =>
+    app.MapPost("/api/playback-links", (List<string> paths, HttpContext context) =>
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        try
+        {
+            var authenticated = context.Features.Get<AppConfig>();
+            return Results.Ok(authenticated is null ? paths : playbackLinks.Sign(paths, authenticated));
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Results.BadRequest(ApiResponse.Create(ex.Message));
+        }
+    });
+
+    app.MapMethods("/api/channels/{id:int}/play.ts", ["GET", "HEAD"], (ChannelPlaybackService playback, int id, HttpContext context) =>
     {
         lock (channelOperations)
         {
-            return playback.Subscribe(id);
+            return playback.Subscribe(id, HttpMethods.IsHead(context.Request.Method));
         }
-    });
+    }).WithMetadata(playbackLinks);
 
     app.MapPut("/api/channels/{id:int}", (
         ConfigurationService service,
@@ -812,7 +830,7 @@ try
         return Results.File(task.FilePath, "application/octet-stream", actualFileName, enableRangeProcessing: true);
     });
 
-    app.MapGet("/api/tasks/{id:long}/play/{fileName}", (RecordingManager manager, long id, string fileName) =>
+    app.MapMethods("/api/tasks/{id:long}/play/{fileName}", ["GET", "HEAD"], (RecordingManager manager, long id, string fileName) =>
     {
         var task = manager.GetTask(id);
         if (task?.FilePath is null || !File.Exists(task.FilePath))
@@ -821,7 +839,7 @@ try
         }
 
         return Results.File(task.FilePath, GetPlaybackContentType(task.FilePath), enableRangeProcessing: true);
-    });
+    }).WithMetadata(playbackLinks);
 
     app.MapGet("/api/tasks/{id:long}/mediainfo", async (RecordingManager manager, long id) =>
     {
@@ -955,7 +973,7 @@ try
         return Results.Ok(result);
     });
 
-    app.MapGet("/api/recordings/play/{fileName}", (ConfigurationService configurationService, string fileName) =>
+    app.MapMethods("/api/recordings/play/{fileName}", ["GET", "HEAD"], (ConfigurationService configurationService, string fileName) =>
     {
         var config = configurationService.GetAppConfig();
         var recordPath = ResolveRecordPath(config.RecordPath);
@@ -966,7 +984,7 @@ try
             RecordingFileResolveResult.NotFound => Results.NotFound(ApiResponse.Create("录制文件不存在")),
             _ => Results.BadRequest(ApiResponse.Create("非法路径"))
         };
-    });
+    }).WithMetadata(playbackLinks);
 
     app.MapGet("/api/recordings/mediainfo", async (ConfigurationService configurationService, string filePath) =>
     {

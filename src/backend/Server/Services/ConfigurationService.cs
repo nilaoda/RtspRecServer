@@ -30,7 +30,7 @@ public sealed class ConfigurationService
 
     public AppConfig GetAppConfig() => GetAppConfig(createIfMissing: true);
 
-    internal AppConfig GetAppConfig(bool createIfMissing)
+    internal AppConfig GetAppConfig(bool createIfMissing, bool ensurePlaybackKey = false)
     {
         _lock.EnterUpgradeableReadLock();
         try
@@ -54,13 +54,29 @@ public sealed class ConfigurationService
             }
 
             var json = File.ReadAllText(_appConfigPath);
-            return DeserializeAppConfig(json);
+            var config = DeserializeAppConfig(json);
+            if (ensurePlaybackKey && config.UseAuth && string.IsNullOrEmpty(config.PlaybackSigningKey))
+            {
+                _lock.EnterWriteLock();
+                try
+                {
+                    config = config with { PlaybackSigningKey = NewPlaybackKey() };
+                    WriteJson(_appConfigPath, config);
+                }
+                finally
+                {
+                    _lock.ExitWriteLock();
+                }
+            }
+            return config;
         }
         finally
         {
             _lock.ExitUpgradeableReadLock();
         }
     }
+
+    private static string NewPlaybackKey() => Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
 
     public AppConfig UpdateAppConfig(AppConfigUpdateRequest request)
     {
@@ -216,6 +232,8 @@ public sealed class ConfigurationService
                 UseAuth = request.UseAuth ?? current.UseAuth,
                 Username = username,
                 Password = password,
+                PlaybackSigningKey = username != current.Username || password != current.Password ||
+                    (request.UseAuth ?? current.UseAuth) != current.UseAuth ? null : current.PlaybackSigningKey,
                 MaxRecordingTasks = maxRecordingTasks,
                 MaxRecordingWriters = maxRecordingWriters,
                 MaxAutoRetries = maxAutoRetries,

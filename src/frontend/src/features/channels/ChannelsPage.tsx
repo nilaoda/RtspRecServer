@@ -13,7 +13,7 @@ import type { ChannelBulkEditItem, ChannelConfig, ChannelProbeResult, CreateTask
 import { formatDateTime } from '../shared/format'
 import { formatProbeBitrate } from '../shared/channel-probe'
 import PlayLinkMenu from '../shared/play-link-menu'
-import { downloadM3u, toAbsolutePlaybackUrl } from '../shared/m3u-download'
+import { downloadM3u, playbackUrls } from '../shared/m3u-download'
 import { getRecordingSourceMode } from '../shared/recording-source'
 import TaskFormDialog from '../tasks/TaskFormDialog'
 import { ChannelProtocolBadge, getChannelProtocol } from '@/components/channel-protocol-badge'
@@ -134,11 +134,11 @@ const hasChannelChanges = (channel: ChannelConfig, draft?: ChannelDraft) => !!dr
 const canPlayChannel = (channel: ChannelConfig) => /^(rtsp|rtp|udp|https?):\/\//i.test(channel.url.trim())
 const channelPlayPath = (id: number) => `/api/channels/${id}/play.ts`
 
-const exportChannels = (channels: readonly ChannelConfig[], fileName: string) => {
+const exportChannelPlaylist = async (channels: readonly ChannelConfig[], fileName: string, useAuth: boolean) => {
   const entries = new Map<number, { name: string; group?: string | null; url: string }>()
   for (const channel of channels) {
     if (!canPlayChannel(channel) || entries.has(channel.id)) continue
-    entries.set(channel.id, { name: channel.name, group: channel.group, url: toAbsolutePlaybackUrl(channelPlayPath(channel.id)) })
+    entries.set(channel.id, { name: channel.name, group: channel.group, url: channelPlayPath(channel.id) })
   }
 
   if (entries.size === 0) {
@@ -146,7 +146,10 @@ const exportChannels = (channels: readonly ChannelConfig[], fileName: string) =>
     return
   }
 
-  downloadM3u(fileName, [...entries.values()])
+  const playlist = [...entries.values()]
+  const urls = await playbackUrls(playlist.map(entry => entry.url), useAuth)
+  if (urls.length !== playlist.length) return
+  downloadM3u(fileName, playlist.map((entry, index) => ({ ...entry, url: urls[index] })))
   const omitted = channels.length - entries.size
   toast.success(`已导出 ${entries.size} 个频道${omitted > 0 ? `，跳过 ${omitted} 个不可导出的条目` : ''}`)
 }
@@ -179,7 +182,7 @@ const probeErrorHint = (url: string) => {
 
 const ChannelsPage = () => {
   const layout = useTableLayout('channels', CHANNEL_TABLE_COLUMNS)
-  const { channels, addChannel, updateChannel, deleteChannel, reloadChannels, reloadChannelProfiles, reloadTasks } = useAppContext()
+  const { appConfig, channels, addChannel, updateChannel, deleteChannel, reloadChannels, reloadChannelProfiles, reloadTasks } = useAppContext()
   const [drafts, setDrafts] = useState<Record<number, ChannelDraft>>({})
   const [detailChannelId, setDetailChannelId] = useState<number | null>(null)
   const [simulationChannelId, setSimulationChannelId] = useState<number | null>(null)
@@ -524,6 +527,9 @@ const ChannelsPage = () => {
   }
 
   const probeChannels = (targets: ChannelConfig[]) => void runProbe(savedChannels(targets).map(channel => channel.id))
+  const exportChannels = (targets: readonly ChannelConfig[], fileName: string) =>
+    void exportChannelPlaylist(targets, fileName, appConfig?.useAuth !== false)
+
   const exportFiltered = () => {
     const saved = savedChannels(filteredChannels)
     if (saved.length) exportChannels(saved, '筛选频道')

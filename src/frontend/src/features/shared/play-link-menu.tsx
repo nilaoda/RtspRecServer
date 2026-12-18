@@ -1,10 +1,10 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import copy from 'copy-to-clipboard'
 import { Copy, ExternalLink, ListVideo, Play, Settings2 } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { useAppContext } from '../../app/context'
-import { downloadM3u, toAbsolutePlaybackUrl } from './m3u-download'
+import { downloadM3u, playbackUrls } from './m3u-download'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -152,6 +152,15 @@ export default function PlayLinkMenu({
   const [templateDraft, setTemplateDraft] = useState('')
   const [copyFallback, setCopyFallback] = useState<string | null>(null)
 
+  const pendingLink = useRef<{ path: string; urls: Promise<string[]> } | null>(null)
+
+  // 打开菜单时预取签名，点击播放器时可直接使用，减少移动端唤起外部应用的延迟。
+  const getPlaybackUrl = async () => {
+    const pending = pendingLink.current
+    const urls = pending?.path === path ? pending.urls : playbackUrls([path], appConfig?.useAuth !== false)
+    return (await urls)[0]
+  }
+
   const recentPlayers = recentPlayerIds
     .map((id) => PLAYER_BY_ID.get(id))
     .filter((player): player is PlayerDefinition => player != null)
@@ -166,8 +175,10 @@ export default function PlayLinkMenu({
     }
   }
 
-  const openPlayer = (player: PlayerDefinition) => {
-    const scheme = player.buildScheme(toAbsolutePlaybackUrl(path))
+  const openPlayer = async (player: PlayerDefinition) => {
+    const url = await getPlaybackUrl()
+    if (!url) return
+    const scheme = player.buildScheme(url)
     if (!scheme) {
       return
     }
@@ -176,7 +187,8 @@ export default function PlayLinkMenu({
   }
 
   const handleCopy = async () => {
-    const url = toAbsolutePlaybackUrl(path)
+    const url = await getPlaybackUrl()
+    if (!url) return
     const ok = await copy(url)
     if (ok) {
       toast.success('播放链接已复制')
@@ -200,13 +212,16 @@ export default function PlayLinkMenu({
     }
   }
 
-  const handleM3u = () => {
-    downloadM3u(name, [{ name, url: toAbsolutePlaybackUrl(path) }])
+  const handleM3u = async () => {
+    const url = await getPlaybackUrl()
+    if (!url) return
+    downloadM3u(name, [{ name, url }])
     toast.success('已生成 .m3u 播放列表')
   }
 
-  const handleOpenCustom = () => {
-    openScheme(applyTemplate(customTemplate, toAbsolutePlaybackUrl(path)))
+  const handleOpenCustom = async () => {
+    const url = await getPlaybackUrl()
+    if (url) openScheme(applyTemplate(customTemplate, url))
   }
 
   const openCustomDialog = () => {
@@ -249,6 +264,7 @@ export default function PlayLinkMenu({
       <DropdownMenu
         onOpenChange={(open) => {
           if (open) {
+            pendingLink.current = { path, urls: playbackUrls([path], appConfig?.useAuth !== false) }
             // 其他行/其他标签页可能刚修改过，打开时重新读取保持一致
             setCustomTemplate(readCustomTemplate())
             setRecentPlayerIds(readRecentPlayerIds())
@@ -317,7 +333,7 @@ export default function PlayLinkMenu({
           </DropdownMenuItem>
           {appConfig?.useAuth && (
             <div className="px-2 py-1.5 text-[11px] leading-4 text-muted-foreground">
-              已启用访问认证，外部播放器需提供账号密码
+              播放链接已含授权，持有链接即可播放此内容。
             </div>
           )}
         </DropdownMenuContent>

@@ -16,6 +16,8 @@ public sealed record AppConfig
     public bool UseAuth { get; init; }
     public string Username { get; init; } = "admin";
     public string Password { get; init; } = "admin";
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? PlaybackSigningKey { get; init; }
     public int MaxRecordingTasks { get; init; } = 5;
     public int MaxRecordingWriters { get; init; }
     /// <summary>录制失败后的最大自动重试次数，0 表示关闭。</summary>

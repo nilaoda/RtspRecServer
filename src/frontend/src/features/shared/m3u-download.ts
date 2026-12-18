@@ -1,6 +1,16 @@
+import { signPlaybackLinks } from '../../services/api'
+
 type PlaylistEntry = { name: string; url: string; group?: string | null }
 
-export const toAbsolutePlaybackUrl = (path: string) => new URL(path, window.location.origin).href
+export const playbackUrls = async (paths: string[], useAuth: boolean) => {
+  try {
+    const links = useAuth ? await signPlaybackLinks(paths) : paths
+    return links.map(path => new URL(path, window.location.origin).href)
+  } catch {
+    // API 层已提示错误，避免在认证开启时导出无法播放的裸地址。
+    return []
+  }
+}
 
 const singleLine = (value: string) => value.replace(/[\r\n]+/g, ' ').trim()
 

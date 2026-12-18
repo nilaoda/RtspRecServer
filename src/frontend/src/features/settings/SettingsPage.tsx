@@ -358,7 +358,7 @@ const SettingsForm = ({ appConfig }: { appConfig: AppConfig }) => {
           <Card>
             <CardHeader>
               <CardTitle>访问认证</CardTitle>
-              <CardDescription>启用后访问页面和接口需要输入用户名密码（Basic 认证）。</CardDescription>
+              <CardDescription>管理页面使用 Basic 认证。导出的 M3U 和播放链接自带播放授权，修改账号或密码后需重新导出。</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
               <FormField

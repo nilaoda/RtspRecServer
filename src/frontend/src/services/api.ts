@@ -117,6 +117,13 @@ const fetchJson = async <T>(url: string, options?: FetchOptions) => {
   return JSON.parse(text) as T
 }
 
+export const signPlaybackLinks = (paths: string[]) =>
+  fetchJson<string[]>('/api/playback-links', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(paths),
+  })
+
 export const getSystemStatus = () => fetchJson<SystemStatus>('/api/system/status', { silent: true })
 
 export const getActiveTasks = () =>
