@@ -230,6 +230,34 @@ public class UdpLiveRecordingServiceTests
     }
 
     [Fact]
+    public void LinuxBatchReceiver_ReportsSocketOverflowOnNextDatagram()
+    {
+        if (!LinuxUdpBatchReceiver.IsSupported) return;
+
+        using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp)
+        {
+            ReceiveBufferSize = 4096
+        };
+        LinuxUdpBatchReceiver.Configure(socket, 4096);
+        socket.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        var endpoint = (IPEndPoint)socket.LocalEndPoint!;
+        using var sender = new UdpClient(AddressFamily.InterNetwork);
+        using var batch = new LinuxUdpBatchReceiver(socket.SafeHandle, endpoint.Port);
+        var packet = new byte[1328];
+        for (var i = 0; i < 64; i++)
+        {
+            sender.Send(packet, packet.Length, endpoint);
+        }
+
+        var received = batch.Read();
+        Assert.InRange(received, 1, LinuxUdpBatchReceiver.BatchSize - 1);
+        // SO_RXQ_OVFL 通过丢包后成功排队的下一个数据报返回累计值。
+        sender.Send(packet, packet.Length, endpoint);
+        Assert.Equal(1, batch.Read());
+        Assert.Equal((uint)(64 - received), batch.KernelDrops);
+    }
+
+    [Fact]
     public async Task DrainsQueuedAndReorderedRtpWhenStoppedDuringWrite()
     {
         var port = GetFreeUdpPort();

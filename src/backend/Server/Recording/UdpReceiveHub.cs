@@ -160,6 +160,7 @@ internal sealed class UdpEndpointReceiver : IDisposable
     private readonly object _sync = new();
     private readonly Socket _socket;
     private readonly bool _boundToGroup;
+    private readonly IPAddress _boundAddress;
     private readonly IPAddress? _multicastInterface;
     private readonly int _port;
     private readonly Func<int, UdpSubscription[]> _getWildcardSubscribers;
@@ -175,10 +176,15 @@ internal sealed class UdpEndpointReceiver : IDisposable
         _multicastInterface = key.MulticastInterface;
         _port = key.Port;
         _getWildcardSubscribers = getWildcardSubscribers;
+        _boundAddress = key.BindAddress;
         _boundToGroup = OperatingSystem.IsLinux() && IsMulticast(key.BindAddress);
         _socket = CreateSocket(key.BindAddress, key.Port, _boundToGroup);
         _membershipRefresh = new Timer(RefreshMemberships, null, MembershipRefreshInterval, MembershipRefreshInterval);
-        _ = Task.Run(ReceiveLoopAsync);
+        // Linux 异步写盘也会占用线程池，组播批量收包使用独立线程，避免排队等待工作线程时填满内核缓冲。
+        var useBatch = _boundToGroup && LinuxUdpBatchReceiver.IsSupported;
+        var options = useBatch ? TaskCreationOptions.LongRunning : TaskCreationOptions.None;
+        _ = Task.Factory.StartNew(() => ReceiveLoopAsync(useBatch), CancellationToken.None,
+            options, TaskScheduler.Default).Unwrap();
     }
 
     public UdpSubscription[] GetSubscribers() => Volatile.Read(ref _snapshot);
@@ -278,19 +284,19 @@ internal sealed class UdpEndpointReceiver : IDisposable
         _cancellation.Dispose();
     }
 
-    private async Task ReceiveLoopAsync()
+    private async Task ReceiveLoopAsync(bool useBatch)
     {
         var buffer = ArrayPool<byte>.Shared.Rent(65536);
         EndPoint remoteEndPoint = new IPEndPoint(IPAddress.Any, 0);
         var consecutiveErrors = 0;
         var reportedMissingDestination = false;
-        LinuxUdpBatchReceiver? batch = null;
         try
         {
             var token = _cancellation.Token;
-            if (_boundToGroup && LinuxUdpBatchReceiver.IsSupported)
+            if (useBatch)
             {
-                batch = new LinuxUdpBatchReceiver(_socket.SafeHandle, _port);
+                // 必须在首次异步等待前运行。仅在批量读取不可用时回退到托管逐包接收。
+                ReceiveBatches(token);
             }
 
             while (!token.IsCancellationRequested)
@@ -299,21 +305,13 @@ internal sealed class UdpEndpointReceiver : IDisposable
                 {
                     if (_boundToGroup)
                     {
-                        var receive = _socket.ReceiveFromAsync(buffer.AsMemory(), SocketFlags.None, remoteEndPoint, token);
-                        // 同步完成意味着内核已有包可取，这时尝试批量取走随后排队的数据报。
-                        var wasQueued = receive.IsCompletedSuccessfully;
-                        var packet = await receive.ConfigureAwait(false);
+                        var packet = await _socket.ReceiveFromAsync(
+                            buffer.AsMemory(), SocketFlags.None, remoteEndPoint, token).ConfigureAwait(false);
                         consecutiveErrors = 0;
                         if (packet.ReceivedBytes > 0 && packet.RemoteEndPoint is IPEndPoint source)
                         {
                             Publish(buffer.AsSpan(0, packet.ReceivedBytes), GetSubscribers(), null,
                                 source.Address, source.Port, Stopwatch.GetTimestamp());
-                        }
-
-                        if (wasQueued && batch is not null && !token.IsCancellationRequested && !DrainQueuedDatagrams(batch))
-                        {
-                            batch.Dispose();
-                            batch = null;
                         }
 
                         continue;
@@ -388,29 +386,46 @@ internal sealed class UdpEndpointReceiver : IDisposable
         }
         finally
         {
-            batch?.Dispose();
             ArrayPool<byte>.Shared.Return(buffer);
         }
     }
 
-    private bool DrainQueuedDatagrams(LinuxUdpBatchReceiver batch)
+    private void ReceiveBatches(CancellationToken token)
     {
-        var count = batch.Read();
-        if (count <= 0)
+        using var batch = new LinuxUdpBatchReceiver(_socket.SafeHandle, _port);
+        try
         {
-            return count == 0;
-        }
-
-        var targets = GetSubscribers();
-        var receivedTimestamp = Stopwatch.GetTimestamp();
-        for (var i = 0; i < count; i++)
-        {
-            if (batch.TryGetPacket(i, out var payload, out var address, out var port))
+            while (!token.IsCancellationRequested)
             {
-                Publish(payload, targets, null, address, port, receivedTimestamp);
+                // 可读时立即唤醒，超时只用于空闲时检查取消。
+                if (!_socket.Poll(100_000, SelectMode.SelectRead)) continue;
+
+                int count;
+                do
+                {
+                    count = batch.Read();
+                    if (count < 0) return; // recvmmsg 不可用时回退到托管接收。
+                    var targets = GetSubscribers();
+                    var receivedTimestamp = Stopwatch.GetTimestamp();
+                    for (var i = 0; i < count; i++)
+                    {
+                        if (batch.TryGetPacket(i, out var payload, out var address, out var port))
+                        {
+                            Publish(payload, targets, null, address, port, receivedTimestamp);
+                        }
+                    }
+                }
+                while (count == LinuxUdpBatchReceiver.BatchSize && !token.IsCancellationRequested);
             }
         }
-        return true;
+        finally
+        {
+            if (batch.KernelDrops > 0)
+            {
+                Log.Warning("Linux UDP 内核接收队列丢包: {Group}:{Port}，累计 {Dropped} 个数据报",
+                    _boundAddress, _port, batch.KernelDrops);
+            }
+        }
     }
 
     private void Publish(ReadOnlySpan<byte> payload, UdpSubscription[] targets, IPAddress? destination,
@@ -497,6 +512,10 @@ internal sealed class UdpEndpointReceiver : IDisposable
             try
             {
                 socket.ReceiveBufferSize = ReceiveBufferBytes;
+                if (boundToGroup && LinuxUdpBatchReceiver.IsSupported)
+                {
+                    LinuxUdpBatchReceiver.Configure(socket, ReceiveBufferBytes);
+                }
                 var reportedBuffer = socket.ReceiveBufferSize;
                 // Linux SO_RCVBUF 汇报的值包含内核记账空间，是实际设置值的两倍。
                 var appliedBuffer = OperatingSystem.IsLinux() ? reportedBuffer / 2 : reportedBuffer;

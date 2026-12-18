@@ -11,6 +11,10 @@ internal sealed unsafe partial class LinuxUdpBatchReceiver(SafeSocketHandle sock
 {
     internal const int BatchSize = 32;
     private const int DatagramSize = 65536;
+    private const int SolSocket = 1;
+    private const int SoRcvbufForce = 33;
+    private const int SoRxqOvfl = 40;
+    private const int OverflowMessageLength = 16 + sizeof(uint); // cmsghdr + 计数，不包括尾部对齐
     private const int MessageDontWait = 0x40;
     private const int MessageTruncated = 0x20;
     private const int Interrupted = 4;
@@ -19,11 +23,39 @@ internal sealed unsafe partial class LinuxUdpBatchReceiver(SafeSocketHandle sock
     private readonly Message[] _messages = new Message[BatchSize];
     private readonly Ipv4SocketAddress[] _senders = new Ipv4SocketAddress[BatchSize];
     private byte[]? _payloads;
+    private uint _lastAddress;
+    private IPAddress? _lastSource;
+    public uint KernelDrops { get; private set; }
 
     internal static bool IsSupported => OperatingSystem.IsLinux() && BitConverter.IsLittleEndian &&
         RuntimeInformation.ProcessArchitecture is Architecture.X64 or Architecture.Arm64;
 
-    // 仅由接收循环调用。非阻塞读取，socket 的异步等待和取消仍由托管层负责。
+    // 仅调整本 socket，普通用户通常无 CAP_NET_ADMIN，保留已生效的 SO_RCVBUF。
+    internal static void Configure(Socket receiver, int requestedBytes)
+    {
+        if (receiver.ReceiveBufferSize / 2 < requestedBytes)
+        {
+            try
+            {
+                receiver.SetRawSocketOption(SolSocket, SoRcvbufForce, BitConverter.GetBytes(requestedBytes));
+            }
+            catch (SocketException)
+            {
+                // 系统限制下仍可依靠独立接收线程及时排空队列。
+            }
+        }
+
+        try
+        {
+            receiver.SetRawSocketOption(SolSocket, SoRxqOvfl, BitConverter.GetBytes(1));
+        }
+        catch (SocketException ex)
+        {
+            Log.Debug(ex, "Linux UDP 内核丢包统计不可用");
+        }
+    }
+
+    // 仅由接收循环调用，非阻塞地取走内核中已经排队的数据报。
     public int Read()
     {
         _payloads ??= ArrayPool<byte>.Shared.Rent(BatchSize * DatagramSize);
@@ -36,6 +68,7 @@ internal sealed unsafe partial class LinuxUdpBatchReceiver(SafeSocketHandle sock
             fixed (Ipv4SocketAddress* senders = _senders)
             {
                 var buffers = stackalloc IoVector[BatchSize];
+                var controls = stackalloc OverflowMessage[BatchSize];
                 for (var i = 0; i < BatchSize; i++)
                 {
                     buffers[i] = new IoVector { Base = payloads + i * DatagramSize, Length = DatagramSize };
@@ -46,7 +79,9 @@ internal sealed unsafe partial class LinuxUdpBatchReceiver(SafeSocketHandle sock
                             Name = senders + i,
                             NameLength = (uint)sizeof(Ipv4SocketAddress),
                             Vector = buffers + i,
-                            VectorLength = 1
+                            VectorLength = 1,
+                            Control = controls + i,
+                            ControlLength = (nuint)sizeof(OverflowMessage)
                         }
                     };
                 }
@@ -54,6 +89,16 @@ internal sealed unsafe partial class LinuxUdpBatchReceiver(SafeSocketHandle sock
                 var count = ReceiveMessages(socket.DangerousGetHandle().ToInt32(), messages, BatchSize, MessageDontWait, null);
                 if (count >= 0)
                 {
+                    // 组播地址绑定的 socket 只启用了 SO_RXQ_OVFL，值为收包时的累计丢包数。
+                    for (var i = count - 1; i >= 0; i--)
+                    {
+                        if (messages[i].Header.ControlLength >= OverflowMessageLength && controls[i].Length == OverflowMessageLength &&
+                            controls[i].Level == SolSocket && controls[i].Type == SoRxqOvfl)
+                        {
+                            KernelDrops = controls[i].Drops;
+                            break;
+                        }
+                    }
                     return count;
                 }
 
@@ -95,7 +140,12 @@ internal sealed unsafe partial class LinuxUdpBatchReceiver(SafeSocketHandle sock
         }
 
         payload = _payloads.AsSpan(index * DatagramSize, (int)message.Length);
-        source = new IPAddress(sender.Address);
+        if (_lastSource is null || _lastAddress != sender.Address)
+        {
+            _lastAddress = sender.Address;
+            _lastSource = new IPAddress(sender.Address);
+        }
+        source = _lastSource;
         sourcePort = BinaryPrimitives.ReverseEndianness(sender.Port);
         return true;
     }
@@ -127,6 +177,15 @@ internal sealed unsafe partial class LinuxUdpBatchReceiver(SafeSocketHandle sock
         public ushort Port;
         public uint Address;
         private ulong _padding;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct OverflowMessage
+    {
+        public nuint Length;
+        public int Level;
+        public int Type;
+        public uint Drops;
     }
 
     [StructLayout(LayoutKind.Sequential)]
