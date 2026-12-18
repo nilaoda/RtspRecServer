@@ -56,6 +56,12 @@ export type TsCheckSummary = {
     fecRecoveredPackets: number | null
     kernelDrops: number | null
   } | null
+  upstreamSignal?: {
+    count: number
+    timeSeconds: number
+    durationMs: number
+    nullPackets: number
+  } | null
   // 启动预热阶段的连续计数缺口（组播加入/接收预热），不计入错误统计
   startupContinuityGaps?: number
   // 启动预热阶段被忽略的错误/警告总数（包含连续计数缺口）

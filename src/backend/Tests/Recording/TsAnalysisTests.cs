@@ -4,6 +4,50 @@ namespace RtspRecServer.Tests.Recording;
 
 public class TsAnalysisTests
 {
+    [Theory]
+    [InlineData(3, 21600, true)]
+    [InlineData(3, 21600, true, true)]
+    [InlineData(2, 21600, false)] // 只有填充，没有 CC 缺口
+    [InlineData(3, 36000, false)] // 时钟跨度与到达包数不符
+    public void LiveSession_RequiresStableRateAndContinuityGapAfterNullBurst(int counter, long pcr,
+        bool expected, bool clockInGap = false)
+    {
+        using var session = new TsLiveAnalysisSession("test");
+        session.Append(CreatePsiPacket(0, 0, BuildPatSection(0x100)));
+        session.Append(CreatePsiPacket(0x100, 0, BuildPmtSection(0x101, (TsStreamTypes.H264, 0x101))));
+        session.Append(CreatePacket(0x101, 0, pcrBase: 0));
+        var padding = CreatePacket(0x1FFF, 0);
+        for (var i = 0; i < 39; i++)
+            session.Append(padding);
+        session.Append(CreatePacket(0x101, 1, pcrBase: 3600));
+        var middle = CreatePsiPacket(0, 1, BuildPatSection(0x100));
+        if (clockInGap)
+        {
+            middle = CreatePacket(0x101, 1, pcrBase: 12600);
+            middle[3] = 0x21; // 只有 adaptation field，携带 PCR
+            middle[4] = 183;
+        }
+        for (var i = 0; i < 199; i++)
+            session.Append(i == 99 ? middle : padding);
+        // 覆盖 CC 缺口和 PCR 同包，以及缺口先于下一个 PCR 到达两种顺序。
+        if (!clockInGap)
+            session.Append(CreatePacket(0x101, counter, pcrBase: pcr));
+        else
+        {
+            session.Append(CreatePacket(0x101, counter));
+            session.Append(CreatePacket(0x101, counter + 1, pcrBase: pcr + 90));
+        }
+
+        var summary = session.Complete()!;
+        Assert.Equal(expected, summary.UpstreamSignal is not null);
+        if (expected)
+        {
+            Assert.Equal(198, summary.UpstreamSignal!.NullPackets);
+            Assert.Equal(199, summary.UpstreamSignal.DurationMs);
+            Assert.Equal(1, summary.ErrorCount);
+        }
+    }
+
     [Fact]
     public void LiveSession_DetectsVideoAndAudioStreams()
     {

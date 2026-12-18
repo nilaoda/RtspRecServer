@@ -1,4 +1,4 @@
-import { formatBytes, formatDateTime } from '../shared/format'
+import { formatBytes, formatDateTime, formatDuration } from '../shared/format'
 import type { RecordingTaskDto, TsCheckAnomalyEvent, TsCheckSummary, TsStreamTrack } from '../../types'
 import { tsTrackText, tsVerdictClass, tsVerdictLabel } from './ts-display'
 import { Badge } from '@/components/ui/badge'
@@ -69,6 +69,7 @@ function TrackList({ title, tracks, fallback }: { title: string; tracks?: TsStre
 
 export function TsCheckDetails({ tsCheck, startedAt }: { tsCheck: TsCheckSummary; startedAt?: string | null }) {
   const reception = tsCheck.udpReception
+  const signal = tsCheck.upstreamSignal
   const startupTotal = tsCheck.startupAnomalies ?? tsCheck.startupContinuityGaps ?? 0
   const startupGaps = tsCheck.startupContinuityGaps ?? 0
   const anomalyEvents: TsCheckAnomalyEvent[] =
@@ -116,6 +117,16 @@ export function TsCheckDetails({ tsCheck, startedAt }: { tsCheck: TsCheckSummary
           )}
         </span>
       </div>
+
+      {signal && (
+        <div className="space-y-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs leading-5">
+          <div className="font-medium">疑似上游信号异常 · {signal.count} 次</div>
+          <p>
+            最近一次约在 {formatDuration(signal.timeSeconds * 1000)}，音视频中断约 {signal.durationMs} 毫秒，
+            期间收到 {signal.nullPackets.toLocaleString()} 个空包。码流速率稳定，恢复时出现连续计数缺口。
+          </p>
+        </div>
+      )}
 
       <div className="divide-y rounded-md border">
         <dl className="grid grid-cols-2 divide-x py-2">
@@ -209,12 +220,12 @@ export default function TsCheckDialog({
 
   return (
     <Dialog open={task != null} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[85dvh] max-w-[calc(100vw-2rem)] overflow-y-auto sm:max-w-[480px]">
-        <DialogHeader>
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] max-w-[calc(100vw-2rem)] flex-col overflow-hidden p-4 sm:max-w-[480px] sm:p-6">
+        <DialogHeader className="shrink-0 pr-6">
           <DialogTitle>TS 检测详情</DialogTitle>
           <DialogDescription className="space-y-0.5">
             <span className="block truncate">{task?.displayName || task?.taskName || '--'}</span>
-            <span className="block text-xs">{task?.channelName}</span>
+            <span className="block truncate text-xs">{task?.channelName}</span>
             {isRecording && (
               <span className="mt-1 inline-flex items-center gap-1 text-xs text-primary">
                 <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-primary" />
@@ -224,15 +235,17 @@ export default function TsCheckDialog({
           </DialogDescription>
         </DialogHeader>
 
-        {tsCheck ? (
-          <TsCheckDetails tsCheck={tsCheck} startedAt={task?.startedAt} />
-        ) : (
-          <div className="text-sm text-muted-foreground">
-            {isRecording ? '正在等待检测数据…' : '暂无检测数据'}
-          </div>
-        )}
+        <div className="min-h-0 overflow-y-auto overscroll-contain">
+          {tsCheck ? (
+            <TsCheckDetails tsCheck={tsCheck} startedAt={task?.startedAt} />
+          ) : (
+            <div className="text-sm text-muted-foreground">
+              {isRecording ? '正在等待检测数据…' : '暂无检测数据'}
+            </div>
+          )}
+        </div>
 
-        <DialogFooter>
+        <DialogFooter className="shrink-0">
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             关闭
           </Button>

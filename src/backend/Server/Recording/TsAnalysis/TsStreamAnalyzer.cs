@@ -282,6 +282,7 @@ public sealed partial class TsStreamAnalyzer : IDisposable
         _dataStarted = false;
         _lastProgressTicks = 0;
         _packetIndex = 0;
+        _signal = default;
         _syncOffset = -1;
         _pendingSyncLossOffset = -1;
         _pendingSyncLossBytes = 0;
@@ -445,6 +446,11 @@ public sealed partial class TsStreamAnalyzer : IDisposable
             state.TimelineIntervalPacketCount++;
             _timelineIntervalPacketCount++;
         }
+
+        if (info.Discontinuity || transportError || !info.IsValid)
+            _signal = default;
+        else if (info.HasPayload && state.IsAudioVideo)
+            ObserveMediaPacket();
 
         if (transportError)
         {
@@ -702,6 +708,8 @@ public sealed partial class TsStreamAnalyzer : IDisposable
             else
                 state.PcrCadence.Observe(clockDelta);
         }
+        if (state.Summary.IsPcrPid && _result.Programs.Count == 1)
+            ObserveSignalClock(state, pcr);
         state.LastPcrPacketIndex = _packetIndex;
         state.LastPcrDecodeTimestamp = decodeTimestamp;
 
@@ -975,7 +983,10 @@ public sealed partial class TsStreamAnalyzer : IDisposable
                 };
             }
             _streamPidPrograms[elementaryPid] = programNumber;
-            var summary = GetPidState(elementaryPid).Summary;
+            var streamState = GetPidState(elementaryPid);
+            streamState.IsAudioVideo = TsStreamTypes.IsVideo(streamInfo.StreamType) ||
+                                       TsStreamTypes.IsAudio(streamInfo.StreamType, streamInfo.SupplementaryStreamType);
+            var summary = streamState.Summary;
             summary.StreamType = streamInfo.StreamType;
             summary.SupplementaryStreamType = streamInfo.SupplementaryStreamType;
             summary.Language = streamInfo.Language;
@@ -983,7 +994,10 @@ public sealed partial class TsStreamAnalyzer : IDisposable
             offset += 5 + infoLength;
         }
         if (catalogChanged)
+        {
+            _signal = default;
             _lastCatalogChangePacket = _packetIndex;
+        }
         // PCR 或参与同步比较的轨道变化后，按新节目表重新选择视频 PID 和建立基线。
         if (HasFeature(TsStreamAnalyzeFeatures.AvSyncValidation) &&
             (syncTracksChanged || previousSyncTracks is { Count: > 0 }))
@@ -1623,6 +1637,11 @@ public sealed partial class TsStreamAnalyzer : IDisposable
             return;
         }
 
+        if (type == TsCheckEventType.ContinuityGap && GetPidState(pid).IsAudioVideo)
+            ObserveMediaGap(packetIndex);
+        else if (type == TsCheckEventType.SyncLoss)
+            _signal = default;
+
         if (severity == TsCheckSeverity.Error)
             _errorCount++;
         else if (severity == TsCheckSeverity.Warning)
@@ -1747,6 +1766,7 @@ public sealed partial class TsStreamAnalyzer : IDisposable
         {
             ContinuityErrors = continuityErrors,
             TransportErrors = transportErrors,
+            UpstreamSignal = _result.UpstreamSignal,
             StartupContinuityGaps = _startupContinuityGaps,
             StartupAnomalies = _startupAnomalies
         });
@@ -2118,6 +2138,7 @@ public sealed partial class TsStreamAnalyzer : IDisposable
     private sealed class PidState(TsCheckPidSummary summary)
     {
         public TsCheckPidSummary Summary { get; } = summary;
+        public bool IsAudioVideo;
         public bool HasContinuity;
         public int LastContinuityCounter;
         // -2 等待当前候选的首包，-1 未参与；非负数为已核对的首包索引。

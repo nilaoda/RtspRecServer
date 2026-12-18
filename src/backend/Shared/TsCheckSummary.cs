@@ -19,6 +19,8 @@ public sealed record TsCheckAnomalyEvent
 /// <summary>本任务收流期间的累计值。未启用或平台无法提供的指标为 null。</summary>
 public sealed record UdpReceptionSummary(long? RtpMissingPackets, long? FecRecoveredPackets, long? KernelDrops);
 
+public sealed record UpstreamSignalAnomaly(int Count, double TimeSeconds, int DurationMs, long NullPackets);
+
 public sealed record TsCheckSummary
 {
     public string Verdict { get; init; } = "unknown";
@@ -26,6 +28,8 @@ public sealed record TsCheckSummary
     public int WarningCount { get; init; }
     public long? ContinuityErrors { get; init; }
     public long? TransportErrors { get; init; }
+    /// <summary>疑似上游信号异常累计次数和最近一次的码流特征。</summary>
+    public UpstreamSignalAnomaly? UpstreamSignal { get; init; }
     public UdpReceptionSummary? UdpReception { get; init; }
     /// <summary>启动预热阶段的连续计数缺口数（组播加入/接收预热），不计入错误统计。</summary>
     public long StartupContinuityGaps { get; init; }
