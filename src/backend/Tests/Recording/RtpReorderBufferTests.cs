@@ -120,7 +120,7 @@ public class RtpReorderBufferTests
         using var datagram = new UdpDatagram([1, 2, 3], start);
 
         Assert.Empty(buffer.Push(65534, datagram, datagram.Payload));
-        Assert.False(buffer.TryReleaseInOrder(65535));
+        Assert.False(buffer.TryReleaseInOrder(65535, datagram));
         var first = Assert.Single(buffer.ReleaseDue(afterWindow));
         using (first)
         {
@@ -128,9 +128,9 @@ public class RtpReorderBufferTests
             Assert.Equal(65534L, first.Sequence);
         }
 
-        Assert.True(buffer.TryReleaseInOrder(65535));
-        Assert.True(buffer.TryReleaseInOrder(0));
-        Assert.False(buffer.TryReleaseInOrder(2));
+        Assert.True(buffer.TryReleaseInOrder(65535, datagram));
+        Assert.True(buffer.TryReleaseInOrder(0, datagram));
+        Assert.False(buffer.TryReleaseInOrder(2, datagram));
 
         using var two = new UdpDatagram([2], afterWindow);
         Assert.Empty(buffer.Push(2, two, two.Payload));

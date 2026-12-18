@@ -12,10 +12,12 @@ internal sealed class RtpReorderBuffer : IDisposable
 {
     private static readonly TimeSpan DefaultDelay = TimeSpan.FromMilliseconds(80);
     private static readonly TimeSpan FecDefaultDelay = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan FecProbeDuration = TimeSpan.FromSeconds(5);
     private const int DefaultMaxPackets = 512;
     private const int FecHistoryCapacity = 1024;
 
     private readonly TimeSpan _delay;
+    private readonly TimeSpan _fecDelay;
     private readonly int _maxPackets;
     private readonly RtpFecDecoder? _fec;
     private readonly SortedDictionary<long, BufferedRtpPacket> _packets = new();
@@ -36,17 +38,24 @@ internal sealed class RtpReorderBuffer : IDisposable
 
     public RtpReorderBuffer(TimeSpan? delay = null, int maxPackets = DefaultMaxPackets, RtpFecDecoder? fec = null)
     {
-        _delay = delay ?? (fec is null ? DefaultDelay : FecDefaultDelay);
+        _delay = delay ?? DefaultDelay;
+        _fecDelay = delay ?? FecDefaultDelay;
         _maxPackets = Math.Max(1, maxPackets);
         _fec = fec;
     }
 
-    public bool TryReleaseInOrder(ushort sequence)
+    public bool TryReleaseInOrder(ushort sequence, UdpDatagram datagram)
     {
-        if (_disposed || _fec is not null || !_hasReleased || _packets.Count != 0 ||
+        if (_disposed || !_hasReleased || _packets.Count != 0 ||
             sequence != unchecked((ushort)_nextSequence))
         {
             return false;
+        }
+
+        if (_fec is not null)
+        {
+            AddHistory(_nextSequence, datagram);
+            _fec.ReleaseExpired(_nextSequence + 1);
         }
 
         _referenceSequence = _nextSequence++;
@@ -96,18 +105,6 @@ internal sealed class RtpReorderBuffer : IDisposable
         return ReleaseDue(datagram.ReceivedTimestamp);
     }
 
-    // FEC 包到达后可能补齐恢复所需冗余，立即尝试消化当前未补齐的序列。
-    public IReadOnlyList<BufferedRtpPacket> ProcessFecPacket(ReadOnlySpan<byte> packet, long timestamp)
-    {
-        if (_disposed || _fec is null)
-        {
-            return [];
-        }
-
-        _fec.ProcessPacket(packet, ReferenceSequence, BaseSequence);
-        return ReleaseDue(timestamp);
-    }
-
     public TimeSpan? GetReleaseDelay(long timestamp)
     {
         return _packets.Count == 0 ? null : DelayRemaining(_packets.First().Value, timestamp);
@@ -150,6 +147,18 @@ internal sealed class RtpReorderBuffer : IDisposable
             if (!due)
             {
                 break;
+            }
+
+            // 缺口可能跨组。前一组无法恢复时，仍给后续组一次恢复机会。
+            if (_fec is not null && _hasReleased && packet.Sequence > _nextSequence)
+            {
+                var nextGroup = _fec.NextGroupStart(_nextSequence, packet.Sequence);
+                if (nextGroup < packet.Sequence)
+                {
+                    MissingSequences += nextGroup - _nextSequence;
+                    _nextSequence = nextGroup;
+                    continue;
+                }
             }
 
             _packets.Remove(first.Key);
@@ -202,8 +211,22 @@ internal sealed class RtpReorderBuffer : IDisposable
         }
     }
 
-    private TimeSpan DelayRemaining(BufferedRtpPacket packet, long timestamp) =>
-        _delay - Stopwatch.GetElapsedTime(_hasReleased ? packet.Datagram.ReceivedTimestamp : _startupTimestamp, timestamp);
+    public bool IsFecProbeExpired(long timestamp) =>
+        _initialized && _fec is { FecPacketsReceived: 0 } &&
+        Stopwatch.GetElapsedTime(_startupTimestamp, timestamp) >= FecProbeDuration;
+
+    private TimeSpan DelayRemaining(BufferedRtpPacket packet, long timestamp)
+    {
+        // 首批包只等普通乱序窗口。缺口按首个后续包的到达时间决定等待时长，避免探测结束时截短已有窗口。
+        if (!_hasReleased)
+        {
+            return _delay - Stopwatch.GetElapsedTime(_startupTimestamp, timestamp);
+        }
+
+        var received = packet.Datagram.ReceivedTimestamp;
+        var delay = _fec is not null && !IsFecProbeExpired(received) ? _fecDelay : _delay;
+        return delay - Stopwatch.GetElapsedTime(received, timestamp);
+    }
 
     private long ExtendSequence(ushort sequence)
     {

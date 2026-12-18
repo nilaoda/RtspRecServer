@@ -150,7 +150,8 @@ public class RtpFecDecoderTests
         IReadOnlyList<BufferedRtpPacket> released = [];
         foreach (var fecPacket in fecPackets)
         {
-            released = reorder.ProcessFecPacket(fecPacket, releaseTimestamp);
+            decoder.ProcessPacket(fecPacket, reorder.ReferenceSequence, reorder.BaseSequence);
+            released = reorder.ReleaseDue(releaseTimestamp);
             if (released.Count > 0)
             {
                 break;
@@ -167,6 +168,111 @@ public class RtpFecDecoderTests
         finally
         {
             foreach (var packet in released)
+            {
+                packet.Dispose();
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(97)]
+    [InlineData(127)]
+    public void MixedPortAllowsMediaWithDynamicPayloadType(byte payloadType)
+    {
+        using var decoder = new RtpFecDecoder(8000, "rtp://239.1.1.1:8000?fec=8000");
+        var packet = CreateRtpPacket(1, payloadType, new byte[188]);
+        packet[12] = 0x47;
+        Assert.False(decoder.ProcessPacket(packet, null, null));
+        Assert.Equal(0, decoder.FecPacketsIgnored);
+    }
+
+    [Fact]
+    public void RetriesCorruptRecoveryOnlyWhenNewParityArrives()
+    {
+        var media = CreateMediaPackets(3, 0);
+        ReadOnlyMemory<byte>? GetPacket(long sequence) => sequence == 1 ? null : media[sequence];
+        var parity = EncodeFecPackets(media, 0, 3, 2, 127);
+        parity[0][24 + 12] ^= 1;
+        using var decoder = new RtpFecDecoder(8002, "rtp://239.1.1.1:8000?fec=8002");
+        decoder.ProcessPacket(parity[0], null, null);
+        Assert.False(decoder.TryRecover(1, GetPacket, out _));
+        Assert.False(decoder.TryRecover(1, GetPacket, out _));
+        Assert.Equal(1, decoder.RecoveryFailures);
+
+        decoder.ProcessPacket(parity[1], null, null);
+        Assert.True(decoder.TryRecover(1, GetPacket, out var payload));
+        Assert.Equal(media[1][12..], payload);
+        Assert.Equal(2, decoder.RecoveryAttempts);
+    }
+
+    [Fact]
+    public void RecoversNextGroupWhenGapStartsBeforeIt()
+    {
+        var media = CreateMediaPackets(5, 10);
+        var parity = EncodeFecPackets(media[2..], 12, 3, 1, 127)[0];
+        using var decoder = new RtpFecDecoder(8002, "rtp://239.1.1.1:8000?fec=8002");
+        using var reorder = new RtpReorderBuffer(fec: decoder);
+        foreach (var index in new[] { 0, 3, 4 })
+        {
+            using var datagram = new UdpDatagram(media[index], 0);
+            Assert.Empty(reorder.Push((ushort)(10 + index), datagram, datagram.Payload[12..]));
+        }
+
+        decoder.ProcessPacket(parity, reorder.ReferenceSequence, reorder.BaseSequence);
+        var released = reorder.Flush();
+        try
+        {
+            Assert.Equal(new long[] { 10, 12, 13, 14 }, released.Select(packet => packet.Sequence));
+            Assert.Equal(media[2][12..], released[1].Payload.ToArray());
+            Assert.Equal(1, reorder.MissingSequences);
+        }
+        finally
+        {
+            foreach (var packet in released)
+            {
+                packet.Dispose();
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(100, 1000)]
+    [InlineData(4950, 1000)]
+    [InlineData(5100, 80)]
+    public void RecordsDuringProbeAndRecoversWithLateParity(int gapMilliseconds, int expectedWindowMilliseconds)
+    {
+        var media = CreateMediaPackets(4, 10);
+        var parity = EncodeFecPackets(media, 10, 4, 1, 127)[0];
+        using var decoder = new RtpFecDecoder(8002, "rtp://239.1.1.1:8000?fec=8002");
+        using var reorder = new RtpReorderBuffer(fec: decoder);
+        using var first = new UdpDatagram(media[0], 0);
+        Assert.Empty(reorder.Push(10, first, first.Payload[12..]));
+        Assert.Equal(TimeSpan.FromMilliseconds(80), reorder.GetReleaseDelay(0));
+        using var released = Assert.Single(reorder.ReleaseDue(Stopwatch.Frequency / 10));
+        Assert.Equal(10, released.Sequence);
+
+        using var second = new UdpDatagram(media[1], Stopwatch.Frequency / 10);
+        Assert.True(reorder.TryReleaseInOrder(11, second));
+        var gapTime = Stopwatch.Frequency * gapMilliseconds / 1000;
+        using var fourth = new UdpDatagram(media[3], gapTime);
+        Assert.Empty(reorder.Push(13, fourth, fourth.Payload[12..]));
+        Assert.Equal(TimeSpan.FromMilliseconds(expectedWindowMilliseconds), reorder.GetReleaseDelay(gapTime));
+
+        var parityDelay = expectedWindowMilliseconds / 2;
+        var parityTime = gapTime + Stopwatch.Frequency * parityDelay / 1000;
+        Assert.Empty(reorder.ReleaseDue(parityTime));
+        decoder.ProcessPacket(parity, reorder.ReferenceSequence, reorder.BaseSequence);
+        var ready = reorder.ReleaseDue(parityTime);
+        try
+        {
+            Assert.Equal(new long[] { 12, 13 }, ready.Select(packet => packet.Sequence));
+            Assert.Equal(media[2][12..], ready[0].Payload.ToArray());
+            Assert.Equal(0, reorder.MissingSequences);
+            Assert.False(reorder.IsFecProbeExpired(6 * Stopwatch.Frequency));
+        }
+        finally
+        {
+            foreach (var packet in ready)
             {
                 packet.Dispose();
             }

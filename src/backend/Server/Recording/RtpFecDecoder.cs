@@ -27,7 +27,6 @@ internal sealed class RtpFecDecoder : IDisposable
     private readonly int _fecPort;
     private readonly string _url;
     private readonly List<FecGroup> _groups = [];
-    private bool _activatedLogged;
     private bool _disposed;
 
     public RtpFecDecoder(int fecPort, string url)
@@ -53,22 +52,24 @@ internal sealed class RtpFecDecoder : IDisposable
 
         if (!TryParsePacket(packet, out var header))
         {
-            FecPacketsIgnored++;
-            return true;
+            // 混合端口的正常媒体也可能使用动态负载类型 97 或 127。
+            if (!RtpPayloadParser.TryGetRtpPayloadSegment(packet, out var offset, out var length) ||
+                !MpegTsValidator.LooksLikeMpegTs(packet.Slice(offset, length)))
+            {
+                FecPacketsIgnored++;
+            }
+            return false;
         }
 
         FecPacketsReceived++;
-        if (!_activatedLogged)
+        if (FecPacketsReceived == 1)
         {
-            _activatedLogged = true;
             Log.Information(
-                "RTP FEC 已收到有效 FEC 包，开始尝试丢包恢复: 组 {Begin}-{End}，k={K}，m={M}，RTP长度={RtpLength}，FEC端口={FecPort}: {Url}",
-                header.BeginSequence,
-                header.EndSequence,
+                "RTP FEC 已激活: 端口 {FecPort}，k={K}，m={M}，RTP 长度 {RtpLength}: {Url}",
+                _fecPort,
                 header.K,
                 header.M,
                 header.RtpLength,
-                _fecPort,
                 _url);
         }
 
@@ -112,7 +113,9 @@ internal sealed class RtpFecDecoder : IDisposable
             var parity = new byte[header.RtpLength];
             packet.Slice(header.ParityOffset, header.RtpLength).CopyTo(parity);
             group.Parity[header.RedundancyIndex] = parity;
-            group.FecReceivedCount++;
+            // 后续重试优先使用新到的校验包，避免一直选中同一条损坏的校验方程。
+            group.ParityIndices.Insert(0, header.RedundancyIndex);
+            group.LastAttemptMissing = null;
         }
 
         return true;
@@ -148,6 +151,19 @@ internal sealed class RtpFecDecoder : IDisposable
         return true;
     }
 
+    public long NextGroupStart(long sequence, long limit)
+    {
+        foreach (var group in _groups)
+        {
+            if (group.BeginSequence > sequence && group.BeginSequence < limit)
+            {
+                limit = group.BeginSequence;
+            }
+        }
+
+        return limit;
+    }
+
     public void ReleaseExpired(long baseSequence)
     {
         for (var i = _groups.Count - 1; i >= 0; i--)
@@ -178,14 +194,19 @@ internal sealed class RtpFecDecoder : IDisposable
 
         _disposed = true;
         _groups.Clear();
+        if (RecoveryAttempts == 0 && FecPacketsIgnored == 0)
+        {
+            return;
+        }
+
         Log.Information(
-            "RTP FEC 统计: 收到有效 FEC 包 {FecPackets} 个，忽略无效包 {Ignored} 个，恢复尝试 {Attempts} 次，成功恢复 {Recovered} 个包，失败 {Failures} 次，FEC端口={FecPort}: {Url}",
+            "RTP FEC 统计: 端口 {FecPort}，收到 {FecPackets}，忽略 {Ignored}，尝试解码 {Attempts} 次，失败 {Failures} 次，解码出 {Recovered} 个包: {Url}",
+            _fecPort,
             FecPacketsReceived,
             FecPacketsIgnored,
             RecoveryAttempts,
-            RecoveredPackets,
             RecoveryFailures,
-            _fecPort,
+            RecoveredPackets,
             _url);
     }
 
@@ -217,7 +238,6 @@ internal sealed class RtpFecDecoder : IDisposable
 
         header = new FecPacketHeader(
             beginSequence,
-            endSequence,
             k,
             redundancyCount,
             redundancyIndex,
@@ -241,15 +261,20 @@ internal sealed class RtpFecDecoder : IDisposable
             else
             {
                 missing.Add(i);
+                if (missing.Count > group.ParityIndices.Count)
+                {
+                    return false;
+                }
             }
         }
 
-        if (missing.Count == 0 || missing.Count > group.M ||
-            received.Count + group.FecReceivedCount < group.K)
+        // 组外的媒体包也会触发重排，缺包和校验包均未变化时无需重复求解。
+        if (missing.Count == 0 || (group.LastAttemptMissing is not null && group.LastAttemptMissing.SequenceEqual(missing)))
         {
             return false;
         }
 
+        group.LastAttemptMissing = missing;
         RecoveryAttempts++;
         var generator = RsFecGenerator.Get(group.K, group.M);
         if (generator is null)
@@ -261,21 +286,7 @@ internal sealed class RtpFecDecoder : IDisposable
         // 收到数据包对应的方程是单位向量，消去这些已知项后只需对缺失包做 l×l 求逆。
         // 相比直接构造 k×k 方程组，常见少量丢包时矩阵运算从 k^3 降到 l^3。
         var missingCount = missing.Count;
-        var fecIndices = new List<int>(missingCount);
-        for (var i = 0; i < group.M && fecIndices.Count < missingCount; i++)
-        {
-            if (group.Parity[i] is not null)
-            {
-                fecIndices.Add(i);
-            }
-        }
-
-        if (fecIndices.Count < missingCount)
-        {
-            RecoveryFailures++;
-            return false;
-        }
-
+        var fecIndices = group.ParityIndices;
         var equations = new byte[missingCount][];
         for (var row = 0; row < missingCount; row++)
         {
@@ -335,7 +346,7 @@ internal sealed class RtpFecDecoder : IDisposable
             if (recovered.Length < 12 || (recovered[0] >> 6) != 2 ||
                 BinaryPrimitives.ReadUInt16BigEndian(recovered.AsSpan(2, 2)) != expectedSequence ||
                 !RtpPayloadParser.TryGetRtpPayloadSegment(recovered, out var payloadOffset, out var payloadLength) ||
-                payloadLength <= 0)
+                !MpegTsValidator.LooksLikeMpegTs(recovered.AsSpan(payloadOffset, payloadLength)))
             {
                 RecoveryFailures++;
                 return false;
@@ -350,12 +361,6 @@ internal sealed class RtpFecDecoder : IDisposable
         }
 
         RecoveredPackets += decodedPayloads.Count;
-        Log.Debug(
-            "RTP FEC 恢复成功: 组 {Begin}-{End}，恢复 {Count} 个包: {Url}",
-            group.BeginSequence,
-            group.EndSequence,
-            decodedPayloads.Count,
-            _url);
         return true;
     }
 
@@ -403,7 +408,6 @@ internal sealed class RtpFecDecoder : IDisposable
 
     private readonly record struct FecPacketHeader(
         ushort BeginSequence,
-        ushort EndSequence,
         int K,
         int M,
         int RedundancyIndex,
@@ -418,7 +422,8 @@ internal sealed class RtpFecDecoder : IDisposable
         public int M { get; } = m;
         public int RtpLength { get; } = rtpLength;
         public byte[]?[] Parity { get; } = new byte[]?[m];
-        public int FecReceivedCount { get; set; }
+        public List<int> ParityIndices { get; } = new(m);
+        public List<int>? LastAttemptMissing { get; set; }
         public Dictionary<long, byte[]> RecoveredPayloads { get; } = [];
     }
 }

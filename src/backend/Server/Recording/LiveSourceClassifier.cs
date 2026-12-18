@@ -83,9 +83,6 @@ internal static class LiveSourceClassifier
     public static bool IsHls(string url) =>
         TryGetHttpUri(url, out _) && !IsHttpLive(url);
 
-    internal static bool HasQueryParameter(string url, string name) =>
-        TryGetHttpUri(url, out var uri) && HasQueryParameter(uri, name);
-
     /// <summary>HLS URL 带固定起止时间时按回放任务处理。</summary>
     public static bool IsHlsCatchup(string url)
     {

@@ -76,6 +76,7 @@ internal sealed class UdpSubscription : IAsyncDisposable
 
     public IPAddress? GroupAddress { get; }
     internal long DroppedCount;
+    internal long NextDropLogTimestamp;
 
     // 返回 true 时由队列接管引用，包括因达到容量限制而主动丢弃的数据报。
     internal bool TryWrite(UdpDatagram datagram)
@@ -94,6 +95,9 @@ internal sealed class UdpSubscription : IAsyncDisposable
         ReleaseBufferedBytes(datagram);
         return false;
     }
+
+    public bool HasPacketThrough(long timestamp) =>
+        _channel.Reader.TryPeek(out var packet) && packet.ReceivedTimestamp <= timestamp;
 
     public bool TryRead([NotNullWhen(true)] out UdpDatagram? datagram)
     {
@@ -439,7 +443,10 @@ internal sealed class UdpEndpointReceiver : IDisposable
     private void ReportDrop(UdpSubscription target)
     {
         var dropped = Interlocked.Increment(ref target.DroppedCount);
-        if (dropped == 1 || dropped % 1000 == 0)
+        var now = Stopwatch.GetTimestamp();
+        var nextLog = Volatile.Read(ref target.NextDropLogTimestamp);
+        if (now >= nextLog &&
+            Interlocked.CompareExchange(ref target.NextDropLogTimestamp, now + 30 * Stopwatch.Frequency, nextLog) == nextLog)
         {
             Log.Warning(
                 "UDP 接收队列积压，已丢弃 {Count} 个数据报：端口 {Port}，组播组 {Group}",

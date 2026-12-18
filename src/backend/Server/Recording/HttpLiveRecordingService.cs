@@ -45,11 +45,6 @@ public sealed class HttpLiveRecordingService : IRecordingService
         using var analysis = onProgress is null
             ? null
             : new TsLiveAnalysisSession(task.TaskName, TsLiveAnalysisSession.StartupWarmupSeconds);
-        if (LiveSourceClassifier.HasQueryParameter(task.Url, "fec"))
-        {
-            Log.Information("HTTP 直播地址携带 fec 参数，录制端不单独解码，需由上游 HTTP 代理处理: {Url}", task.Url);
-        }
-
         Stream? sink = output;
         FileStream? ownedFile = null;
 
