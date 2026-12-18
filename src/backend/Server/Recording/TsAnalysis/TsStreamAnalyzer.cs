@@ -1724,6 +1724,7 @@ public sealed partial class TsStreamAnalyzer : IDisposable
         var pidSnapshot = new TsCheckPidProgress[_result.Pids.Count + (_globalErrorCount + _globalWarningCount > 0 ? 1 : 0)];
         var snapshotIndex = 0;
         long continuityErrors = 0;
+        long transportErrors = 0;
         if (_globalErrorCount + _globalWarningCount > 0)
         {
             pidSnapshot[snapshotIndex++] = new TsCheckPidProgress(
@@ -1733,6 +1734,7 @@ public sealed partial class TsStreamAnalyzer : IDisposable
         foreach (var pid in _result.Pids.Values)
         {
             continuityErrors += pid.ContinuityErrors;
+            transportErrors += pid.TransportErrors;
             pidSnapshot[snapshotIndex++] = new TsCheckPidProgress(
                 pid.Pid, pid.PacketCount, pid.ErrorCount, pid.WarningCount, pid.ProgramNumber,
                 pid.StreamType, pid.MpegAudioLayer, pid.SupplementaryStreamType, pid.Language,
@@ -1744,6 +1746,7 @@ public sealed partial class TsStreamAnalyzer : IDisposable
             pidSnapshot, progressEvent, _result.Timeline.ToArray())
         {
             ContinuityErrors = continuityErrors,
+            TransportErrors = transportErrors,
             StartupContinuityGaps = _startupContinuityGaps,
             StartupAnomalies = _startupAnomalies
         });

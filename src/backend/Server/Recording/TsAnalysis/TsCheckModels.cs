@@ -331,6 +331,7 @@ public readonly record struct TsCheckProgress(
     TsCheckTimelineBucket[] Timeline)
 {
     public long ContinuityErrors { get; init; }
+    public long TransportErrors { get; init; }
     public long StartupContinuityGaps { get; init; }
     public long StartupAnomalies { get; init; }
     public double Percent => FileSize > 0 ? BytesScanned * 100.0 / FileSize : 0;

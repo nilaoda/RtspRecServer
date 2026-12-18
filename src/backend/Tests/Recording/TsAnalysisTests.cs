@@ -396,6 +396,7 @@ public class TsAnalysisTests
         Assert.Equal(1, summary!.StartupAnomalies);
         Assert.Equal(0, summary.StartupContinuityGaps);
         Assert.Equal(0, summary.ContinuityErrors);
+        Assert.Equal(1, summary.TransportErrors);
         Assert.Equal(1, summary.ErrorCount);
         Assert.Equal("error", summary.Verdict);
     }

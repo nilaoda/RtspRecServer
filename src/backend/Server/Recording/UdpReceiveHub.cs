@@ -75,6 +75,7 @@ internal sealed class UdpSubscription : IAsyncDisposable
     }
 
     public IPAddress? GroupAddress { get; }
+    public UdpReceptionStats? Reception { get; init; }
     internal long DroppedCount;
     internal long NextDropLogTimestamp;
 
@@ -161,6 +162,7 @@ internal sealed class UdpEndpointReceiver : IDisposable
     private readonly object _sync = new();
     private readonly Socket _socket;
     private readonly bool _boundToGroup;
+    private bool _kernelStatsEnabled;
     private readonly IPAddress _boundAddress;
     private readonly IPAddress? _multicastInterface;
     private readonly int _port;
@@ -179,7 +181,7 @@ internal sealed class UdpEndpointReceiver : IDisposable
         _getWildcardSubscribers = getWildcardSubscribers;
         _boundAddress = key.BindAddress;
         _boundToGroup = OperatingSystem.IsLinux() && IsMulticast(key.BindAddress);
-        _socket = CreateSocket(key.BindAddress, key.Port, _boundToGroup);
+        _socket = CreateSocket(key.BindAddress, key.Port, _boundToGroup, out _kernelStatsEnabled);
         _membershipRefresh = new Timer(RefreshMemberships, null, MembershipRefreshInterval, MembershipRefreshInterval);
         // Linux 组播批量接收、Windows 和 macOS 同步接收均按 socket 独占一个线程，
         // 避免收包与写盘、TS 检测竞争线程池，导致内核队列溢出。
@@ -193,7 +195,8 @@ internal sealed class UdpEndpointReceiver : IDisposable
 
     public UdpSubscription[] GetSubscribers() => Volatile.Read(ref _snapshot);
 
-    public UdpSubscription Subscribe(IPAddress? groupAddress, int capacity, Action<UdpSubscription> onDispose)
+    public UdpSubscription Subscribe(IPAddress? groupAddress, int capacity, Action<UdpSubscription> onDispose,
+        UdpReceptionStats? reception)
     {
         lock (_sync)
         {
@@ -212,7 +215,8 @@ internal sealed class UdpEndpointReceiver : IDisposable
                 _groupRefs[groupAddress] = count + 1;
             }
 
-            var subscription = new UdpSubscription(groupAddress, capacity, onDispose, ReportDrop);
+            if (!_kernelStatsEnabled) reception?.DisableKernelStats();
+            var subscription = new UdpSubscription(groupAddress, capacity, onDispose, ReportDrop) { Reception = reception };
             _subscriptions.Add(subscription);
             Volatile.Write(ref _snapshot, _subscriptions.ToArray());
             return subscription;
@@ -427,6 +431,7 @@ internal sealed class UdpEndpointReceiver : IDisposable
     private void ReceiveBatches(CancellationToken token)
     {
         using var batch = new LinuxUdpBatchReceiver(_socket.SafeHandle, _port);
+        uint previousDrops = 0;
         try
         {
             while (!token.IsCancellationRequested)
@@ -438,8 +443,24 @@ internal sealed class UdpEndpointReceiver : IDisposable
                 do
                 {
                     count = batch.Read();
-                    if (count < 0) return; // recvmmsg 不可用时回退到托管接收。
+                    if (count < 0)
+                    {
+                        // 回退到托管接收后，无法再读取 SO_RXQ_OVFL。
+                        lock (_sync)
+                        {
+                            _kernelStatsEnabled = false;
+                            foreach (var target in _subscriptions) target.Reception?.DisableKernelStats();
+                        }
+                        return;
+                    }
+
                     var targets = GetSubscribers();
+                    if (batch.KernelDrops != previousDrops)
+                    {
+                        var dropped = unchecked(batch.KernelDrops - previousDrops);
+                        previousDrops = batch.KernelDrops;
+                        foreach (var target in targets) target.Reception?.AddKernelDrops(dropped);
+                    }
                     var receivedTimestamp = Stopwatch.GetTimestamp();
                     for (var i = 0; i < count; i++)
                     {
@@ -505,8 +526,9 @@ internal sealed class UdpEndpointReceiver : IDisposable
         }
     }
 
-    private static Socket CreateSocket(IPAddress bindAddress, int port, bool boundToGroup)
+    private static Socket CreateSocket(IPAddress bindAddress, int port, bool boundToGroup, out bool kernelStatsEnabled)
     {
+        kernelStatsEnabled = false;
         var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
         try
         {
@@ -548,7 +570,7 @@ internal sealed class UdpEndpointReceiver : IDisposable
                 socket.ReceiveBufferSize = ReceiveBufferBytes;
                 if (boundToGroup && LinuxUdpBatchReceiver.IsSupported)
                 {
-                    LinuxUdpBatchReceiver.Configure(socket, ReceiveBufferBytes);
+                    kernelStatsEnabled = LinuxUdpBatchReceiver.Configure(socket, ReceiveBufferBytes);
                 }
                 var reportedBuffer = socket.ReceiveBufferSize;
                 // Linux SO_RCVBUF 汇报的值包含内核记账空间，是实际设置值的两倍。
@@ -670,7 +692,8 @@ internal sealed class UdpReceiveHub
         IPAddress? groupAddress,
         IPAddress? localAddress,
         int port,
-        int capacity = DefaultQueueCapacity)
+        int capacity = DefaultQueueCapacity,
+        UdpReceptionStats? reception = null)
     {
         var key = UdpReceiverKey.ForSubscription(groupAddress, localAddress, port);
         lock (_sync)
@@ -685,7 +708,8 @@ internal sealed class UdpReceiveHub
                 return receiver.Subscribe(
                     groupAddress,
                     capacity,
-                    subscription => RemoveSubscription(key, receiver, subscription));
+                    subscription => RemoveSubscription(key, receiver, subscription),
+                    reception);
             }
             catch
             {

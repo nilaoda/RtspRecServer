@@ -16,6 +16,8 @@ internal sealed class TsLiveAnalysisSession : IDisposable
     private long _appendedBytes;
     private bool _completed;
 
+    public Func<UdpReceptionSummary?>? ReadUdpReception { get; set; }
+
     public TsLiveAnalysisSession(string displayName, double continuityWarmupSeconds = 0,
         bool startupWarmupContinuityGapsOnly = false)
     {
@@ -86,7 +88,7 @@ internal sealed class TsLiveAnalysisSession : IDisposable
     }
 
     private TsCheckSummary WithDataStartedAt(TsCheckSummary summary) =>
-        summary with { DataStartedAt = _dataStartedAt };
+        summary with { DataStartedAt = _dataStartedAt, UdpReception = ReadUdpReception?.Invoke() };
 
     public void Dispose()
     {
@@ -191,6 +193,7 @@ internal static class TsCheckSummaryMapper
             ErrorCount = progress.ErrorCount,
             WarningCount = progress.WarningCount,
             ContinuityErrors = progress.ContinuityErrors,
+            TransportErrors = progress.TransportErrors,
             StartupContinuityGaps = progress.StartupContinuityGaps,
             StartupAnomalies = progress.StartupAnomalies,
             PacketCount = progress.PacketCount,
@@ -249,6 +252,7 @@ internal static class TsCheckSummaryMapper
             ErrorCount = result.TotalErrorCount,
             WarningCount = result.TotalWarningCount,
             ContinuityErrors = result.Pids.Values.Sum(static pid => pid.ContinuityErrors),
+            TransportErrors = result.Pids.Values.Sum(static pid => pid.TransportErrors),
             StartupContinuityGaps = result.StartupContinuityGaps,
             StartupAnomalies = result.StartupAnomalies,
             PacketCount = result.PacketCount,

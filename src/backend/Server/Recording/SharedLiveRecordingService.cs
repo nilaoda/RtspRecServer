@@ -52,6 +52,7 @@ internal sealed class SharedLiveRecordingService(
             await using var buffer = file is null ? null : new BufferedStream(file, 128 * 1024);
             var sink = output ?? buffer!;
             await using var subscription = Subscribe(key, task);
+            analysis.ReadUdpReception = subscription.ReadReception;
             using var stop = cancellationToken.UnsafeRegister(static state => ((Subscription)state!).Stop(), subscription);
             var lastProgress = DateTime.UtcNow;
 
@@ -94,7 +95,7 @@ internal sealed class SharedLiveRecordingService(
                 return existing;
             }
 
-            var source = new SourceSession();
+            var source = new SourceSession(key.UdpSource is null ? null : new UdpReceptionStats());
             var subscription = source.TrySubscribe(task.Id)!;
             _sources[key] = source;
             _ = Task.Run(() => ReceiveAsync(key, task, source, previous?.Completion.Task ?? Task.CompletedTask));
@@ -127,7 +128,7 @@ internal sealed class SharedLiveRecordingService(
             token.ThrowIfCancellationRequested();
             var result = key.HttpUrl is { } url
                 ? await http.ForwardAsync(task with { Url = url }, source.Output, token)
-                : await udp.ForwardAsync(task, source.Output, token);
+                : await udp.ForwardAsync(task, source.Output, token, source.Reception);
             error = result.ErrorMessage ?? (token.IsCancellationRequested ? null : "直播源已停止");
             retryableSourceFailure = result.RetryableSourceFailure;
         }
@@ -168,7 +169,13 @@ internal sealed class SharedLiveRecordingService(
         private readonly List<Subscription> _subscriptions = [];
         private bool _closed;
 
-        public SourceSession() => Output = new BatchedTsStream(Publish, alignPackets: true);
+        public SourceSession(UdpReceptionStats? reception)
+        {
+            Reception = reception;
+            Output = new BatchedTsStream(Publish, alignPackets: true);
+        }
+
+        public UdpReceptionStats? Reception { get; }
 
         public BatchedTsStream Output { get; }
         public CancellationTokenSource Cancellation { get; } = new();
@@ -286,6 +293,16 @@ internal sealed class SharedLiveRecordingService(
 
     private sealed class Subscription(SourceSession source, long taskId) : IAsyncDisposable
     {
+        // 共享源的累计值只取当前任务订阅期间的增量，排空写入队列时不继续累加。
+        private readonly UdpReceptionSummary? _baseline = source.Reception?.Snapshot();
+        private UdpReceptionSummary? _finalReception;
+
+        public UdpReceptionSummary? ReadReception()
+        {
+            var current = source.Reception?.Snapshot(_baseline);
+            return Volatile.Read(ref _finalReception) ?? current;
+        }
+
         public long TaskId { get; } = taskId;
         public Channel<ReadOnlyMemory<byte>> Queue { get; } = Channel.CreateBounded<ReadOnlyMemory<byte>>(
             new BoundedChannelOptions(QueueCapacity) { SingleReader = true, FullMode = BoundedChannelFullMode.Wait });
@@ -295,6 +312,7 @@ internal sealed class SharedLiveRecordingService(
 
         public void Complete(string? error, bool retryableSourceFailure = false)
         {
+            Volatile.Write(ref _finalReception, source.Reception?.Snapshot(_baseline));
             ErrorMessage = error;
             RetryableSourceFailure = retryableSourceFailure;
             Queue.Writer.TryComplete();

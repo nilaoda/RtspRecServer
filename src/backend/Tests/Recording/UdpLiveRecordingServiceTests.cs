@@ -125,6 +125,27 @@ public class UdpLiveRecordingServiceTests
     }
 
     [Fact]
+    public void ReceptionSummaryCountsOnlyLossesDuringSubscription()
+    {
+        var stats = new UdpReceptionStats();
+        stats.StartRtp(fecEnabled: true);
+        stats.AddMissing(3);
+        stats.RecordRecovery();
+        stats.AddKernelDrops(2);
+        var joined = stats.Snapshot();
+
+        stats.StartRtp(fecEnabled: true);
+        stats.AddMissing(5);
+        stats.AddKernelDrops(4);
+        Assert.Equal(new UdpReceptionSummary(5, 0, 4), stats.Snapshot(joined));
+        Assert.Equal(new UdpReceptionSummary(8, 1, 6), stats.Snapshot());
+
+        stats.DisableKernelStats();
+        stats.AddKernelDrops(6);
+        Assert.Null(stats.Snapshot(joined).KernelDrops);
+    }
+
+    [Fact]
     public void ShouldDeliver_FiltersByMulticastGroupAndSupportsUnicast()
     {
         var group = IPAddress.Parse("239.1.1.1");
@@ -351,6 +372,10 @@ public class UdpLiveRecordingServiceTests
             var result = await recording;
 
             Assert.Equal(tsPayload.Length, result.BytesWritten);
+            var reception = Assert.IsType<UdpReceptionSummary>(result.TsCheck?.UdpReception);
+            Assert.Equal(useRtp ? 0L : (long?)null, reception.RtpMissingPackets);
+            Assert.Null(reception.FecRecoveredPackets);
+            Assert.Null(reception.KernelDrops);
             Assert.True(File.Exists(outputPath));
             var written = await File.ReadAllBytesAsync(outputPath);
             Assert.Equal(tsPayload.Length, written.Length);

@@ -20,6 +20,7 @@ internal sealed class RtpReorderBuffer : IDisposable
     private readonly TimeSpan _fecDelay;
     private readonly int _maxPackets;
     private readonly RtpFecDecoder? _fec;
+    private readonly UdpReceptionStats? _stats;
     private readonly SortedDictionary<long, BufferedRtpPacket> _packets = new();
     // FEC 需要已按顺序写出的近期 RTP 包参与同组解码；保留数量覆盖重排窗口和 FEC 组跨度。
     private readonly Dictionary<long, BufferedRtpPacket> _history = new();
@@ -36,12 +37,14 @@ internal sealed class RtpReorderBuffer : IDisposable
     public long? BaseSequence => _initialized ? _nextSequence : null;
     public long? ReferenceSequence => _initialized ? _referenceSequence : null;
 
-    public RtpReorderBuffer(TimeSpan? delay = null, int maxPackets = DefaultMaxPackets, RtpFecDecoder? fec = null)
+    public RtpReorderBuffer(TimeSpan? delay = null, int maxPackets = DefaultMaxPackets,
+        RtpFecDecoder? fec = null, UdpReceptionStats? stats = null)
     {
         _delay = delay ?? DefaultDelay;
         _fecDelay = delay ?? FecDefaultDelay;
         _maxPackets = Math.Max(1, maxPackets);
         _fec = fec;
+        _stats = stats;
     }
 
     public bool TryReleaseInOrder(ushort sequence, UdpDatagram datagram)
@@ -91,6 +94,7 @@ internal sealed class RtpReorderBuffer : IDisposable
             _referenceSequence = extendedSequence;
             _nextSequence = extendedSequence;
             _startupTimestamp = datagram.ReceivedTimestamp;
+            _stats?.StartRtp(_fec is not null);
             _initialized = true;
         }
         else
@@ -155,16 +159,15 @@ internal sealed class RtpReorderBuffer : IDisposable
                 var nextGroup = _fec.NextGroupStart(_nextSequence, packet.Sequence);
                 if (nextGroup < packet.Sequence)
                 {
-                    MissingSequences += nextGroup - _nextSequence;
-                    _nextSequence = nextGroup;
+                    SkipTo(nextGroup);
                     continue;
                 }
             }
 
             _packets.Remove(first.Key);
-            if (_hasReleased)
+            if (_hasReleased && packet.Sequence > _nextSequence)
             {
-                MissingSequences += packet.Sequence - _nextSequence;
+                SkipTo(packet.Sequence);
             }
 
             _nextSequence = packet.Sequence + 1;
@@ -176,6 +179,14 @@ internal sealed class RtpReorderBuffer : IDisposable
         return ready ?? [];
     }
 
+    private void SkipTo(long sequence)
+    {
+        var count = sequence - _nextSequence;
+        MissingSequences += count;
+        _stats?.AddMissing(count);
+        _nextSequence = sequence;
+    }
+
     private bool TryRecoverSequence(long sequence, long timestamp)
     {
         if (_fec is null || !_fec.TryRecover(sequence, GetHistoryPacket, out var payload))
@@ -185,6 +196,8 @@ internal sealed class RtpReorderBuffer : IDisposable
 
         var datagram = new UdpDatagram(payload, timestamp);
         _packets.Add(sequence, new BufferedRtpPacket(sequence, datagram, datagram.Payload));
+        // 解码器可能同时算出组内其他包，只统计实际补入重排窗口的序列。
+        _stats?.RecordRecovery();
         return true;
     }
 

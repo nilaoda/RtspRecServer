@@ -177,16 +177,23 @@ public sealed class UdpLiveRecordingService : IRecordingService
         CancellationToken cancellationToken,
         Stream? output = null) => RecordCoreAsync(task, outputPath, onProgress, cancellationToken, output);
 
-    internal Task<RecordingResult> ForwardAsync(RecordingTask task, Stream output, CancellationToken cancellationToken) =>
-        RecordCoreAsync(task, string.Empty, null, cancellationToken, output);
+    internal Task<RecordingResult> ForwardAsync(RecordingTask task, Stream output, CancellationToken cancellationToken,
+        UdpReceptionStats? reception = null) =>
+        RecordCoreAsync(task, string.Empty, null, cancellationToken, output, reception);
 
     private async Task<RecordingResult> RecordCoreAsync(
-        RecordingTask task, string outputPath, Action<RecordingProgress>? onProgress, CancellationToken cancellationToken, Stream? output)
+        RecordingTask task, string outputPath, Action<RecordingProgress>? onProgress, CancellationToken cancellationToken,
+        Stream? output, UdpReceptionStats? reception = null)
     {
         var bytesWritten = 0L;
         using var analysis = onProgress is null
             ? null
             : new TsLiveAnalysisSession(task.TaskName, TsLiveAnalysisSession.StartupWarmupSeconds);
+        if (analysis is not null)
+        {
+            reception ??= new UdpReceptionStats();
+            analysis.ReadUdpReception = () => reception.Snapshot();
+        }
 
         RecordingResult Finish(bool success, string? error, long bytes, bool retryableSourceFailure = false)
         {
@@ -254,7 +261,7 @@ public sealed class UdpLiveRecordingService : IRecordingService
                 await using var subscription = _receiverHub.Subscribe(
                     groupAddress,
                     source.LocalAddress,
-                    source.Port);
+                    source.Port, reception: reception);
                 await using var fecSubscription = SubscribeFec(fecPort, groupAddress, source, task.Url);
                 var mixedFec = fecPort == source.Port;
                 using var stopFec = fecSubscription is null ? default : cancellationToken.UnsafeRegister(
@@ -262,7 +269,7 @@ public sealed class UdpLiveRecordingService : IRecordingService
                 using var rtpFec = fecPort is { } configuredFecPort && (mixedFec || fecSubscription is not null)
                     ? new RtpFecDecoder(configuredFecPort, task.Url)
                     : null;
-                using var rtpReorder = source.IsRtp ? new RtpReorderBuffer(fec: rtpFec) : null;
+                using var rtpReorder = source.IsRtp ? new RtpReorderBuffer(fec: rtpFec, stats: reception) : null;
                 using var idleCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 using var stopReceiving = cancellationToken.UnsafeRegister(
                     static state => ((UdpSubscription)state!).StopReceiving(), subscription);

@@ -211,7 +211,8 @@ public class RtpFecDecoderTests
         var media = CreateMediaPackets(5, 10);
         var parity = EncodeFecPackets(media[2..], 12, 3, 1, 127)[0];
         using var decoder = new RtpFecDecoder(8002, "rtp://239.1.1.1:8000?fec=8002");
-        using var reorder = new RtpReorderBuffer(fec: decoder);
+        var stats = new UdpReceptionStats();
+        using var reorder = new RtpReorderBuffer(fec: decoder, stats: stats);
         foreach (var index in new[] { 0, 3, 4 })
         {
             using var datagram = new UdpDatagram(media[index], 0);
@@ -225,6 +226,8 @@ public class RtpFecDecoderTests
             Assert.Equal(new long[] { 10, 12, 13, 14 }, released.Select(packet => packet.Sequence));
             Assert.Equal(media[2][12..], released[1].Payload.ToArray());
             Assert.Equal(1, reorder.MissingSequences);
+            Assert.Equal(1, stats.Snapshot().RtpMissingPackets);
+            Assert.Equal(1, stats.Snapshot().FecRecoveredPackets);
         }
         finally
         {

@@ -23,6 +23,25 @@ function Stat({ label, value }: { label: string; value: string }) {
   )
 }
 
+function QualityCount({ label, count, unit, recovered = false, unavailable = '暂无数据' }: {
+  label: string
+  count?: number | null
+  unit: '包' | '次'
+  recovered?: boolean
+  unavailable?: string
+}) {
+  return (
+    <div className="space-y-1 px-2">
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className={cn('break-words text-sm font-medium tabular-nums',
+        count == null && 'text-xs font-normal text-muted-foreground',
+        count != null && count > 0 && (recovered ? 'text-emerald-700 dark:text-emerald-400' : 'text-destructive'))}>
+        {count == null ? unavailable : <>{count.toLocaleString()} <span className="text-xs font-normal">{unit}</span></>}
+      </dd>
+    </div>
+  )
+}
+
 function TrackList({ title, tracks, fallback }: { title: string; tracks?: TsStreamTrack[]; fallback?: string }) {
   return (
     <div className="space-y-1">
@@ -49,6 +68,7 @@ function TrackList({ title, tracks, fallback }: { title: string; tracks?: TsStre
 }
 
 export function TsCheckDetails({ tsCheck, startedAt }: { tsCheck: TsCheckSummary; startedAt?: string | null }) {
+  const reception = tsCheck.udpReception
   const startupTotal = tsCheck.startupAnomalies ?? tsCheck.startupContinuityGaps ?? 0
   const startupGaps = tsCheck.startupContinuityGaps ?? 0
   const anomalyEvents: TsCheckAnomalyEvent[] =
@@ -91,11 +111,33 @@ export function TsCheckDetails({ tsCheck, startedAt }: { tsCheck: TsCheckSummary
         </Badge>
         <span className="text-xs text-muted-foreground">
           错误 {tsCheck.errorCount} · 警告 {tsCheck.warningCount}
-          {tsCheck.continuityErrors != null && <> · 连续计数缺口 {tsCheck.continuityErrors}</>}
           {startupTotal > 0 && (
             <> · 启动异常 {startupTotal}（已忽略{startupGaps > 0 && startupGaps !== startupTotal ? `，其中丢包 ${startupGaps}` : ''}）</>
           )}
         </span>
+      </div>
+
+      <div className="divide-y rounded-md border">
+        <dl className="grid grid-cols-2 divide-x py-2">
+          <QualityCount label="TEI 传输错误" count={tsCheck.transportErrors} unit="包" />
+          <QualityCount label="CC 连续计数缺口" count={tsCheck.continuityErrors} unit="次" />
+        </dl>
+        {reception && (
+          <dl className="flex divide-x py-2 [&>div]:min-w-0 [&>div]:flex-1">
+            {reception.rtpMissingPackets != null && (
+              <>
+                <QualityCount label="RTP 丢包" count={reception.rtpMissingPackets} unit="包" />
+                <QualityCount label="FEC 恢复" count={reception.fecRecoveredPackets} unit="包" recovered unavailable="未启用" />
+              </>
+            )}
+            <QualityCount label="内核丢包" count={reception.kernelDrops} unit="包" unavailable="暂不支持" />
+          </dl>
+        )}
+        {reception?.rtpMissingPackets != null && (
+          <p className="px-2 py-1.5 text-[11px] leading-4 text-muted-foreground">
+            RTP 丢包仅统计重排和纠错后仍缺失的包。{reception.kernelDrops != null && '内核丢包仅统计媒体端口。'}
+          </p>
+        )}
       </div>
 
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">

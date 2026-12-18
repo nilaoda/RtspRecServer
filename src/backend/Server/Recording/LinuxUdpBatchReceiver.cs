@@ -31,7 +31,7 @@ internal sealed unsafe partial class LinuxUdpBatchReceiver(SafeSocketHandle sock
         RuntimeInformation.ProcessArchitecture is Architecture.X64 or Architecture.Arm64;
 
     // 仅调整本 socket，普通用户通常无 CAP_NET_ADMIN，保留已生效的 SO_RCVBUF。
-    internal static void Configure(Socket receiver, int requestedBytes)
+    internal static bool Configure(Socket receiver, int requestedBytes)
     {
         if (receiver.ReceiveBufferSize / 2 < requestedBytes)
         {
@@ -48,10 +48,12 @@ internal sealed unsafe partial class LinuxUdpBatchReceiver(SafeSocketHandle sock
         try
         {
             receiver.SetRawSocketOption(SolSocket, SoRxqOvfl, BitConverter.GetBytes(1));
+            return true;
         }
         catch (SocketException ex)
         {
             Log.Debug(ex, "Linux UDP 内核丢包统计不可用");
+            return false;
         }
     }
 

@@ -16,12 +16,17 @@ public sealed record TsCheckAnomalyEvent
     public string Text { get; init; } = string.Empty;
 }
 
+/// <summary>本任务收流期间的累计值。未启用或平台无法提供的指标为 null。</summary>
+public sealed record UdpReceptionSummary(long? RtpMissingPackets, long? FecRecoveredPackets, long? KernelDrops);
+
 public sealed record TsCheckSummary
 {
     public string Verdict { get; init; } = "unknown";
     public int ErrorCount { get; init; }
     public int WarningCount { get; init; }
     public long? ContinuityErrors { get; init; }
+    public long? TransportErrors { get; init; }
+    public UdpReceptionSummary? UdpReception { get; init; }
     /// <summary>启动预热阶段的连续计数缺口数（组播加入/接收预热），不计入错误统计。</summary>
     public long StartupContinuityGaps { get; init; }
     /// <summary>启动预热阶段被忽略的错误/警告总数（包含连续计数缺口），不计入错误统计。</summary>
