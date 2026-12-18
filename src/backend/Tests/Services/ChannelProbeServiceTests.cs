@@ -273,6 +273,107 @@ public class ChannelProbeServiceTests
         }
     }
 
+    [Fact]
+    public async Task QueryChangeKeepsProbeRecordUntilPathChanges()
+    {
+        var directory = CreateTempDirectory();
+        try
+        {
+            var configuration = new ConfigurationService(directory);
+            var originalUrl = "rtsp://125.88.104.40/PLTV/123.smil?accountinfo=old&GuardEncType=2";
+            var updatedUrl = "rtsp://125.88.104.40/PLTV/123.smil?accountinfo=new&GuardEncType=2";
+            var channel = configuration.AddChannel(new ChannelConfig { Name = "CCTV-1", Url = originalUrl });
+            var service = CreateService(new FlakyRecordingService(failuresBeforeSuccess: 0), configuration);
+            await service.ProbeAsync([channel.Id], concurrency: 1, retries: 0, CancellationToken.None);
+
+            configuration.UpdateChannel(channel.Id, channel with { Url = updatedUrl });
+            service.HandleUrlChange(channel.Id, originalUrl, updatedUrl);
+
+            Assert.Single(service.GetResults());
+            Assert.Single(service.GetProfiles());
+            Assert.Equal(1000, service.GetProfileBitrate(channel with { Url = updatedUrl }));
+
+            var reloaded = CreateService(new FlakyRecordingService(failuresBeforeSuccess: 10), new ConfigurationService(directory));
+            Assert.Single(reloaded.GetProfiles());
+            Assert.Single(reloaded.GetResults());
+
+            var changedPath = "rtsp://125.88.104.40/PLTV/456.smil?accountinfo=new&GuardEncType=2";
+            configuration.UpdateChannel(channel.Id, channel with { Url = changedPath });
+            service.HandleUrlChange(channel.Id, updatedUrl, changedPath);
+
+            Assert.Empty(service.GetResults());
+            Assert.Empty(service.GetProfiles());
+            Assert.True(ChannelProbeService.IsSameProbeSource(originalUrl, updatedUrl));
+            Assert.False(ChannelProbeService.IsSameProbeSource(updatedUrl, changedPath));
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public async Task QueryChangeInvalidatesNonRtspProbeRecord()
+    {
+        var directory = CreateTempDirectory();
+        try
+        {
+            var configuration = new ConfigurationService(directory);
+            var originalUrl = "http://udpxy.example.com:5140/rtp/239.1.1.1:8000?token=old";
+            var updatedUrl = "http://udpxy.example.com:5140/rtp/239.1.1.1:8000?token=new";
+            var channel = configuration.AddChannel(new ChannelConfig { Name = "CCTV-1", Url = originalUrl });
+            var service = CreateService(new FlakyRecordingService(failuresBeforeSuccess: 0), configuration);
+            await service.ProbeAsync([channel.Id], concurrency: 1, retries: 0, CancellationToken.None);
+
+            configuration.UpdateChannel(channel.Id, channel with { Url = updatedUrl });
+            service.HandleUrlChange(channel.Id, originalUrl, updatedUrl);
+
+            Assert.False(ChannelProbeService.IsSameProbeSource(originalUrl, updatedUrl));
+            Assert.True(ChannelProbeService.IsSameProbeSource(updatedUrl, updatedUrl));
+            Assert.Empty(service.GetResults());
+            Assert.Empty(service.GetProfiles());
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public async Task QueryChangeDuringScanDiscardsInFlightProbe()
+    {
+        var directory = CreateTempDirectory();
+        try
+        {
+            var configuration = new ConfigurationService(directory);
+            var originalUrl = "rtsp://example.com/live?token=old";
+            var updatedUrl = "rtsp://example.com/live?token=new";
+            var channel = configuration.AddChannel(new ChannelConfig { Name = "Test", Url = originalUrl });
+            var recording = new WaitingRecordingService();
+            var service = CreateService(recording, configuration);
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+
+            var scan = service.ProbeAsync([channel.Id], 1, 0, deadline.Token);
+            await recording.Started.Task.WaitAsync(deadline.Token);
+            configuration.UpdateChannel(channel.Id, channel with { Url = updatedUrl });
+            service.HandleUrlChange(channel.Id, originalUrl, updatedUrl);
+            recording.Completion.SetResult(new RecordingResult
+            {
+                Success = true,
+                BytesWritten = 1880,
+                TsCheck = new TsCheckSummary { PacketCount = 10 }
+            });
+
+            Assert.Empty(await scan.WaitAsync(deadline.Token));
+            Assert.Empty(service.GetResults());
+            Assert.Empty(service.GetProfiles());
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
     private static ChannelProbeService CreateService(
         IRecordingService recording,
         ConfigurationService configuration)

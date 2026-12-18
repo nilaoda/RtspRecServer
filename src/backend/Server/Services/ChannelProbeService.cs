@@ -49,20 +49,77 @@ public sealed class ChannelProbeService
         var channels = _configurationService.GetChannels().ToDictionary(channel => channel.Id);
         return _profiles.Values
             .Where(profile =>
-                channels.TryGetValue(profile.Result.ChannelId, out var channel) && channel.Url == profile.Url)
+                channels.TryGetValue(profile.Result.ChannelId, out var channel)
+                && IsSameProbeSource(channel.Url, profile.Url))
             .Select(profile => profile.Result)
             .OrderBy(result => result.ChannelId)
             .ToList();
     }
 
     internal double? GetProfileBitrate(ChannelConfig channel) =>
-        _profiles.TryGetValue(channel.Id, out var profile) && profile.Url == channel.Url && profile.Result.Accessible
+        _profiles.TryGetValue(channel.Id, out var profile) && IsSameProbeSource(profile.Url, channel.Url) && profile.Result.Accessible
             ? profile.Result.BitrateKbps
             : null;
 
     public void InvalidateChannel(int channelId)
     {
         InvalidateChannels([channelId]);
+    }
+
+    internal void HandleUrlChange(int channelId, string? oldUrl, string? newUrl) =>
+        HandleUrlChanges([(channelId, oldUrl, newUrl)]);
+
+    /// <summary>
+    /// 批量处理频道地址变更：仅 RTSP 链接的查询参数或片段变化视为同一路源，保留已有检测记录，
+    /// 只丢弃正在使用旧地址进行的检测；其他协议以及 RTSP 的 scheme/host/path 变化仍清理旧记录。
+    /// </summary>
+    internal void HandleUrlChanges(IEnumerable<(int ChannelId, string? OldUrl, string? NewUrl)> changes)
+    {
+        var removedProfiles = false;
+        lock (_scanLock)
+        {
+            foreach (var (channelId, oldUrl, newUrl) in changes)
+            {
+                _scan?.InvalidatedIds.Add(channelId);
+                if (oldUrl is not null && newUrl is not null && IsSameProbeSource(oldUrl, newUrl))
+                {
+                    continue;
+                }
+
+                removedProfiles |= _profiles.TryRemove(channelId, out _);
+                if (_results.TryRemove(channelId, out _))
+                {
+                    _probeRevision = Guid.NewGuid().ToString("N");
+                }
+            }
+        }
+
+        if (removedProfiles)
+        {
+            SaveProfiles();
+        }
+    }
+
+    internal static bool IsSameProbeSource(string? leftUrl, string? rightUrl)
+    {
+        if (string.IsNullOrWhiteSpace(leftUrl) || string.IsNullOrWhiteSpace(rightUrl))
+        {
+            return false;
+        }
+
+        if (!LiveSourceClassifier.IsRtsp(leftUrl) || !LiveSourceClassifier.IsRtsp(rightUrl))
+        {
+            return string.Equals(leftUrl.Trim(), rightUrl.Trim(), StringComparison.Ordinal);
+        }
+
+        return string.Equals(StripQueryAndFragment(leftUrl), StripQueryAndFragment(rightUrl), StringComparison.Ordinal);
+    }
+
+    private static string StripQueryAndFragment(string url)
+    {
+        var trimmed = url.Trim();
+        var end = trimmed.IndexOfAny(['?', '#']);
+        return end >= 0 ? trimmed[..end] : trimmed;
     }
 
     public void InvalidateChannels(IEnumerable<int> channelIds)
@@ -347,7 +404,7 @@ public sealed class ChannelProbeService
                 {
                     continue;
                 }
-                if (!channels.TryGetValue(entry.Result.ChannelId, out var channel) || channel.Url != entry.Url)
+                if (!channels.TryGetValue(entry.Result.ChannelId, out var channel) || !IsSameProbeSource(channel.Url, entry.Url))
                 {
                     continue;
                 }
@@ -370,7 +427,7 @@ public sealed class ChannelProbeService
             {
                 var channels = _configurationService.GetChannels().ToDictionary(channel => channel.Id);
                 var entries = _profiles
-                    .Where(pair => channels.TryGetValue(pair.Key, out var channel) && channel.Url == pair.Value.Url)
+                    .Where(pair => channels.TryGetValue(pair.Key, out var channel) && IsSameProbeSource(channel.Url, pair.Value.Url))
                     .OrderBy(pair => pair.Key)
                     .Select(pair => pair.Value)
                     .ToArray();

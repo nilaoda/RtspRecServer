@@ -42,9 +42,15 @@ internal sealed class ChannelManagementService(
                 return null;
             }
 
-            if (existing is null || existing.Url != updated.Url)
+            if (existing is null)
             {
-                Invalidate([id]);
+                probe.InvalidateChannel(id);
+                InvalidateRuntimeState([id]);
+            }
+            else if (existing.Url != updated.Url)
+            {
+                probe.HandleUrlChange(id, existing.Url, updated.Url);
+                InvalidateRuntimeState([id]);
             }
             return updated;
         }
@@ -59,7 +65,8 @@ internal sealed class ChannelManagementService(
                 return false;
             }
 
-            Invalidate([id]);
+            probe.InvalidateChannel(id);
+            InvalidateRuntimeState([id]);
             return true;
         }
     }
@@ -71,7 +78,8 @@ internal sealed class ChannelManagementService(
             var result = configuration.DeleteChannels(ids);
             if (result.SucceededIds.Length > 0)
             {
-                Invalidate(result.SucceededIds);
+                probe.InvalidateChannels(result.SucceededIds);
+                InvalidateRuntimeState(result.SucceededIds);
             }
             return result;
         }
@@ -86,25 +94,27 @@ internal sealed class ChannelManagementService(
             if (result.SucceededIds.Length > 0)
             {
                 var after = configuration.GetChannels().ToDictionary(channel => channel.Id);
-                var urlChangedIds = result.SucceededIds
+                var urlChanges = result.SucceededIds
                     .Where(id =>
                         before.TryGetValue(id, out var oldChannel)
                         && after.TryGetValue(id, out var updatedChannel)
                         && oldChannel.Url != updatedChannel.Url)
+                    .Select(id => (Id: id, OldUrl: before[id].Url, NewUrl: after[id].Url))
                     .ToArray();
-                if (urlChangedIds.Length > 0)
+                if (urlChanges.Length > 0)
                 {
-                    Invalidate(urlChangedIds);
+                    probe.HandleUrlChanges(urlChanges.Select(change =>
+                        (change.Id, (string?)change.OldUrl, (string?)change.NewUrl)));
+                    InvalidateRuntimeState(urlChanges.Select(change => change.Id));
                 }
             }
             return result;
         }
     }
 
-    private void Invalidate(IEnumerable<int> channelIds)
+    private void InvalidateRuntimeState(IEnumerable<int> channelIds)
     {
         var ids = channelIds.ToArray();
-        probe.InvalidateChannels(ids);
         simulation.InvalidateChannels(ids);
         playback.InvalidateChannels(ids);
     }
