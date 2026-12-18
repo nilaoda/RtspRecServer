@@ -16,20 +16,77 @@ export const isActiveTask = (task: RecordingTaskDto) => {
   return status === 'Pending' || status === 'Recording'
 }
 
-const normalizeName = (name: string) => name.replace(/\s+/g, '').toLowerCase()
+const normalizeName = (name: string) => name.normalize('NFKC').replace(/\s+/g, '').toLowerCase()
 
-// 比较键：去空白 → 去分隔符（- _ · 等）→ 去画质后缀（高清/HD 等），
-// 使 "CCTV-1"、"CCTV1高清"、"CCTV16-HD" 与 "CCTV1"、"CCTV16" 视为同一频道。
-// 不剥离 "+"（CCTV5+ 与 CCTV5 是不同频道）与数字（CCTV1 ≠ CCTV12）。
+// 比较键：去空白 → 去分隔符（- _ · 等）→ 去画质/编码/帧率后缀（超高清/4K/HD/AVS2/50P 等），
+// 使同一频道的不同画质、编码写法归并为相同的比较键。
+// 不剥离 "+" 与数字，避免不同频道号或带加号的频道混淆。
 const stripSeparators = (name: string) => name.replace(/[-_·・.。,，()（）【】[\]]+/g, '')
-const stripQualitySuffix = (name: string) =>
-  name
-    .replace(/(高清|标清|超清|蓝光|fhd|uhd|hd)+$/i, '')
-    .replace(/[-_·・]+$/, '')
+const frameRateSuffixPattern = /(?:24|25|30|50|60|120)(?:p|fps)$/i
+const qualitySuffixPattern = /(?:超高清|高清|标清|超清|蓝光|hdr|fhd|uhd|hd)$/i
+const codecSuffixPattern = /(?:avs2|avs\+|avs|hevc|h265|h264|x265|x264|vp9|av1)$/i
+const resolutionSuffixPattern = /(?:4k|8k)$/i
 
-const compareKey = (name: string) => stripQualitySuffix(stripSeparators(normalizeName(name)))
+const stripQualitySuffix = (name: string) => {
+  let current = name
+  while (true) {
+    const withoutFrameRate = current.replace(frameRateSuffixPattern, '')
+    if (withoutFrameRate !== current) {
+      current = withoutFrameRate
+      continue
+    }
 
-// 互相包含时的数字边界守卫：CCTV1 不能匹配 CCTV12（边界处是数字）
+    const withoutQuality = current.replace(qualitySuffixPattern, '').replace(/[-_·・]+$/, '')
+    if (withoutQuality !== current) {
+      current = withoutQuality
+      continue
+    }
+
+    const withoutCodec = current.replace(codecSuffixPattern, '').replace(/[-_·・]+$/, '')
+    if (withoutCodec !== current && withoutCodec) {
+      current = withoutCodec
+      continue
+    }
+
+    const withoutResolution = current.replace(resolutionSuffixPattern, '')
+    // 纯字母品牌名后的 4K/8K 视为频道名本身，其余情况作为画质后缀剥离。
+    if (withoutResolution !== current && withoutResolution && !/^[a-z]+$/i.test(withoutResolution)) {
+      current = withoutResolution.replace(/[-_·・]+$/, '')
+      continue
+    }
+
+    return current
+  }
+}
+
+// 常见台名缩写、加号写法别名归一化。
+const normalizeAlias = (key: string) => {
+  const plus = key.match(/^(.+\d)plus$/)
+  if (plus) {
+    return `${plus[1]}+`
+  }
+
+  const cetv = key.match(/^cetv(\d+)$/)
+  if (cetv) {
+    return `中国教育${cetv[1]}`
+  }
+
+  const education = key.match(/^(?:中国教育电视台|中国教育)(\d+)(?:频道)?$/)
+  if (education) {
+    return `中国教育${education[1]}`
+  }
+
+  if (key.startsWith('kaku')) {
+    return `卡酷${key.slice(4)}`
+  }
+
+  return key
+}
+
+const compareKey = (name: string) => normalizeAlias(stripQualitySuffix(stripSeparators(normalizeName(name))))
+
+// 互相包含时的频道边界守卫：避免数字或加号等延续字符导致不同频道号/变体互相匹配。
+const isTokenContinuation = (char: string) => /[a-z0-9+]/i.test(char)
 const containsWithDigitGuard = (longer: string, shorter: string): boolean => {
   if (!shorter) return false
   let start = longer.indexOf(shorter)
@@ -37,7 +94,7 @@ const containsWithDigitGuard = (longer: string, shorter: string): boolean => {
     const end = start + shorter.length
     const before = start > 0 ? longer[start - 1] : ''
     const after = end < longer.length ? longer[end] : ''
-    if ((!before || !/\d/.test(before)) && (!after || !/\d/.test(after))) {
+    if (!isTokenContinuation(before) && !isTokenContinuation(after)) {
       return true
     }
     start = longer.indexOf(shorter, start + 1)
