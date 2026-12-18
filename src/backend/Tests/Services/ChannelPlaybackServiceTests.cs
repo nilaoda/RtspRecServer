@@ -86,7 +86,7 @@ public class ChannelPlaybackServiceTests
         var sendMore = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var ts = CreateTsPayload();
         var block = Enumerable.Range(0, 20).SelectMany(_ => ts).ToArray();
-        const int blockCount = 80;
+        var blockCount = ChannelPlaybackService.ViewerQueueCapacity * 2;
 
         await using var server = await PlaybackServer.StartAsync(app =>
         {
@@ -99,7 +99,7 @@ public class ChannelPlaybackServiceTests
                 for (var i = 0; i < blockCount; i++)
                 {
                     await context.Response.Body.WriteAsync(block, token);
-                    await Task.Delay(5, token);
+                    await Task.Delay(1, token);
                 }
                 await Task.Delay(Timeout.Infinite, token);
             });
@@ -116,7 +116,7 @@ public class ChannelPlaybackServiceTests
         var body = await fast.Content.ReadAsStreamAsync(deadline.Token);
         var received = new byte[block.Length * blockCount];
         var read = body.ReadExactlyAsync(received, deadline.Token).AsTask();
-        await slow.WaitAsync(TimeSpan.FromSeconds(3), deadline.Token);
+        await slow.WaitAsync(TimeSpan.FromSeconds(5), deadline.Token);
         await read;
         Assert.Equal(ts, received[^ts.Length..]);
     }

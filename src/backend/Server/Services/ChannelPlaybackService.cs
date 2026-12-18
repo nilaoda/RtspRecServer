@@ -19,7 +19,9 @@ internal sealed class ChannelPlaybackService(
     // 播放器（尤其 IINA/libmpv）首次连接常用于探测，探测连接关闭后会立刻重连。
     // 保留一小段空闲时间，避免把已经加组完成的收流会话拆掉，导致第二次连接重新加组。
     private static readonly TimeSpan SessionIdleGracePeriod = TimeSpan.FromSeconds(3);
-    private const int ViewerQueueCapacity = 64;
+    // 每个观看者最多缓冲约 24 MiB（每块最大 24064 字节），
+    // 在 4K 高码率下也能吸收播放器探测、缓冲或短暂停顿，避免瞬间队列满导致断开。
+    internal const int ViewerQueueCapacity = 1024;
 
     private readonly object _sync = new();
     private readonly Dictionary<int, PlaybackSession> _sessions = [];
@@ -150,6 +152,7 @@ internal sealed class ChannelPlaybackService(
                 if (!viewer.Queue.Writer.TryWrite(data))
                 {
                     // 慢连接不会阻塞收流，也不会把缺了中间数据的 TS 继续送给播放器。
+                    logger.LogWarning("频道 {ChannelId} 播放客户端读取过慢，缓冲已满，已断开连接", session.Channel.Id);
                     viewer.Stop();
                     session.Viewers.RemoveAt(index);
                 }
