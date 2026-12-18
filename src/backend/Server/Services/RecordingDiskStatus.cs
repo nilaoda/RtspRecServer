@@ -4,12 +4,19 @@ namespace RtspRecServer.Server.Services;
 
 internal static class RecordingDiskStatus
 {
+    internal static string ResolveRecordPath(string recordPath)
+    {
+        var basePath = AppContext.BaseDirectory;
+        var safePath = string.IsNullOrWhiteSpace(recordPath) ? "./records" : recordPath;
+        var combined = Path.IsPathRooted(safePath) ? safePath : Path.Combine(basePath, safePath);
+        return Path.GetFullPath(combined);
+    }
+
     public static DiskStatus Read(string recordPath)
     {
         try
         {
-            var path = string.IsNullOrWhiteSpace(recordPath) ? "./records" : recordPath;
-            var fullPath = Path.GetFullPath(Path.IsPathRooted(path) ? path : Path.Combine(AppContext.BaseDirectory, path));
+            var fullPath = ResolveRecordPath(recordPath);
             var drive = DriveInfo.GetDrives()
                 .Where(drive => drive.IsReady && ContainsPath(drive.RootDirectory.FullName, fullPath))
                 .MaxBy(drive => drive.RootDirectory.FullName.Length);

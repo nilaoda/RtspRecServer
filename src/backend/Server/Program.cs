@@ -5,10 +5,13 @@ using System.Text.Json;
 using System.Text.Encodings.Web;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
+using ModelContextProtocol.AspNetCore;
+using ModelContextProtocol.Protocol;
 using RtspRecServer.Server.Logging;
 using RtspRecServer.Server.Recording;
 using RtspRecServer.Server.Services;
 using RtspRecServer.Server.Services.Epg;
+using RtspRecServer.Server.Services.Mcp;
 using RtspRecServer.Shared;
 using Serilog;
 using Serilog.Events;
@@ -76,11 +79,69 @@ try
     builder.Services.AddSingleton<ChannelProbeService>();
     builder.Services.AddSingleton<ChannelRecordingSimulation>();
     builder.Services.AddSingleton<ChannelPlaybackService>();
+    builder.Services.AddSingleton<ChannelManagementService>();
     builder.Services.AddSingleton<RecordingTimerStore>();
     builder.Services.AddSingleton<RecordingTimerService>();
     builder.Services.AddSingleton<AutoRecRuleStore>();
     builder.Services.AddSingleton<AutoRecService>();
     builder.Services.AddSingleton<UpdateCheckState>();
+    builder.Services.AddHttpContextAccessor();
+    builder.Services.AddSingleton<McpTokenService>();
+    builder.Services.AddMcpServer()
+        .WithHttpTransport(options => options.SessionMode = HttpServerSessionMode.Stateless)
+        .WithRequestFilters(filters =>
+        {
+            filters.AddListToolsFilter(next => async (context, cancellationToken) =>
+            {
+                var result = await next(context, cancellationToken);
+                if (McpRequestAuth.GetScope(context.Services) == McpTokenScope.Read && result.Tools is { Count: > 0 })
+                {
+                    result.Tools = result.Tools.Where(tool => !McpToolCatalog.IsControl(tool.Name)).ToList();
+                }
+                return result;
+            });
+            filters.AddCallToolFilter(next => async (context, cancellationToken) =>
+            {
+                var scope = McpRequestAuth.GetScope(context.Services);
+                var toolName = context.Params?.Name ?? string.Empty;
+                if (scope == McpTokenScope.Read && McpToolCatalog.IsControl(toolName))
+                {
+                    return new CallToolResult
+                    {
+                        IsError = true,
+                        Content =
+                        [
+                            new TextContentBlock
+                            {
+                                Text = "当前 MCP 令牌为只读权限，无法调用写操作工具；请在设置页签发控制令牌。"
+                            }
+                        ]
+                    };
+                }
+
+                var startedAt = Stopwatch.StartNew();
+                try
+                {
+                    var result = await next(context, cancellationToken);
+                    Log.Information("MCP 工具调用: {Tool} scope={Scope} error={IsError} elapsedMs={ElapsedMs}",
+                        toolName, McpTokenService.ScopeName(scope), result.IsError == true, startedAt.ElapsedMilliseconds);
+                    return result;
+                }
+                catch (Exception ex)
+                {
+                    Log.Error(ex, "MCP 工具调用失败: {Tool} scope={Scope} elapsedMs={ElapsedMs}",
+                        toolName, McpTokenService.ScopeName(scope), startedAt.ElapsedMilliseconds);
+                    throw;
+                }
+            });
+        })
+        .WithTools<McpSystemTools>()
+        .WithTools<McpConfigTools>()
+        .WithTools<McpChannelTools>()
+        .WithTools<McpTaskTools>()
+        .WithTools<McpRecordingTools>()
+        .WithTools<McpEpgTools>()
+        .WithTools<McpAutomationTools>();
     builder.Services.AddHostedService<RecordingBackgroundService>();
     builder.Services.AddHostedService<UpdateCheckService>();
 
@@ -99,10 +160,37 @@ try
 
     var configService = app.Services.GetRequiredService<ConfigurationService>();
     var playbackLinks = new PlaybackLinks(configService, app.Services.GetRequiredService<RecordingTaskStore>());
+    var mcpTokenService = app.Services.GetRequiredService<McpTokenService>();
+    var channelManagement = app.Services.GetRequiredService<ChannelManagementService>();
+    var channelOperations = channelManagement.SyncRoot;
 
     app.Use(async (context, next) =>
     {
         var config = configService.GetAppConfig();
+        if (context.Request.Path.StartsWithSegments("/mcp"))
+        {
+            if (!config.UseAuth)
+            {
+                McpRequestAuth.Set(context, McpTokenScope.Control);
+                await next();
+                return;
+            }
+
+            var bearerHeader = context.Request.Headers.Authorization.ToString();
+            if (bearerHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) &&
+                mcpTokenService.TryValidate(bearerHeader["Bearer ".Length..].Trim(), out var identity))
+            {
+                McpRequestAuth.Set(context, identity.Scope);
+                await next();
+                return;
+            }
+
+            // /mcp 不接受 Basic 认证，避免把网页管理密码复制进 MCP 客户端配置。
+            context.Response.Headers.WWWAuthenticate = "Bearer";
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return;
+        }
+
         if (!config.UseAuth || playbackLinks.IsAuthorized(context, config))
         {
             await next();
@@ -197,6 +285,35 @@ try
         }
     });
 
+    app.MapPost("/api/mcp/token", (McpTokenService service, McpTokenRequest request) =>
+    {
+        try
+        {
+            return Results.Ok(service.Issue(request));
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Results.BadRequest(ApiResponse.Create(ex.Message));
+        }
+    });
+
+    app.MapPost("/api/mcp/token/reset", (ConfigurationService service) =>
+    {
+        try
+        {
+            if (!service.GetAppConfig().UseAuth)
+            {
+                return Results.BadRequest(ApiResponse.Create("请先启用访问认证并保存设置"));
+            }
+            service.RotateMcpSigningKey();
+            return Results.Ok(ApiResponse.Create("MCP 密钥已重置，已签发的令牌全部失效"));
+        }
+        catch (Exception ex)
+        {
+            return Results.Problem(ex.Message);
+        }
+    });
+
     app.MapGet("/api/task-errors", (TaskErrorLogService service) =>
     {
         return Results.Ok(service.GetSnapshot());
@@ -209,38 +326,30 @@ try
     });
 
     // 频道写入和诊断状态变更必须一起完成，避免失效操作取消新地址启动的任务。
-    var channelOperations = new object();
-
     app.MapGet("/api/channels", (ConfigurationService service) =>
     {
         return Results.Ok(service.GetChannels());
     });
 
-    app.MapPost("/api/channels", (ConfigurationService service, ChannelConfig channel) =>
+    app.MapPost("/api/channels", (ChannelManagementService channels, ChannelConfig channel) =>
     {
-        lock (channelOperations)
-        {
-            return Results.Ok(service.AddChannel(channel));
-        }
+        return Results.Ok(channels.Add(channel));
     });
 
-    app.MapPost("/api/channels/import", (ConfigurationService service, ChannelImportRequest request) =>
+    app.MapPost("/api/channels/import", (ChannelManagementService channels, ChannelImportRequest request) =>
     {
-        lock (channelOperations)
+        try
         {
-            try
-            {
-                var result = service.AddChannels(request.Channels);
-                return Results.Ok(result);
-            }
-            catch (InvalidOperationException ex)
-            {
-                return Results.BadRequest(ApiResponse.Create(ex.Message));
-            }
-            catch (Exception ex)
-            {
-                return Results.Problem(ex.Message);
-            }
+            var result = channels.Import(request.Channels);
+            return Results.Ok(result);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Results.BadRequest(ApiResponse.Create(ex.Message));
+        }
+        catch (Exception ex)
+        {
+            return Results.Problem(ex.Message);
         }
     });
 
@@ -342,108 +451,41 @@ try
     }).WithMetadata(playbackLinks);
 
     app.MapPut("/api/channels/{id:int}", (
-        ConfigurationService service,
-        ChannelProbeService probeService,
-        ChannelRecordingSimulation simulation,
-        ChannelPlaybackService playback,
+        ChannelManagementService channels,
         int id,
         ChannelConfig channel) =>
     {
-        lock (channelOperations)
-        {
-            var existing = service.GetChannels().FirstOrDefault(item => item.Id == id);
-            var updated = service.UpdateChannel(id, channel);
-            if (updated is null)
-            {
-                return Results.NotFound(ApiResponse.Create("频道不存在"));
-            }
-
-            if (existing is null || existing.Url != updated.Url)
-            {
-                probeService.InvalidateChannel(id);
-                simulation.InvalidateChannels([id]);
-                playback.InvalidateChannels([id]);
-            }
-            return Results.Ok(updated);
-        }
+        var updated = channels.Update(id, channel);
+        return updated is null
+            ? Results.NotFound(ApiResponse.Create("频道不存在"))
+            : Results.Ok(updated);
     });
 
-    app.MapDelete("/api/channels/{id:int}", (
-        ConfigurationService service,
-        ChannelProbeService probeService,
-        ChannelRecordingSimulation simulation,
-        ChannelPlaybackService playback,
-        int id) =>
+    app.MapDelete("/api/channels/{id:int}", (ChannelManagementService channels, int id) =>
     {
-        lock (channelOperations)
-        {
-            if (!service.DeleteChannel(id))
-            {
-                return Results.NotFound(ApiResponse.Create("频道不存在"));
-            }
-
-            probeService.InvalidateChannel(id);
-            simulation.InvalidateChannels([id]);
-            playback.InvalidateChannels([id]);
-            return Results.Ok(ApiResponse.Create("频道已删除"));
-        }
+        return channels.Delete(id)
+            ? Results.Ok(ApiResponse.Create("频道已删除"))
+            : Results.NotFound(ApiResponse.Create("频道不存在"));
     });
 
     app.MapPost("/api/channels/bulk-delete", (
-        ConfigurationService service,
-        ChannelProbeService probeService,
-        ChannelRecordingSimulation simulation,
-        ChannelPlaybackService playback,
+        ChannelManagementService channels,
         ChannelBulkRequest request) =>
     {
-        lock (channelOperations)
-        {
-            var result = service.DeleteChannels(request.ChannelIds);
-            if (result.SucceededIds.Length > 0)
-            {
-                probeService.InvalidateChannels(result.SucceededIds);
-                simulation.InvalidateChannels(result.SucceededIds);
-                playback.InvalidateChannels(result.SucceededIds);
-            }
-            return Results.Ok(result);
-        }
+        return Results.Ok(channels.DeleteMany(request.ChannelIds));
     });
 
     app.MapPost("/api/channels/bulk-edit", (
-        ConfigurationService service,
-        ChannelProbeService probeService,
-        ChannelRecordingSimulation simulation,
-        ChannelPlaybackService playback,
+        ChannelManagementService channels,
         ChannelBulkEditRequest request) =>
     {
-        lock (channelOperations)
+        try
         {
-            try
-            {
-                var before = service.GetChannels().ToDictionary(channel => channel.Id);
-                var result = service.BulkUpdateChannels(request.Channels);
-                if (result.SucceededIds.Length > 0)
-                {
-                    var after = service.GetChannels().ToDictionary(channel => channel.Id);
-                    var urlChangedIds = result.SucceededIds
-                        .Where(id =>
-                            before.TryGetValue(id, out var oldChannel)
-                            && after.TryGetValue(id, out var updatedChannel)
-                            && oldChannel.Url != updatedChannel.Url)
-                        .ToArray();
-                    if (urlChangedIds.Length > 0)
-                    {
-                        probeService.InvalidateChannels(urlChangedIds);
-                        simulation.InvalidateChannels(urlChangedIds);
-                        playback.InvalidateChannels(urlChangedIds);
-                    }
-                }
-                return Results.Ok(result);
-            }
-            catch (InvalidOperationException ex)
-            {
-                return Results.BadRequest(ApiResponse.Create(ex.Message));
-            }
+            return Results.Ok(channels.BulkEdit(request.Channels));
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Results.BadRequest(ApiResponse.Create(ex.Message));
         }
     });
 
@@ -1009,6 +1051,10 @@ try
     app.MapEpgEndpoints();
     Log.Information("EPG端点映射完成");
 
+    Log.Information("映射MCP端点...");
+    app.MapMcp("/mcp");
+    Log.Information("MCP端点映射完成");
+
     Log.Information("注册生命周期回调...");
     app.Lifetime.ApplicationStopping.Register(() =>
     {
@@ -1062,67 +1108,7 @@ static bool TryParseHistoryTime(string? value, out DateTimeOffset? time)
     return true;
 }
 
-static async Task<string> GetMediaInfoAsync(string filePath)
-{
-    try
-    {
-        var startInfo = new ProcessStartInfo
-        {
-            FileName = "mediainfo",
-            Arguments = $"\"{filePath}\"",
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true
-        };
-
-        using var process = new Process { StartInfo = startInfo };
-        process.Start();
-        var outputTask = ReadStreamAsync(process.StandardOutput.BaseStream);
-        var errorTask = ReadStreamAsync(process.StandardError.BaseStream);
-        await Task.WhenAll(outputTask, errorTask);
-        await process.WaitForExitAsync();
-
-        var output = DecodeOutput(outputTask.Result);
-        var error = DecodeOutput(errorTask.Result);
-        var raw = string.IsNullOrWhiteSpace(output) ? error : output;
-        return NormalizeLineEndings(raw);
-    }
-    catch (Exception ex)
-    {
-        return ex.Message;
-    }
-}
-
-static string NormalizeLineEndings(string value)
-{
-    return value.Replace("\r\n", "\n").Replace("\r", "\n");
-}
-
-static async Task<byte[]> ReadStreamAsync(Stream stream)
-{
-    using var memory = new MemoryStream();
-    await stream.CopyToAsync(memory);
-    return memory.ToArray();
-}
-
-static string DecodeOutput(byte[] bytes)
-{
-    if (bytes.Length == 0)
-    {
-        return string.Empty;
-    }
-
-    try
-    {
-        var utf8 = new UTF8Encoding(false, true);
-        return utf8.GetString(bytes);
-    }
-    catch
-    {
-        return Encoding.GetEncoding("GB18030").GetString(bytes);
-    }
-}
+static Task<string> GetMediaInfoAsync(string filePath) => MediaInfoReader.ReadAsync(filePath);
 
 static bool TryGetLogPath(string rootPath, string fileName, out string logPath)
 {
@@ -1180,13 +1166,7 @@ static async Task<LogFileContent> ReadLogFileAsync(string path, int maxBytes = 2
     };
 }
 
-static string ResolveRecordPath(string recordPath)
-{
-    var basePath = AppContext.BaseDirectory;
-    var safePath = string.IsNullOrWhiteSpace(recordPath) ? "./records" : recordPath;
-    var combined = Path.IsPathRooted(safePath) ? safePath : Path.Combine(basePath, safePath);
-    return Path.GetFullPath(combined);
-}
+static string ResolveRecordPath(string recordPath) => RecordingDiskStatus.ResolveRecordPath(recordPath);
 
 static bool IsPathUnderRoot(string rootPath, string targetPath)
     => RecordingFileResolver.IsPathUnderRoot(rootPath, targetPath);

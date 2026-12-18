@@ -413,6 +413,24 @@ export const updateConfig = (payload: UpdateConfigPayload) =>
     body: JSON.stringify(payload),
   })
 
+export type McpTokenScope = 'read' | 'control'
+
+export type McpTokenResponse = {
+  token: string
+  scope: McpTokenScope
+  expiresAt?: string | null
+}
+
+export const createMcpToken = (scope: McpTokenScope, expiresInDays: number) =>
+  fetchJson<McpTokenResponse>('/api/mcp/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ scope, expiresInDays }),
+  })
+
+export const resetMcpSigningKey = () =>
+  fetchJson<{ message: string }>('/api/mcp/token/reset', { method: 'POST' })
+
 // EPG API
 export const getEpgChannels = () => fetchJson<EpgChannel[]>('/api/epg/channels', { silent: true })
 

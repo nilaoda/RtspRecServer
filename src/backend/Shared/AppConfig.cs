@@ -18,6 +18,8 @@ public sealed record AppConfig
     public string Password { get; init; } = "admin";
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? PlaybackSigningKey { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? McpSigningKey { get; init; }
     public int MaxRecordingTasks { get; init; } = 5;
     public int MaxRecordingWriters { get; init; }
     /// <summary>录制失败后的最大自动重试次数，0 表示关闭。</summary>
@@ -86,6 +88,7 @@ public sealed record AppConfigView
     public bool UseAuth { get; init; }
     public string Username { get; init; } = string.Empty;
     public bool HasPassword { get; init; }
+    public bool HasMcpSigningKey { get; init; }
     public int MaxRecordingTasks { get; init; }
     public int MaxRecordingWriters { get; init; }
     public int MaxAutoRetries { get; init; }

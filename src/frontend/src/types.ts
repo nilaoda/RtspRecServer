@@ -18,6 +18,7 @@ export type AppConfig = {
   useAuth: boolean
   username: string
   hasPassword: boolean
+  hasMcpSigningKey?: boolean
   maxRecordingTasks: number
   maxRecordingWriters: number
   maxAutoRetries: number

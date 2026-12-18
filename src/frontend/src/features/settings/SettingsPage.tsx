@@ -6,6 +6,7 @@ import { AlertTriangle, Lightbulb } from 'lucide-react'
 import { useAppContext } from '../../app/context'
 import type { AppConfig } from '../../types'
 import Loading from '../shared/Loading'
+import McpSettingsCard from './McpSettingsCard'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -414,6 +415,8 @@ const SettingsForm = ({ appConfig }: { appConfig: AppConfig }) => {
               </div>
             </CardContent>
           </Card>
+
+          <McpSettingsCard useAuth={appConfig.useAuth} hasMcpSigningKey={appConfig.hasMcpSigningKey ?? false} />
 
           <Card>
             <CardHeader>

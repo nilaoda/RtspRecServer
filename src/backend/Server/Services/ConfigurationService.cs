@@ -60,7 +60,7 @@ public sealed class ConfigurationService
                 _lock.EnterWriteLock();
                 try
                 {
-                    config = config with { PlaybackSigningKey = NewPlaybackKey() };
+                    config = config with { PlaybackSigningKey = NewSigningKey() };
                     WriteJson(_appConfigPath, config);
                 }
                 finally
@@ -76,16 +76,54 @@ public sealed class ConfigurationService
         }
     }
 
-    private static string NewPlaybackKey() => Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+    internal AppConfig EnsureMcpSigningKey()
+    {
+        _lock.EnterWriteLock();
+        try
+        {
+            var current = LoadAppConfigForWrite();
+            if (!string.IsNullOrEmpty(current.McpSigningKey))
+            {
+                return current;
+            }
+
+            var updated = current with { McpSigningKey = NewSigningKey() };
+            WriteJson(_appConfigPath, updated);
+            return updated;
+        }
+        finally
+        {
+            _lock.ExitWriteLock();
+        }
+    }
+
+    internal void RotateMcpSigningKey()
+    {
+        _lock.EnterWriteLock();
+        try
+        {
+            var current = LoadAppConfigForWrite();
+            WriteJson(_appConfigPath, current with { McpSigningKey = NewSigningKey() });
+        }
+        finally
+        {
+            _lock.ExitWriteLock();
+        }
+    }
+
+    private AppConfig LoadAppConfigForWrite() =>
+        File.Exists(_appConfigPath)
+            ? DeserializeAppConfig(File.ReadAllText(_appConfigPath))
+            : new AppConfig();
+
+    private static string NewSigningKey() => Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
 
     public AppConfig UpdateAppConfig(AppConfigUpdateRequest request)
     {
         _lock.EnterWriteLock();
         try
         {
-            var current = File.Exists(_appConfigPath)
-                ? DeserializeAppConfig(File.ReadAllText(_appConfigPath))
-                : new AppConfig();
+            var current = LoadAppConfigForWrite();
 
             var siteName = request.SiteName is null ? current.SiteName : request.SiteName.Trim();
             if (siteName.Length > 40)
@@ -234,6 +272,8 @@ public sealed class ConfigurationService
                 Password = password,
                 PlaybackSigningKey = username != current.Username || password != current.Password ||
                     (request.UseAuth ?? current.UseAuth) != current.UseAuth ? null : current.PlaybackSigningKey,
+                McpSigningKey = username != current.Username || password != current.Password ||
+                    (request.UseAuth ?? current.UseAuth) != current.UseAuth ? null : current.McpSigningKey,
                 MaxRecordingTasks = maxRecordingTasks,
                 MaxRecordingWriters = maxRecordingWriters,
                 MaxAutoRetries = maxAutoRetries,
@@ -273,6 +313,7 @@ public sealed class ConfigurationService
             UseAuth = config.UseAuth,
             Username = config.Username,
             HasPassword = !string.IsNullOrEmpty(config.Password),
+            HasMcpSigningKey = !string.IsNullOrEmpty(config.McpSigningKey),
             MaxRecordingTasks = config.MaxRecordingTasks,
             MaxRecordingWriters = config.MaxRecordingWriters,
             MaxAutoRetries = config.MaxAutoRetries,
