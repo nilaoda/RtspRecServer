@@ -609,8 +609,8 @@ const RecordingsPage = () => {
           }
         }}
       >
-        <AlertDialogContent className="max-w-[calc(100vw-2rem)] sm:max-w-[440px]">
-          <AlertDialogHeader>
+        <AlertDialogContent className="flex max-h-[calc(100dvh-2rem)] max-w-[calc(100vw-2rem)] flex-col p-4 sm:max-w-[440px] sm:p-6">
+          <AlertDialogHeader className="min-h-0 overflow-y-auto overscroll-contain">
             <AlertDialogTitle>确认删除录像文件？</AlertDialogTitle>
             <AlertDialogDescription asChild>
               <div className="space-y-2">
@@ -619,9 +619,9 @@ const RecordingsPage = () => {
                   此操作不可恢复，同名录制日志会一并删除。
                 </p>
                 {targetChanged && <p role="alert" className="text-destructive">录像状态已变化，请取消并重新选择。</p>}
-                <ul className="max-h-32 overflow-y-auto rounded-md border bg-muted/30 p-2 font-mono text-[11px]">
+                <ul className="max-h-32 space-y-1 overflow-y-auto rounded-md border bg-muted/30 p-2 text-left font-mono text-[11px] [overflow-wrap:anywhere]">
                   {deleteTarget?.records.slice(0, 8).map(({ fileName: name }) => (
-                    <li key={name} className="truncate" title={name}>
+                    <li key={name}>
                       {name}
                     </li>
                   ))}
@@ -632,7 +632,7 @@ const RecordingsPage = () => {
               </div>
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
+          <AlertDialogFooter className="shrink-0">
             <AlertDialogCancel disabled={deleting}>取消</AlertDialogCancel>
             <AlertDialogAction
               className="bg-destructive hover:bg-destructive/90"
