@@ -8,8 +8,8 @@ import { Activity, AlertCircle, CheckCircle2, CircleDot, FileDown, FileUp, Flask
 import { toast } from 'sonner'
 
 import { useAppContext } from '../../app/context'
-import { bulkEditChannels, deleteChannels, startChannelScan, stopChannelScan } from '../../services/api'
-import type { ChannelBulkEditItem, ChannelConfig, ChannelProbeResult } from '../../types'
+import { bulkEditChannels, createTasks, deleteChannels, startChannelScan, stopChannelScan } from '../../services/api'
+import type { ChannelBulkEditItem, ChannelConfig, ChannelProbeResult, CreateTaskPayload } from '../../types'
 import { formatDateTime } from '../shared/format'
 import { formatProbeBitrate } from '../shared/channel-probe'
 import PlayLinkMenu from '../shared/play-link-menu'
@@ -179,10 +179,12 @@ const probeErrorHint = (url: string) => {
 
 const ChannelsPage = () => {
   const layout = useTableLayout('channels', CHANNEL_TABLE_COLUMNS)
-  const { channels, addChannel, updateChannel, deleteChannel, reloadChannels, reloadChannelProfiles } = useAppContext()
+  const { channels, addChannel, updateChannel, deleteChannel, reloadChannels, reloadChannelProfiles, reloadTasks } = useAppContext()
   const [drafts, setDrafts] = useState<Record<number, ChannelDraft>>({})
   const [detailChannelId, setDetailChannelId] = useState<number | null>(null)
   const [simulationChannelId, setSimulationChannelId] = useState<number | null>(null)
+  const [batchChannels, setBatchChannels] = useState<ChannelConfig[]>([])
+  const [batchErrors, setBatchErrors] = useState<Map<number, string>>(new Map())
   const [recordingChannelId, setRecordingChannelId] = useState<number | null>(null)
   const simulationChannel = channels.find((channel) => channel.id === simulationChannelId)
   const [selectedChannelIds, setSelectedChannelIds] = useState<Set<number>>(() => new Set())
@@ -411,6 +413,41 @@ const ChannelsPage = () => {
   const selectedCount = selectedChannels.length
   const allSelected = filteredChannels.length > 0 && filteredChannels.every((channel) => selectedChannelIds.has(channel.id))
   const someSelected = !allSelected && filteredChannels.some((channel) => selectedChannelIds.has(channel.id))
+
+  const openBatchRecording = () => {
+    const changed = selectedChannels.find(channel => hasChannelChanges(channel, drafts[channel.id]))
+    if (changed) {
+      toast.error(`请先保存「${changed.name}」的频道修改`)
+      return
+    }
+    const unsupported = selectedChannels.find(channel => !getRecordingSourceMode(channel.url))
+    if (unsupported) {
+      toast.error(`「${unsupported.name}」的地址不支持录制，请取消勾选或修改地址`)
+      return
+    }
+    setBatchErrors(new Map())
+    setBatchChannels(selectedChannels)
+  }
+
+  const submitBatchRecording = async (payloads: CreateTaskPayload[]) => {
+    try {
+      const result = await createTasks(payloads)
+      const errors = new Map(result.failedItems.map(item => [item.id, item.message]))
+      setBatchErrors(errors)
+      setBatchChannels(batchChannels.filter(channel => errors.has(channel.id)))
+      setSelectedChannelIds(new Set(errors.keys()))
+      if (result.failed) {
+        toast.warning(`已创建 ${result.succeeded} 个任务，${result.failed} 个频道未创建`)
+        void reloadChannels()
+      } else {
+        toast.success(`已创建 ${result.succeeded} 个录制任务`)
+      }
+    } catch {
+      // 请求错误由 API 层提示，保留本次选择和时段。
+    } finally {
+      void reloadTasks()
+    }
+  }
 
   const toggleChannelSelection = (id: number) => {
     setSelectedChannelIds((previous) => {
@@ -1163,6 +1200,10 @@ const ChannelsPage = () => {
                     </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
+                    <Button size="sm" onClick={openBatchRecording} disabled={selectedCount === 0}>
+                        <CircleDot className="mr-2 h-4 w-4" />
+                        批量添加任务
+                    </Button>
                     <Button
                         size="sm"
                         variant="outline"
@@ -1737,6 +1778,16 @@ const ChannelsPage = () => {
           synced={synced}
           onRefresh={refresh}
           onClose={() => setSimulationChannelId(null)}
+        />
+      )}
+
+      {batchChannels.length > 0 && (
+        <TaskFormDialog
+          open
+          onOpenChange={(open) => { if (!open) setBatchChannels([]) }}
+          entry="channel"
+          initialValues={{ channelId: batchChannels[0].id }}
+          batch={{ channels: batchChannels, errors: batchErrors, submit: submitBatchRecording }}
         />
       )}
 

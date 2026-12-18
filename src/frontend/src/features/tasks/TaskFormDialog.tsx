@@ -76,30 +76,36 @@ const EPG_DEFAULT_PADDING_MINUTES = 20
 
 type TaskFormValues = z.infer<typeof taskSchema>
 
-function TaskDraftWarning({ buildPayload }: { buildPayload: (values: TaskFormValues) => CreateTaskPayload }) {
+function TaskDraftWarning({ buildPayload }: { buildPayload: (values: TaskFormValues) => CreateTaskPayload | CreateTaskPayload[] }) {
   const values = useWatch<TaskFormValues>()
   const parsed = taskFields.safeParse(values)
   if (!parsed.success) return null
   const draft = buildPayload(parsed.data)
+  if (Array.isArray(draft)) {
+    return parsed.data.endTime > parsed.data.startTime ? <ConflictWarning request={{ drafts: draft }} /> : null
+  }
   if (compareTaskTimes(draft.endTime, draft.startTime) <= 0) return null
   return <ConflictWarning request={{ draft }} />
 }
 
-function TaskSpaceEstimate({ channel, lookback }: { channel: ChannelConfig; lookback: boolean }) {
+function TaskSpaceEstimate({ channels, lookback }: { channels: ChannelConfig[]; lookback: boolean }) {
   const [start, end] = useWatch<TaskFormValues, ['startTime', 'endTime']>({ name: ['startTime', 'endTime'] })
   const now = useNow().getTime()
   const { disk, rates, addedBytes, missing } = useStorageForecast(now, true)
   const [customGiB] = useState(readThresholdGiB)
   if (!start || !end || end <= start) return null
 
-  const draft = estimateDraftBytes(channel, start.getTime(), end.getTime(), now, lookback, rates)
+  const estimates = channels.map(channel => estimateDraftBytes(channel, start.getTime(), end.getTime(), now, lookback, rates))
+  const known = estimates.filter(bytes => bytes !== null)
+  const draft = known.length ? known.reduce((total, bytes) => total + bytes, 0) : null
+  const partial = known.length < channels.length
   const remaining = disk ? disk.freeBytes - (addedBytes ?? 0) - (draft ?? 0) : null
   const warning = disk && remaining !== null && remaining < thresholdBytes(disk.totalBytes, customGiB)
   return (
     <p role="status" className={cn('text-xs leading-5 text-muted-foreground',
       warning && 'rounded-md bg-amber-500/10 px-3 py-2 text-amber-800 dark:text-amber-200')}>
-      本次预计新增 {draft === null ? '未知（缺少同源码率）' : formatBytes(draft)}。
-      {disk && draft !== null && <>含未来 24 小时已有任务，预计{formatRemaining(remaining)}{(missing > 0 || addedBytes === null) && '（部分估算）'}。</>}
+      本次预计新增 {draft === null ? '未知（缺少同源码率）' : formatBytes(draft)}{draft !== null && partial && `（仅含 ${known.length} 个频道）`}。
+      {disk && draft !== null && <>含未来 24 小时已有任务，预计{formatRemaining(remaining)}{(partial || missing > 0 || addedBytes === null) && '（部分估算）'}。</>}
       {!disk && '磁盘余量未知。'}
       {warning && <strong className="block font-medium">预计磁盘空间不足，可能影响录制，仍可提交任务。</strong>}
     </p>
@@ -111,12 +117,18 @@ export default function TaskFormDialog({
   onOpenChange,
   initialValues,
   entry,
+  batch,
   lookbackOnly = false,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   initialValues?: TaskFormInitialValues
   entry?: 'channel' | 'retry' | 'task'
+  batch?: {
+    channels: ChannelConfig[]
+    errors: Map<number, string>
+    submit: (drafts: CreateTaskPayload[]) => Promise<void>
+  }
   /** 回看模式：排除明确仅支持直播的频道，其他源仍需用户确认支持回看。 */
   lookbackOnly?: boolean
 }) {
@@ -184,14 +196,21 @@ export default function TaskFormDialog({
         ? `${originalChannelLabel}的录制源已变更或不可用，请手动选择并确认。`
         : `旧任务缺少可核验的录制源（${originalChannelLabel}），请手动选择并确认。`
     : null
-  const isLive = selectedChannel != null && getRecordingSourceMode(selectedChannel.url) === 'live'
-  const huaweiRtsp = selectedChannel != null && isHuaweiRtspSource(selectedChannel.url)
+  const huaweiRtsp = batch
+    ? batch.channels.some(channel => isHuaweiRtspSource(channel.url))
+    : selectedChannel != null && isHuaweiRtspSource(selectedChannel.url)
   const rtspOptions = copying
     ? getTaskCopyRtspOptions(initialValues, selectedChannel, appConfig, copyRtspOverrides)
     : { preferRtspLiveRecording: preferRtspLive, allowRtspPlaybackExtension: allowRtspExtension }
-  const rtspLiveOption = selectedChannel != null && isRtspSource(selectedChannel.url) &&
-    !/[?&](?:playseek|starttime|endtime)=/i.test(selectedChannel.url) &&
-    (huaweiRtsp ? rtspOptions.preferRtspLiveRecording === true : appConfig?.preferRtspLiveRecording === true)
+  const canRecordNow = (channel: ChannelConfig) => {
+    if (getRecordingSourceMode(channel.url) === 'live') return true
+    if (!isRtspSource(channel.url) || /[?&](?:playseek|starttime|endtime)=/i.test(channel.url)) return false
+    return isHuaweiRtspSource(channel.url)
+      ? rtspOptions.preferRtspLiveRecording === true
+      : appConfig?.preferRtspLiveRecording === true
+  }
+  const showQuickActions = entry === 'channel' && !lookbackOnly &&
+    (batch ? batch.channels.every(canRecordNow) : selectedChannel && canRecordNow(selectedChannel))
   const submitting = form.formState.isSubmitting
 
   // 仅在弹窗从关闭到打开的那次渲染重置表单。打开期间 initialValues/channels 等引用
@@ -353,7 +372,24 @@ export default function TaskFormDialog({
       : channel && isHuaweiRtspSource(channel.url) && appConfig ? rtspOptions : {}),
   })
 
+  const buildBatch = (targets: ChannelConfig[], values: TaskFormValues, recordImmediately = false) =>
+    targets.map(channel => ({
+      ...buildPayload(values, channel, recordImmediately),
+      channelId: channel.id,
+      expectedChannelSourceKey: channel.sourceKey,
+      keepEndTime: values.endTimeManual && !recordImmediately,
+    }))
+
   const onSubmit = async (values: TaskFormValues, recordImmediately = false) => {
+    if (batch) {
+      const liveOnly = batch.channels.some(channel => isDefinitelyLiveOnlySource(channel.url))
+      if (liveOnly && values.endTime <= getNow()) {
+        form.setError('endTime', { message: '所选频道包含直播源，结束时间必须晚于当前时间' })
+        return
+      }
+      await batch.submit(buildBatch(batch.channels, values, recordImmediately))
+      return
+    }
     const channel = copying
       ? resolveTaskCopyChannel(selectableChannels, values.channelId, values.expectedChannelSourceKey)
       : selectableChannels.find((item) => String(item.id) === values.channelId)
@@ -407,7 +443,7 @@ export default function TaskFormDialog({
       >
         <DialogHeader>
           <DialogTitle>
-            {entry === 'task'
+            {batch ? '批量添加任务' : entry === 'task'
               ? '使用相同参数新建任务'
               : lookbackOnly
                 ? '回看录制'
@@ -418,7 +454,7 @@ export default function TaskFormDialog({
                     : '新建录制任务'}
           </DialogTitle>
           <DialogDescription>
-            {entry === 'task'
+            {batch ? `${batch.channels.length} 个频道共用同一时段（本地时间）` : entry === 'task'
               ? '已根据历史任务预填参数。同频道同起止时间仍会判为重复，请修改日期/时间后提交。时间为本地时区。'
               : lookbackOnly
                 ? '已排除明确仅支持直播的 UDP、RTP 及其 HTTP 转发源；未匹配时请手动选择。所选源仍需支持回看，否则可能录制失败或录到当前直播。时间为本地时区。'
@@ -435,6 +471,23 @@ export default function TaskFormDialog({
               control={form.control}
               name="channelId"
               render={() => {
+                if (batch) {
+                  return (
+                    <ul className="max-h-36 divide-y overflow-y-auto rounded-md border px-3 text-sm" aria-label="录制频道">
+                      {batch.channels.map(channel => (
+                        <li key={channel.id} className="py-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="min-w-0 break-all">{channel.name}</span>
+                            <ChannelProtocolBadge url={channel.url} className="shrink-0" />
+                          </div>
+                          {batch.errors.has(channel.id) && (
+                            <p className="mt-1 text-xs text-destructive">{batch.errors.get(channel.id)}</p>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )
+                }
                 const selectedCodec = selectedChannel
                   ? formatChannelCodecSummary(channelProfiles[selectedChannel.id])
                   : null
@@ -544,7 +597,7 @@ export default function TaskFormDialog({
                 <div className="flex items-center justify-between gap-3">
                   <div>
                     <label htmlFor="task-rtsp-live" className="text-sm font-medium">优先直接录制 RTSP 直播</label>
-                    <p className="text-xs text-muted-foreground">过去的开始时间仍使用回放；仅影响当前任务。</p>
+                    <p className="text-xs text-muted-foreground">过去的开始时间仍使用回放；{batch ? '仅影响所选华为 RTSP 频道。' : '仅影响当前任务。'}</p>
                   </div>
                   <Switch
                     id="task-rtsp-live"
@@ -614,7 +667,7 @@ export default function TaskFormDialog({
                 </p>
               </div>
             )}
-            {entry === 'channel' && !lookbackOnly && (isLive || rtspLiveOption) && (
+            {showQuickActions && (
               <div className="flex flex-wrap gap-2">
                 <Button type="button" variant="outline" size="sm" disabled={submitting} onClick={() => recordNow(30)}>现在录 30 分钟</Button>
                 <Button type="button" variant="outline" size="sm" disabled={submitting} onClick={() => recordNow(60)}>现在录 1 小时</Button>
@@ -663,16 +716,21 @@ export default function TaskFormDialog({
                 <FormItem>
                   <FormLabel>任务名称 (可选)</FormLabel>
                   <FormControl>
-                    <Input placeholder="Playback" {...field} />
+                    <Input placeholder={batch ? '留空自动命名' : 'Playback'} {...field} />
                   </FormControl>
-                  <FormDescription>如果不填写，将自动生成默认名称。</FormDescription>
+                  {!batch && <FormDescription>如果不填写，将自动生成默认名称。</FormDescription>}
                   <FormMessage />
                 </FormItem>
               )}
             />
-            {open && selectedChannel && (
+            {open && batch ? (
               <>
-                <TaskSpaceEstimate channel={selectedChannel} lookback={lookbackOnly} />
+                <TaskSpaceEstimate channels={batch.channels} lookback={false} />
+                <TaskDraftWarning buildPayload={values => buildBatch(batch.channels, values)} />
+              </>
+            ) : open && selectedChannel && (
+              <>
+                <TaskSpaceEstimate channels={[selectedChannel]} lookback={lookbackOnly} />
                 <TaskDraftWarning buildPayload={values => buildPayload(values, selectedChannel)} />
               </>
             )}
@@ -680,7 +738,9 @@ export default function TaskFormDialog({
               <Button type="button" variant="outline" disabled={!fromEpg && submitting} onClick={() => onOpenChange(false)}>
                 取消
               </Button>
-              <Button type="submit" disabled={!fromEpg && submitting}>{!fromEpg && submitting ? '提交中…' : '提交任务'}</Button>
+              <Button type="submit" disabled={!fromEpg && submitting}>
+                {!fromEpg && submitting ? '提交中…' : batch ? `创建 ${batch.channels.length} 个任务` : '提交任务'}
+              </Button>
             </DialogFooter>
           </form>
         </Form>

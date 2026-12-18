@@ -16,7 +16,28 @@ public sealed partial class RecordingManager
         DateTimeOffset from, until;
         var estimated = false;
 
-        if (request is { From: { } start, Until: { } end, Draft: null, TaskId: null, StartTime: null, EndTime: null })
+        if (request.Drafts is { } drafts)
+        {
+            if (request is not { From: null, Until: null, Draft: null, TaskId: null, StartTime: null, EndTime: null })
+            {
+                throw new InvalidOperationException("请单独提供批量录制草稿");
+            }
+            var channels = _configurationService.GetChannels(createIfMissing: false).ToDictionary(c => c.Id);
+            var candidates = PrepareBatch(drafts, now).Select(draft =>
+            {
+                var channel = ValidateTaskChannel(draft, channels.GetValueOrDefault(draft.ChannelId), preview: true);
+                var task = PlanTask(draft, channel, config, now);
+                return (Task: task, Window: GetDemandWindow(task, config, now));
+            }).ToArray();
+            from = candidates.Min(c => c.Window.Start);
+            if (from < now) from = now;
+            until = candidates.Max(c => c.Window.End);
+            foreach (var candidate in candidates)
+            {
+                AddEvents(candidate.Task, null, candidate.Window);
+            }
+        }
+        else if (request is { From: { } start, Until: { } end, Draft: null, TaskId: null, StartTime: null, EndTime: null })
         {
             if (end <= start)
             {

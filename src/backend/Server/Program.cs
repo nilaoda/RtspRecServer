@@ -519,6 +519,19 @@ try
         }
     });
 
+    app.MapPost("/api/tasks/bulk-create", async (
+        RecordingManager manager, RecordingTaskCreateRequest[] drafts, CancellationToken cancellationToken) =>
+    {
+        try
+        {
+            return Results.Ok(await manager.CreateTasksAsync(drafts, cancellationToken));
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Results.BadRequest(ApiResponse.Create(ex.Message));
+        }
+    });
+
     app.MapPost("/api/tasks/{id:long}/retry", async (RecordingManager manager, long id, CancellationToken cancellationToken) =>
     {
         try

@@ -58,6 +58,7 @@ public sealed record RecordingTaskCreateRequest
     public string? ExpectedChannelSourceKey { get; init; }
     public bool IsLookback { get; init; }
     public bool StartImmediately { get; init; }
+    public bool KeepEndTime { get; init; }
     public bool? PreferRtspLiveRecording { get; init; }
     public bool? AllowRtspPlaybackExtension { get; init; }
     public DateTimeOffset StartTime { get; init; }
@@ -71,6 +72,7 @@ public sealed record RecordingConflictPreviewRequest
     public DateTimeOffset? From { get; init; }
     public DateTimeOffset? Until { get; init; }
     public RecordingTaskCreateRequest? Draft { get; init; }
+    public RecordingTaskCreateRequest[]? Drafts { get; init; }
     public long? TaskId { get; init; }
     public DateTimeOffset? StartTime { get; init; }
     public DateTimeOffset? EndTime { get; init; }

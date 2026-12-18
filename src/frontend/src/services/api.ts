@@ -163,6 +163,13 @@ export const createTask = (payload: CreateTaskPayload) =>
     body: JSON.stringify(payload),
   })
 
+export const createTasks = (drafts: CreateTaskPayload[]) =>
+  fetchJson<ChannelBulkEditResult>('/api/tasks/bulk-create', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(drafts),
+  })
+
 export const stopTask = (id: number) =>
   fetchJson<{ message: string }>(`/api/tasks/${id}/stop`, { method: 'POST' })
 

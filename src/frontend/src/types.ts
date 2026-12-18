@@ -77,6 +77,7 @@ export type CreateTaskPayload = {
   taskName: string | null
   isLookback?: boolean
   startImmediately?: boolean
+  keepEndTime?: boolean
   preferRtspLiveRecording?: boolean
   allowRtspPlaybackExtension?: boolean
 }
@@ -84,6 +85,7 @@ export type CreateTaskPayload = {
 export type ConflictPreviewRequest =
   | { from: string; until: string }
   | { draft: CreateTaskPayload }
+  | { drafts: CreateTaskPayload[] }
   | { taskId: number; startTime?: string; endTime: string }
 
 export type ConflictInterval = {

@@ -2081,6 +2081,54 @@ public class RecordingManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task BatchRecording_PreviewsAllChannelsAndCreatesOnlyValidTasksForOneWindow()
+    {
+        var directory = Directory.CreateTempSubdirectory("rtsp-batch-");
+        try
+        {
+            var configuration = new ConfigurationService(directory.FullName);
+            configuration.UpdateAppConfig(new AppConfigUpdateRequest { MaxRecordingTasks = 1 });
+            var first = configuration.AddChannel(new ChannelConfig { Name = "一", Url = "rtp://239.1.1.1:8000" });
+            var second = configuration.AddChannel(new ChannelConfig { Name = "二", Url = "rtsp://host/PLTV/2" });
+            var manager = CreateManager(configuration, new NoopRecordingService());
+            var now = DateTimeOffset.UtcNow;
+            var live = new RecordingTaskCreateRequest
+            {
+                ChannelId = first.Id, ExpectedChannelSourceKey = first.SourceKey,
+                StartTime = now, EndTime = now.AddHours(1), StartImmediately = true
+            };
+            var rtsp = live with { ChannelId = second.Id, ExpectedChannelSourceKey = second.SourceKey, PreferRtspLiveRecording = true };
+            var preview = manager.PreviewConflicts(new() { Drafts = [live, rtsp] }, now);
+            Assert.Equal(2, Assert.Single(preview.Conflicts).Writers);
+            Assert.Empty(manager.GetAllTasks());
+
+            var result = await manager.CreateTasksAsync([live, rtsp], CancellationToken.None);
+            Assert.Equal(2, result.Succeeded);
+            var tasks = manager.GetAllTasks();
+            var window = Assert.Single(tasks.Select(t => (t.StartTime, t.EndTime)).Distinct());
+            Assert.Equal(TimeSpan.FromHours(1), window.EndTime - window.StartTime);
+            Assert.All(tasks, task => Assert.True(task.IsLive));
+
+            var later = live with { StartImmediately = false, StartTime = now.AddHours(2), EndTime = now.AddHours(3) };
+            var stale = later with { ChannelId = second.Id };
+            var partial = await manager.CreateTasksAsync([stale, later], CancellationToken.None);
+            Assert.Equal(first.Id, Assert.Single(partial.SucceededIds));
+            Assert.Equal(second.Id, Assert.Single(partial.FailedItems).Id);
+            var duplicate = await manager.CreateTasksAsync([later], CancellationToken.None);
+            Assert.Equal(1, duplicate.Failed);
+            Assert.Equal(3, manager.GetAllTasks().Count);
+
+            var fixedEnd = rtsp with { StartTime = now.AddMinutes(-5), EndTime = now.AddMinutes(45), KeepEndTime = true };
+            await manager.CreateTasksAsync([fixedEnd], CancellationToken.None);
+            Assert.Contains(manager.GetAllTasks(), task => task.ChannelId == second.Id && task.EndTime == fixedEnd.EndTime);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public void PreviewConflicts_DraftUsesPlaybackReadinessOrHistoricalDownloadWithoutCreatingTask()
     {
         var directory = Directory.CreateTempSubdirectory("rtsp-preview-");

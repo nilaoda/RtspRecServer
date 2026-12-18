@@ -333,6 +333,69 @@ public sealed partial class RecordingManager
     public Task<RecordingTask> CreateTaskAsync(RecordingTaskCreateRequest request, CancellationToken cancellationToken) =>
         CreateTaskAsync(request, null, null, cancellationToken);
 
+    private static RecordingTaskCreateRequest[] PrepareBatch(RecordingTaskCreateRequest[] drafts, DateTimeOffset now)
+    {
+        if (drafts.Length == 0 || drafts.Any(d => d is null) ||
+            drafts.Select(d => d.ChannelId).Distinct().Count() != drafts.Length)
+        {
+            throw new InvalidOperationException("请选择频道，每个频道只能添加一次");
+        }
+
+        var first = drafts[0];
+        if (first.StartTime == default || first.EndTime <= first.StartTime ||
+            drafts.Any(d => d.StartTime != first.StartTime || d.EndTime != first.EndTime ||
+                d.StartImmediately != first.StartImmediately || d.KeepEndTime != first.KeepEndTime ||
+                d.IsLookback || d.TimerId.HasValue))
+        {
+            throw new InvalidOperationException("批量录制需要相同且有效的起止时间");
+        }
+
+        // 所有协议共用同一时间基准，避免逐个创建时 RTSP 与其他频道的时段错开。
+        if (!first.StartImmediately)
+        {
+            return drafts;
+        }
+        // 只手动指定结束时间时，填写表单花费的时间不能顺延到节目结束之后。
+        var duration = first.EndTime - (first.KeepEndTime ? now : first.StartTime);
+        if (duration <= TimeSpan.Zero)
+        {
+            throw new InvalidOperationException("立即录制的结束时间必须晚于当前时间");
+        }
+        if (duration > DateTimeOffset.MaxValue - now)
+        {
+            throw new InvalidOperationException("录制时间超出有效范围");
+        }
+        return drafts.Select(d => d with { StartTime = now, EndTime = now + duration }).ToArray();
+    }
+
+    internal async Task<ChannelBulkEditResult> CreateTasksAsync(
+        RecordingTaskCreateRequest[] drafts, CancellationToken cancellationToken)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var succeeded = new List<int>();
+        var failed = new List<ChannelBulkEditFailure>();
+        foreach (var draft in PrepareBatch(drafts, now))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                await CreateTaskAsync(draft, null, null, cancellationToken, batchTime: now);
+                succeeded.Add(draft.ChannelId);
+            }
+            catch (InvalidOperationException ex)
+            {
+                failed.Add(new ChannelBulkEditFailure { Id = draft.ChannelId, Message = ex.Message });
+            }
+        }
+        return new ChannelBulkEditResult
+        {
+            Succeeded = succeeded.Count,
+            Failed = failed.Count,
+            SucceededIds = succeeded.ToArray(),
+            FailedItems = failed.ToArray()
+        };
+    }
+
     internal Task<RecordingTask> CreateTimerTaskAsync(RecordingTaskCreateRequest request, DateTimeOffset windowStart, CancellationToken cancellationToken) =>
         CreateTaskAsync(request, null, windowStart, cancellationToken);
 
@@ -365,6 +428,11 @@ public sealed partial class RecordingManager
     private ChannelConfig GetTaskChannel(RecordingTaskCreateRequest request, bool preview)
     {
         var channel = _configurationService.GetChannels(createIfMissing: !preview).FirstOrDefault(c => c.Id == request.ChannelId);
+        return ValidateTaskChannel(request, channel, preview);
+    }
+
+    private ChannelConfig ValidateTaskChannel(RecordingTaskCreateRequest request, ChannelConfig? channel, bool preview)
+    {
         if (request.ExpectedChannelSourceKey is { } expectedKey &&
             !string.Equals(channel?.SourceKey, expectedKey, StringComparison.Ordinal))
         {
@@ -424,7 +492,8 @@ public sealed partial class RecordingManager
         long? retryTaskId,
         DateTimeOffset? timerWindowStart,
         CancellationToken cancellationToken,
-        AutoRecTaskContext? autoRec = null)
+        AutoRecTaskContext? autoRec = null,
+        DateTimeOffset? batchTime = null)
     {
         if (request.EndTime <= request.StartTime)
         {
@@ -435,9 +504,13 @@ public sealed partial class RecordingManager
             request.ChannelId, request.StartTime, request.EndTime);
 
         var channel = GetTaskChannel(request, preview: false);
-        var now = DateTimeOffset.UtcNow;
+        var now = batchTime ?? DateTimeOffset.UtcNow;
         var config = _configurationService.GetAppConfig();
         var plan = PlanTask(request, channel, config, now);
+        if (batchTime.HasValue && plan.IsLive && plan.EndTime <= now)
+        {
+            throw new InvalidOperationException("直播录制的结束时间必须晚于当前时间");
+        }
 
         // 文件名和播放时间统一使用配置的业务时区（默认 Asia/Shanghai），
         // 避免服务端容器为 UTC 时，文件名/playseek 与界面时间相差 8 小时。
