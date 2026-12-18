@@ -154,6 +154,7 @@ internal sealed class UdpSubscription : IAsyncDisposable
 internal sealed class UdpEndpointReceiver : IDisposable
 {
     private const int ReceiveBufferBytes = 16 * 1024 * 1024;
+    private static bool UseSynchronousReceive => OperatingSystem.IsWindows() || OperatingSystem.IsMacOS();
     private const int LinuxIpMulticastAll = 49;
     private const int BsdSoReusePort = 0x0200;
     private static readonly TimeSpan MembershipRefreshInterval = TimeSpan.FromSeconds(60);
@@ -180,9 +181,12 @@ internal sealed class UdpEndpointReceiver : IDisposable
         _boundToGroup = OperatingSystem.IsLinux() && IsMulticast(key.BindAddress);
         _socket = CreateSocket(key.BindAddress, key.Port, _boundToGroup);
         _membershipRefresh = new Timer(RefreshMemberships, null, MembershipRefreshInterval, MembershipRefreshInterval);
-        // Linux 异步写盘也会占用线程池，组播批量收包使用独立线程，避免排队等待工作线程时填满内核缓冲。
+        // Linux 组播批量接收、Windows 和 macOS 同步接收均按 socket 独占一个线程，
+        // 避免收包与写盘、TS 检测竞争线程池，导致内核队列溢出。
         var useBatch = _boundToGroup && LinuxUdpBatchReceiver.IsSupported;
-        var options = useBatch ? TaskCreationOptions.LongRunning : TaskCreationOptions.None;
+        var options = useBatch || UseSynchronousReceive
+            ? TaskCreationOptions.LongRunning
+            : TaskCreationOptions.None;
         _ = Task.Factory.StartNew(() => ReceiveLoopAsync(useBatch), CancellationToken.None,
             options, TaskScheduler.Default).Unwrap();
     }
@@ -317,8 +321,12 @@ internal sealed class UdpEndpointReceiver : IDisposable
                         continue;
                     }
 
-                    var received = await _socket.ReceiveMessageFromAsync(
-                        buffer.AsMemory(), SocketFlags.None, remoteEndPoint, token).ConfigureAwait(false);
+                    // 同步读取保留目标地址信息，同端口多组播仍按组分发。
+                    // 此路径不能 await，否则后续收包将回到线程池。
+                    var received = UseSynchronousReceive
+                        ? ReceiveMessage(buffer, ref remoteEndPoint)
+                        : await _socket.ReceiveMessageFromAsync(
+                            buffer.AsMemory(), SocketFlags.None, remoteEndPoint, token).ConfigureAwait(false);
                     consecutiveErrors = 0;
                     if (received.ReceivedBytes <= 0 || (received.SocketFlags & SocketFlags.Truncated) != 0)
                     {
@@ -348,6 +356,11 @@ internal sealed class UdpEndpointReceiver : IDisposable
                     Publish(buffer.AsSpan(0, received.ReceivedBytes), targets, destination,
                         remote?.Address, remote?.Port ?? 0, Stopwatch.GetTimestamp());
                 }
+                catch (SocketException ex) when (UseSynchronousReceive && ex.SocketErrorCode == SocketError.TimedOut)
+                {
+                    // 空闲时定期检查取消，直播断流仍由订阅端的超时逻辑判断。
+                    continue;
+                }
                 catch (SocketException ex) when (!token.IsCancellationRequested)
                 {
                     // Windows 上 ICMP 不可达等瞬时错误不应终结整个端口的所有录制
@@ -357,7 +370,15 @@ internal sealed class UdpEndpointReceiver : IDisposable
                         Log.Warning(ex, "UDP 接收暂时失败，继续重试（第 {Count} 次）：端口 {Port}", consecutiveErrors, _port);
                     }
 
-                    await Task.Delay(Math.Min(100 * consecutiveErrors, 1000), token).ConfigureAwait(false);
+                    var delay = Math.Min(100 * consecutiveErrors, 1000);
+                    if (UseSynchronousReceive)
+                    {
+                        if (token.WaitHandle.WaitOne(delay)) return;
+                    }
+                    else
+                    {
+                        await Task.Delay(delay, token).ConfigureAwait(false);
+                    }
                 }
             }
         }
@@ -388,6 +409,19 @@ internal sealed class UdpEndpointReceiver : IDisposable
         {
             ArrayPool<byte>.Shared.Return(buffer);
         }
+    }
+
+    private SocketReceiveMessageFromResult ReceiveMessage(byte[] buffer, ref EndPoint remoteEndPoint)
+    {
+        var flags = SocketFlags.None;
+        var length = _socket.ReceiveMessageFrom(buffer, ref flags, ref remoteEndPoint, out var packetInfo);
+        return new SocketReceiveMessageFromResult
+        {
+            ReceivedBytes = length,
+            SocketFlags = flags,
+            RemoteEndPoint = remoteEndPoint,
+            PacketInformation = packetInfo
+        };
     }
 
     private void ReceiveBatches(CancellationToken token)
@@ -528,6 +562,12 @@ internal sealed class UdpEndpointReceiver : IDisposable
             catch (SocketException ex)
             {
                 Log.Warning(ex, "设置共享 UDP 接收缓冲区失败，将使用系统默认值");
+            }
+
+            if (UseSynchronousReceive)
+            {
+                // 限制同步读取的等待时间，避免空闲端口停录时一直等待新数据。
+                socket.ReceiveTimeout = 200;
             }
 
             if (OperatingSystem.IsWindows())
