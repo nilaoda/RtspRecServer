@@ -51,13 +51,15 @@ public sealed class HlsRecordingService : IRecordingService
         string recordingTransport,
         Action<RecordingProgress> onProgress,
         CancellationToken cancellationToken,
-        Stream? output = null)
+        Stream? output = null,
+        bool resolveVideoResolution = false)
     {
         var bytesWritten = 0L;
         var pcrClock = new TsPcrClock();
-        using var analysis = onProgress is null
+        using var analysis = onProgress is null && !resolveVideoResolution
             ? null
-            : new TsLiveAnalysisSession(task.TaskName, TsLiveAnalysisSession.StartupWarmupSeconds);
+            : new TsLiveAnalysisSession(task.TaskName, TsLiveAnalysisSession.StartupWarmupSeconds,
+                resolveVideoResolution: resolveVideoResolution);
         Stream? sink = output;
         FileStream? ownedFile = null;
         var lastProgress = DateTimeOffset.MinValue;
@@ -72,7 +74,8 @@ public sealed class HlsRecordingService : IRecordingService
                 BytesWritten = bytesWritten,
                 OutputPath = outputPath,
                 PcrElapsedSeconds = pcrClock.ElapsedSeconds,
-                TsCheck = analysis?.Complete()
+                TsCheck = analysis?.Complete(),
+                Resolution = analysis?.Resolution
             };
         }
 

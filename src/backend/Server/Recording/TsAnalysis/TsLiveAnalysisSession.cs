@@ -19,21 +19,29 @@ internal sealed class TsLiveAnalysisSession : IDisposable
     public Func<UdpReceptionSummary?>? ReadUdpReception { get; set; }
 
     public TsLiveAnalysisSession(string displayName, double continuityWarmupSeconds = 0,
-        bool startupWarmupContinuityGapsOnly = false)
+        bool startupWarmupContinuityGapsOnly = false, bool resolveVideoResolution = false)
     {
+        var features = TsStreamAnalyzeFeatures.ContinuityValidation |
+                       TsStreamAnalyzeFeatures.TimestampValidation |
+                       TsStreamAnalyzeFeatures.AvSyncValidation |
+                       TsStreamAnalyzeFeatures.DetailedEvents |
+                       TsStreamAnalyzeFeatures.Timeline |
+                       TsStreamAnalyzeFeatures.PesSizeValidation;
+        if (resolveVideoResolution)
+        {
+            features |= TsStreamAnalyzeFeatures.MediaResolution;
+        }
+
         _analyzer.BeginSession(displayName, new TsStreamAnalyzeOptions
         {
             ProgressIntervalMilliseconds = 500,
             ContinuityWarmupSeconds = continuityWarmupSeconds,
             StartupWarmupContinuityGapsOnly = startupWarmupContinuityGapsOnly,
-            Features = TsStreamAnalyzeFeatures.ContinuityValidation |
-                       TsStreamAnalyzeFeatures.TimestampValidation |
-                       TsStreamAnalyzeFeatures.AvSyncValidation |
-                       TsStreamAnalyzeFeatures.DetailedEvents |
-                       TsStreamAnalyzeFeatures.Timeline |
-                       TsStreamAnalyzeFeatures.PesSizeValidation
+            Features = features
         }, _progressSink);
     }
+
+    public string? Resolution => _analyzer.Resolution;
 
     public void Append(ReadOnlySpan<byte> data)
     {

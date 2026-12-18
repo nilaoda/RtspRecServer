@@ -12,7 +12,8 @@ public interface IRecordingService
         string recordingTransport,
         Action<RecordingProgress> onProgress,
         CancellationToken cancellationToken,
-        Stream? output = null);
+        Stream? output = null,
+        bool resolveVideoResolution = false);
 }
 
 // 只在上游网络操作处标记，避免把输出流、日志或分片缓存抛出的同类异常视为断流。

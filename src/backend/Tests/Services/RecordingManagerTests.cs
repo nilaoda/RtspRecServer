@@ -2998,7 +2998,7 @@ public class RecordingManagerTests : IDisposable
 
         public async Task<RecordingResult> RecordAsync(
             RecordingTask task, string outputPath, TimeSpan? targetDuration, string recordingTransport,
-            Action<RecordingProgress> onProgress, CancellationToken cancellationToken, Stream? output = null)
+            Action<RecordingProgress> onProgress, CancellationToken cancellationToken, Stream? output = null, bool resolveVideoResolution = false)
         {
             Started.TrySetResult();
             return await Result.Task;
@@ -3018,7 +3018,7 @@ public class RecordingManagerTests : IDisposable
             string recordingTransport,
             Action<RecordingProgress> onProgress,
             CancellationToken cancellationToken,
-            Stream? output = null)
+            Stream? output = null, bool resolveVideoResolution = false)
         {
             Started.TrySetResult();
             try
@@ -3059,7 +3059,7 @@ public class RecordingManagerTests : IDisposable
             string recordingTransport,
             Action<RecordingProgress> onProgress,
             CancellationToken cancellationToken,
-            Stream? output = null)
+            Stream? output = null, bool resolveVideoResolution = false)
         {
             TargetDuration = targetDuration;
             RecordingCancellation = cancellationToken;
@@ -3098,7 +3098,7 @@ public class RecordingManagerTests : IDisposable
     {
         public async Task<RecordingResult> RecordAsync(
             RecordingTask task, string outputPath, TimeSpan? targetDuration, string recordingTransport,
-            Action<RecordingProgress> onProgress, CancellationToken cancellationToken, Stream? output = null)
+            Action<RecordingProgress> onProgress, CancellationToken cancellationToken, Stream? output = null, bool resolveVideoResolution = false)
         {
             await using var file = new FileStream(outputPath, FileMode.CreateNew);
             await file.WriteAsync(new byte[] { 0x47 }, cancellationToken);
@@ -3115,7 +3115,7 @@ public class RecordingManagerTests : IDisposable
             string recordingTransport,
             Action<RecordingProgress> onProgress,
             CancellationToken cancellationToken,
-            Stream? output = null)
+            Stream? output = null, bool resolveVideoResolution = false)
         {
             return Task.FromResult(new RecordingResult
             {

@@ -80,6 +80,47 @@ public class TsAnalysisTests
     }
 
     [Fact]
+    public void LiveSession_ParsesVideoResolutionOnlyWhenRequested()
+    {
+        var videoPacket = CreatePesPacket(0x0101, 1, 90_000);
+        var sps = new byte[]
+        {
+            0x00, 0x00, 0x00, 0x01, 0x67,
+            0x64, 0x00, 0x28, 0xAC, 0xD9, 0x40, 0x78, 0x02, 0x27, 0xE5, 0xC0, 0x44, 0x00, 0x00, 0x03,
+            0x00, 0x04, 0x00, 0x00, 0x03, 0x00, 0x08, 0x3C, 0x60, 0xC6, 0x58, 0x00
+        };
+        sps.CopyTo(videoPacket.AsSpan(18));
+        var packets = new List<byte[]>
+        {
+            CreatePsiPacket(0x0000, 0, BuildPatSection(0x0100)),
+            CreatePsiPacket(0x0100, 0, BuildPmtSection(0x0101, (TsStreamTypes.H264, 0x0101))),
+            CreatePacket(0x0101, 0, pcrBase: 0),
+            videoPacket,
+            CreatePacket(0x0101, 2, pcrBase: 3_000),
+        };
+
+        using (var session = new TsLiveAnalysisSession("test", resolveVideoResolution: true))
+        {
+            foreach (var packet in packets)
+            {
+                session.Append(packet);
+            }
+            Assert.NotNull(session.Complete());
+            Assert.Equal("1920×1080p", session.Resolution);
+        }
+
+        using (var session = new TsLiveAnalysisSession("test"))
+        {
+            foreach (var packet in packets)
+            {
+                session.Append(packet);
+            }
+            Assert.NotNull(session.Complete());
+            Assert.Null(session.Resolution);
+        }
+    }
+
+    [Fact]
     public void LiveSession_MapsMultipleAudioTracks()
     {
         var packets = new List<byte[]>

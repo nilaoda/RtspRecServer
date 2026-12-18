@@ -18,9 +18,10 @@ export const formatChannelCodecSummary = (probe?: ChannelProbeResult) => {
     [...new Set(tracks.map((track) => track.label).filter(Boolean))]
 
   const codec = [...uniqueLabels(probe.videoTracks), ...uniqueLabels(probe.audioTracks)].join(' / ')
+  const resolution = probe.resolution?.trim()
   const bitrate = formatBitrate(probe.bitrateKbps)
-  if (!codec && !bitrate) {
+  if (!codec && !resolution && !bitrate) {
     return null
   }
-  return [codec || '编码未识别', bitrate].filter(Boolean).join(' · ')
+  return [codec || '编码未识别', resolution, bitrate].filter(Boolean).join(' · ')
 }

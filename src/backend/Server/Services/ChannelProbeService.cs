@@ -362,7 +362,8 @@ public sealed class ChannelProbeService
                 recordingTransport: config.RecordingTransport,
                 onProgress: _ => { },
                 cancellationToken: timeout.Token,
-                output: Stream.Null);
+                output: Stream.Null,
+                resolveVideoResolution: true);
 
             return MapResult(channel.Id, recording, checkedAt, startedAt.Elapsed, isHls);
         }
@@ -487,6 +488,7 @@ public sealed class ChannelProbeService
             Accessible = accessible,
             VideoTracks = tsCheck?.VideoTracks ?? [],
             AudioTracks = tsCheck?.AudioTracks ?? [],
+            Resolution = recording.Resolution,
             BitrateKbps = bitrate,
             TsVerdict = tsCheck?.Verdict,
             ErrorCount = tsCheck?.ErrorCount ?? 0,

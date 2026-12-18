@@ -60,7 +60,7 @@ public class ChannelRecordingSimulationTests
             string recordingTransport,
             Action<RecordingProgress> onProgress,
             CancellationToken cancellationToken,
-            Stream? output = null)
+            Stream? output = null, bool resolveVideoResolution = false)
         {
             TaskReceived.TrySetResult(task);
             return Task.FromResult(new RecordingResult { Success = true, OutputPath = outputPath });

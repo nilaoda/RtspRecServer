@@ -175,20 +175,23 @@ public sealed class UdpLiveRecordingService : IRecordingService
         string recordingTransport,
         Action<RecordingProgress> onProgress,
         CancellationToken cancellationToken,
-        Stream? output = null) => RecordCoreAsync(task, outputPath, onProgress, cancellationToken, output);
+        Stream? output = null,
+        bool resolveVideoResolution = false) => RecordCoreAsync(task, outputPath, onProgress, cancellationToken, output,
+            resolveVideoResolution);
 
     internal Task<RecordingResult> ForwardAsync(RecordingTask task, Stream output, CancellationToken cancellationToken,
         UdpReceptionStats? reception = null) =>
-        RecordCoreAsync(task, string.Empty, null, cancellationToken, output, reception);
+        RecordCoreAsync(task, string.Empty, null, cancellationToken, output, resolveVideoResolution: false, reception);
 
     private async Task<RecordingResult> RecordCoreAsync(
         RecordingTask task, string outputPath, Action<RecordingProgress>? onProgress, CancellationToken cancellationToken,
-        Stream? output, UdpReceptionStats? reception = null)
+        Stream? output, bool resolveVideoResolution, UdpReceptionStats? reception = null)
     {
         var bytesWritten = 0L;
-        using var analysis = onProgress is null
+        using var analysis = onProgress is null && !resolveVideoResolution
             ? null
-            : new TsLiveAnalysisSession(task.TaskName, TsLiveAnalysisSession.StartupWarmupSeconds);
+            : new TsLiveAnalysisSession(task.TaskName, TsLiveAnalysisSession.StartupWarmupSeconds,
+                resolveVideoResolution: resolveVideoResolution);
         if (analysis is not null)
         {
             reception ??= new UdpReceptionStats();
@@ -204,7 +207,8 @@ public sealed class UdpLiveRecordingService : IRecordingService
                 ErrorMessage = error,
                 BytesWritten = bytes,
                 OutputPath = outputPath,
-                TsCheck = analysis?.Complete()
+                TsCheck = analysis?.Complete(),
+                Resolution = analysis?.Resolution
             };
         }
 

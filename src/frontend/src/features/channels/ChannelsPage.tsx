@@ -1869,7 +1869,7 @@ const ChannelsPage = () => {
                 </div>
                 <div className="rounded-lg border p-3">
                   <div className="text-xs text-muted-foreground">分辨率</div>
-                  <div className="mt-1 font-mono font-medium" title={selectedProbe?.resolution ? undefined : '当前 TS 检测暂不解析分辨率'}>
+                  <div className="mt-1 font-mono font-medium" title={selectedProbe?.resolution ? undefined : '部分编码或未包含关键帧信息的流可能无法解析分辨率'}>
                     {selectedProbe?.resolution || '—'}
                   </div>
                 </div>

@@ -17,7 +17,7 @@
 - **直播录制**：支持 udpxy HTTP 单播、直接 RTP/UDP 组播直播源，按预约时间启动，录制中可修改结束时间。
 - **HLS 录制**：支持简单 HLS 直播和时移回放（自动拼 `starttime`/`endtime`，主播放列表选择码率最高的变体，按媒体序列流式下载单视频单音频 MPEG-TS 分片后原样拼接）；暂不支持加密、BYTERANGE、EXT-X-MAP/fMP4 和多音轨切换。
 - **TS 实时检测**：录制中分析同步、连续计数、分片 CC 重置、PAT/PMT、PCR/PTS/DTS 和音视频 PID；音画漂移会结合各轨道时间戳步进佐证，任务表实时显示检测状态与编解码器，并默认写入同名 `.log` 日志。
-- **频道检测**：内存流式采样约 5 秒，显示可访问性、全部音视频轨道编码、实时码率和 TS 检测结果；支持单条和批量检测，不写临时文件。
+- **频道检测**：内存流式采样约 5 秒，显示可访问性、全部音视频轨道编码、分辨率与逐行/隔行标记（H.264/HEVC 读取 SPS，MPEG-1/2 读取序列头与序列扩展，AVS1/AVS+/AVS2/AVS3 读取序列头；仅频道探测解析，常规 TS 检测不解析）、实时码率和 TS 检测结果；支持单条和批量检测，不写临时文件。
 - **日志查看**：浏览器内查看每日运行日志和任务录制日志，支持自动刷新和下载。
 - **MCP 接入**：内置 Model Context Protocol 服务（`/mcp`，Streamable HTTP），可在设置页签发只读或控制令牌供 AI 助手查询频道、排查任务、搜索 EPG、预约或管理录制；令牌只对 `/mcp` 生效，不暴露登录账号密码，服务端也不保存或再次回显已生成的令牌明文。
 - **M3U 导入**：支持拖入 `.m3u` / `.m3u8` 播放列表，本地解析后选择频道批量导入。
@@ -171,6 +171,8 @@ MCP 客户端使用 `Authorization: Bearer <令牌>` 认证，不填写网页管
 本项目采用 GNU General Public License v3.0，详见 [LICENSE](./LICENSE)。
 
 部分 TS 检测能力适配自同作者的 [TSCutter.GUI](https://github.com/nilaoda/TSCutter.GUI)。
+
+频道探测的分辨率与扫描方式（逐行/隔行）解析参考了 [FFmpeg](https://ffmpeg.org/) 的相关解析代码（H.264、HEVC、MPEG-1/2、AVS1/AVS+、AVS2、AVS3 序列头字段）以及 TSCutter.GUI 的 `ScanTypeProbe` 实现；本项目仅读取 TS 载荷中的头信息，不解码视频画面。
 
 组播绑定和 RTP 顺序收流的设计参考了 [msd_lite](https://github.com/rozhuk-im/msd_lite) 和 [rtp2httpd](https://github.com/stackia/rtp2httpd)。Linux 按组播地址绑定和批量读取的设计参考了 [TVHeadend](https://github.com/tvheadend/tvheadend)。本项目使用 C# 独立实现。
 

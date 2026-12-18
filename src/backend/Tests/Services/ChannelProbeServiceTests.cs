@@ -118,8 +118,10 @@ public class ChannelProbeServiceTests
 
             var result = Assert.Single(results);
             Assert.True(result.Accessible);
+            Assert.Equal("1920×1080p", result.Resolution);
             Assert.Equal(1, result.Attempts);
             Assert.Equal(1, recording.Calls);
+            Assert.True(recording.ResolveVideoResolution);
         }
         finally
         {
@@ -398,6 +400,7 @@ public class ChannelProbeServiceTests
         }
 
         public int Calls { get; private set; }
+        public bool ResolveVideoResolution { get; private set; }
 
         public Task<RecordingResult> RecordAsync(
             RecordingTask task,
@@ -406,9 +409,10 @@ public class ChannelProbeServiceTests
             string recordingTransport,
             Action<RecordingProgress> onProgress,
             CancellationToken cancellationToken,
-            Stream? output = null)
+            Stream? output = null, bool resolveVideoResolution = false)
         {
             Calls++;
+            ResolveVideoResolution = resolveVideoResolution;
             var succeeded = Calls > _failuresBeforeSuccess;
             return Task.FromResult(new RecordingResult
             {
@@ -416,6 +420,7 @@ public class ChannelProbeServiceTests
                 OutputPath = outputPath,
                 BytesWritten = succeeded ? 1880 : 0,
                 ErrorMessage = succeeded ? null : "连接失败",
+                Resolution = succeeded ? "1920×1080p" : null,
                 TsCheck = succeeded
                     ? new TsCheckSummary
                     {
@@ -438,7 +443,7 @@ public class ChannelProbeServiceTests
 
         public async Task<RecordingResult> RecordAsync(
             RecordingTask task, string outputPath, TimeSpan? targetDuration, string recordingTransport,
-            Action<RecordingProgress> onProgress, CancellationToken cancellationToken, Stream? output = null)
+            Action<RecordingProgress> onProgress, CancellationToken cancellationToken, Stream? output = null, bool resolveVideoResolution = false)
         {
             Started.SetResult();
             return await Completion.Task.WaitAsync(cancellationToken);

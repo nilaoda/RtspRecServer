@@ -347,7 +347,7 @@ public class AutoRecServiceTests : IDisposable
             string recordingTransport,
             Action<RecordingProgress> onProgress,
             CancellationToken cancellationToken,
-            Stream? output = null) =>
+            Stream? output = null, bool resolveVideoResolution = false) =>
             Task.FromResult(new RecordingResult { Success = true, OutputPath = outputPath });
     }
 

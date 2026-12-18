@@ -20,13 +20,15 @@ internal sealed class SharedLiveRecordingService(
         string outputPath,
         Action<RecordingProgress> onProgress,
         CancellationToken cancellationToken,
-        Stream? output = null)
+        Stream? output = null,
+        bool resolveVideoResolution = false)
     {
         long bytesWritten = 0;
         // 直播源（直连组播或 udpxy 代理）都需要先加组，启动阶段丢包不计入错误统计。
         using var analysis = new TsLiveAnalysisSession(
             task.TaskName,
-            TsLiveAnalysisSession.StartupWarmupSeconds);
+            TsLiveAnalysisSession.StartupWarmupSeconds,
+            resolveVideoResolution: resolveVideoResolution);
 
         RecordingResult Finish(string? error, bool retryableSourceFailure = false) => new()
         {
@@ -35,7 +37,8 @@ internal sealed class SharedLiveRecordingService(
             ErrorMessage = error,
             BytesWritten = bytesWritten,
             OutputPath = outputPath,
-            TsCheck = analysis.Complete()
+            TsCheck = analysis.Complete(),
+            Resolution = analysis.Resolution
         };
 
         try

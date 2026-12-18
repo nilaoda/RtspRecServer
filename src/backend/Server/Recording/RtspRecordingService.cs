@@ -18,6 +18,7 @@ public sealed record RecordingResult
     public string OutputPath { get; init; } = string.Empty;
     public double? PcrElapsedSeconds { get; init; }
     public TsCheckSummary? TsCheck { get; init; }
+    public string? Resolution { get; init; }
 }
 
 public sealed class RtspRecordingService : IRecordingService
@@ -29,16 +30,18 @@ public sealed class RtspRecordingService : IRecordingService
         string recordingTransport,
         Action<RecordingProgress> onProgress,
         CancellationToken cancellationToken,
-        Stream? output = null) => RunAsync(task, outputPath, targetDuration, recordingTransport, onProgress, cancellationToken, output, live: task.IsLive);
+        Stream? output = null,
+        bool resolveVideoResolution = false) => RunAsync(task, outputPath, targetDuration, recordingTransport, onProgress,
+            cancellationToken, output, live: task.IsLive, resolveVideoResolution: resolveVideoResolution);
 
     internal Task<RecordingResult> ForwardAsync(RecordingTask task, string transport, Stream output, CancellationToken cancellationToken) =>
-        RunAsync(task, string.Empty, null, transport, null, cancellationToken, output, live: true);
+        RunAsync(task, string.Empty, null, transport, null, cancellationToken, output, live: true, resolveVideoResolution: false);
 
     private static async Task<RecordingResult> RunAsync(
         RecordingTask task, string outputPath, TimeSpan? targetDuration, string recordingTransport,
-        Action<RecordingProgress>? onProgress, CancellationToken cancellationToken, Stream? output, bool live)
+        Action<RecordingProgress>? onProgress, CancellationToken cancellationToken, Stream? output, bool live, bool resolveVideoResolution)
     {
-        var recorder = new RtspStreamRecorder(task.Url, outputPath, recordingTransport, task.TaskName, output, live);
+        var recorder = new RtspStreamRecorder(task.Url, outputPath, recordingTransport, task.TaskName, output, live, resolveVideoResolution);
         try
         {
             var result = await recorder.RunAsync(targetDuration, onProgress, cancellationToken);
@@ -48,7 +51,8 @@ public sealed class RtspRecordingService : IRecordingService
                 BytesWritten = result.BytesWritten,
                 OutputPath = outputPath,
                 PcrElapsedSeconds = result.PcrElapsedSeconds,
-                TsCheck = result.TsCheck
+                TsCheck = result.TsCheck,
+                Resolution = result.Resolution
             };
         }
         catch (Exception ex)
@@ -61,7 +65,8 @@ public sealed class RtspRecordingService : IRecordingService
                 BytesWritten = recorder.BytesWritten,
                 OutputPath = outputPath,
                 PcrElapsedSeconds = recorder.PcrElapsedSeconds,
-                TsCheck = recorder.CompleteTsCheck()
+                TsCheck = recorder.CompleteTsCheck(),
+                Resolution = recorder.Resolution
             };
         }
         finally
@@ -81,6 +86,7 @@ internal sealed class RtspStreamRecorder
     private readonly string _displayName;
     private readonly Stream? _output;
     private readonly bool _live;
+    private readonly bool _resolveVideoResolution;
     private TcpClient? _client;
     private string? _sessionId;
     private CancellationTokenSource? _keepAliveCancellation;
@@ -95,7 +101,8 @@ internal sealed class RtspStreamRecorder
         ? _pcrClockState.ElapsedTicks / 27_000_000D
         : null;
 
-    public RtspStreamRecorder(string url, string outputPath, string recordingTransport, string displayName, Stream? output = null, bool live = false)
+    public RtspStreamRecorder(string url, string outputPath, string recordingTransport, string displayName,
+        Stream? output = null, bool live = false, bool resolveVideoResolution = false)
     {
         _url = url;
         _outputPath = outputPath;
@@ -103,18 +110,20 @@ internal sealed class RtspStreamRecorder
         _displayName = displayName;
         _output = output;
         _live = live;
+        _resolveVideoResolution = resolveVideoResolution;
         _useRtp = string.Equals(_recordingTransport, "MP2T/RTP/TCP", StringComparison.OrdinalIgnoreCase);
     }
 
     public async Task<RecordingResult> RunAsync(
         TimeSpan? targetDuration, Action<RecordingProgress>? onProgress, CancellationToken cancellationToken, int redirectsRemaining = 5)
     {
-        _analysis = onProgress is null
+        _analysis = onProgress is null && !_resolveVideoResolution
             ? null
             : new TsLiveAnalysisSession(
                 _displayName,
                 _live ? TsLiveAnalysisSession.StartupWarmupSeconds : 0,
-                startupWarmupContinuityGapsOnly: _live);
+                startupWarmupContinuityGapsOnly: _live,
+                resolveVideoResolution: _resolveVideoResolution);
         await ConnectAsync(cancellationToken);
         var stream = _client!.GetStream();
         // 握手和媒体共用读取缓冲，避免丢掉与 PLAY 响应同批到达的数据。
@@ -147,7 +156,7 @@ internal sealed class RtspStreamRecorder
             _seq = 2;
             _analysis?.Dispose();
             _analysis = null;
-            var redirected = new RtspStreamRecorder(newUrl, _outputPath, _recordingTransport, _displayName, _output, _live);
+            var redirected = new RtspStreamRecorder(newUrl, _outputPath, _recordingTransport, _displayName, _output, _live, _resolveVideoResolution);
             try
             {
                 return await redirected.RunAsync(targetDuration, onProgress, cancellationToken, redirectsRemaining - 1);
@@ -439,9 +448,12 @@ internal sealed class RtspStreamRecorder
             BytesWritten = BytesWritten,
             PcrElapsedSeconds = finalPcrElapsedSeconds,
             OutputPath = _outputPath,
-            TsCheck = _analysis?.Complete()
+            TsCheck = _analysis?.Complete(),
+            Resolution = _analysis?.Resolution
         };
     }
+
+    public string? Resolution => _analysis?.Resolution;
 
     public TsCheckSummary? CompleteTsCheck() => _analysis?.Complete();
 

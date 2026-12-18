@@ -13,6 +13,8 @@ public sealed partial class TsStreamAnalyzer : IDisposable
 {
     public const int PacketSize = 188;
     private const int SessionCarryCapacity = TsPacketLayout.SyncProbeOverlapBytes * 2;
+
+    public string? Resolution => _resolution;
     private const int MaxStoredEvents = 20_000;
     private const int MaxMpegAudioProbeBytes = 64 * 1024;
     private const double PcrGapThresholdSeconds = 0.5;
@@ -64,6 +66,7 @@ public sealed partial class TsStreamAnalyzer : IDisposable
     private TsCheckEvent? _pendingProgressEvent;
     private TsStreamAnalyzeOptions _options = new();
     private long _lastCatalogChangePacket;
+    private string? _resolution;
     private bool _stopRequested;
     private bool _sdtSeen;
     private int _timelineReferencePcrPid = -1;
@@ -310,6 +313,7 @@ public sealed partial class TsStreamAnalyzer : IDisposable
         _detectSegmentResets = !_options.InventoryOnly &&
             (_options.Features & segmentFeatures) == segmentFeatures;
         _lastCatalogChangePacket = 0;
+        _resolution = null;
         _stopRequested = false;
         _sdtSeen = false;
         _timelineReferencePcrPid = -1;
@@ -616,6 +620,7 @@ public sealed partial class TsStreamAnalyzer : IDisposable
     private void ReportContinuityGap(PidState state, int expected, int counter, long packetIndex, long fileOffset,
         double? timeSeconds, bool exemptStartupGap, double? timelineTimeSeconds = null)
     {
+        state.ResolutionProbe?.ResetStream();
         if (exemptStartupGap)
         {
             _startupContinuityGaps++;
@@ -1101,6 +1106,17 @@ public sealed partial class TsStreamAnalyzer : IDisposable
         int pid, ReadOnlySpan<byte> payload, bool payloadStart, PidState state,
         long fileOffset, bool payloadIsReliable)
     {
+        if (HasFeature(TsStreamAnalyzeFeatures.MediaResolution) && payloadIsReliable && _resolution is null &&
+            state.Summary.StreamType is byte streamType && TsVideoResolutionProbe.Supports(streamType))
+        {
+            if (state.ResolutionProbe is null || state.ResolutionProbe.StreamType != streamType)
+            {
+                state.ResolutionProbe = new TsVideoResolutionProbe(streamType);
+            }
+
+            _resolution = state.ResolutionProbe.FeedPacket(payload, payloadStart);
+        }
+
         ProbeMpegAudioLayer(payload, payloadStart, state);
         if (!NeedsPesProcessing)
             return;
@@ -2175,6 +2191,7 @@ public sealed partial class TsStreamAnalyzer : IDisposable
         public byte[] MpegAudioProbeTail { get; } = new byte[3];
         public int MpegAudioProbeTailLength;
         public int MpegAudioProbeBytes;
+        public TsVideoResolutionProbe? ResolutionProbe;
         // 时间轴仅在 PCR 到达时汇总，逐包热路径只做整数累加，不创建采样对象。
         public long TimelineIntervalPacketCount;
         public double TimelineBucketPacketCount;
@@ -2207,6 +2224,7 @@ public sealed partial class TsStreamAnalyzer : IDisposable
             PesHeaderLength = 0;
             DiscardPes();
             MpegAudioProbeTailLength = 0;
+            ResolutionProbe?.ResetStream();
         }
 
         public void ResetTimestamps()
@@ -2222,6 +2240,7 @@ public sealed partial class TsStreamAnalyzer : IDisposable
             PesHeaderLength = 0;
             DiscardPes();
             MpegAudioProbeTailLength = 0;
+            ResolutionProbe?.ResetStream();
         }
 
         public void DiscardPes()

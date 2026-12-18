@@ -302,6 +302,7 @@ public enum TsStreamAnalyzeFeatures
     PesSizeValidation = 1 << 5,
     BroadcastClock = 1 << 6,
     Bitrate = 1 << 7,
+    MediaResolution = 1 << 8,
     Default = ContinuityValidation | TimestampValidation | AvSyncValidation | DetailedEvents | Timeline |
               PesSizeValidation | BroadcastClock | Bitrate
 }

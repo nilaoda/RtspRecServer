@@ -32,19 +32,22 @@ public sealed class HttpLiveRecordingService : IRecordingService
         string recordingTransport,
         Action<RecordingProgress> onProgress,
         CancellationToken cancellationToken,
-        Stream? output = null) => RecordCoreAsync(task, outputPath, onProgress, cancellationToken, output);
+        Stream? output = null,
+        bool resolveVideoResolution = false) => RecordCoreAsync(task, outputPath, onProgress, cancellationToken, output, resolveVideoResolution);
 
     internal Task<RecordingResult> ForwardAsync(RecordingTask task, Stream output, CancellationToken cancellationToken) =>
-        RecordCoreAsync(task, string.Empty, null, cancellationToken, output);
+        RecordCoreAsync(task, string.Empty, null, cancellationToken, output, resolveVideoResolution: false);
 
     private async Task<RecordingResult> RecordCoreAsync(
-        RecordingTask task, string outputPath, Action<RecordingProgress>? onProgress, CancellationToken cancellationToken, Stream? output)
+        RecordingTask task, string outputPath, Action<RecordingProgress>? onProgress, CancellationToken cancellationToken, Stream? output,
+        bool resolveVideoResolution)
     {
         var bytesWritten = 0L;
         // udpxy 等代理地址需要代理先完成加组，启动阶段丢包不计入错误统计。
-        using var analysis = onProgress is null
+        using var analysis = onProgress is null && !resolveVideoResolution
             ? null
-            : new TsLiveAnalysisSession(task.TaskName, TsLiveAnalysisSession.StartupWarmupSeconds);
+            : new TsLiveAnalysisSession(task.TaskName, TsLiveAnalysisSession.StartupWarmupSeconds,
+                resolveVideoResolution: resolveVideoResolution);
         Stream? sink = output;
         FileStream? ownedFile = null;
 
@@ -57,7 +60,8 @@ public sealed class HttpLiveRecordingService : IRecordingService
                 ErrorMessage = error,
                 BytesWritten = bytes,
                 OutputPath = outputPath,
-                TsCheck = analysis?.Complete()
+                TsCheck = analysis?.Complete(),
+                Resolution = analysis?.Resolution
             };
         }
 
