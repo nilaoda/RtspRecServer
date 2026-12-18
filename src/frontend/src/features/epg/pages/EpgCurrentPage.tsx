@@ -89,6 +89,7 @@ type ProgramBlockProps = {
   searching: boolean
   isMatch: boolean
   reserved: boolean
+  channelName: string
   prefillChannelId: number | undefined
 }
 
@@ -101,6 +102,7 @@ const ProgramBlock = memo(function ProgramBlock({
   searching,
   isMatch,
   reserved,
+  channelName,
   prefillChannelId,
 }: ProgramBlockProps) {
   const showTime = width >= 66
@@ -133,6 +135,7 @@ const ProgramBlock = memo(function ProgramBlock({
       <div className="absolute right-0.5 top-1/2 -translate-y-1/2 opacity-0 transition-opacity group-hover:opacity-100 max-lg:opacity-100">
         <RecordProgramButton
           program={p.program}
+          channelName={channelName}
           compact
           isPast={isPast}
           reserved={reserved}
@@ -219,6 +222,7 @@ const ChannelRow = memo(function ChannelRow({
             <ProgramBlock
               key={p.program.id}
               p={p}
+              channelName={col.channelName}
               left={left}
               width={width}
               isCurrent={isCurrent}

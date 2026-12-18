@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils'
 
 export default function RecordProgramButton({
   program,
+  channelName,
   compact = false,
   className,
   isPast,
@@ -16,6 +17,7 @@ export default function RecordProgramButton({
   prefillChannelId,
 }: {
   program: EpgProgram
+  channelName: string
   compact?: boolean
   className?: string
   /** 节目是否已播完：由调用方按统一的 now 计算，避免本组件订阅每秒 tick */
@@ -29,11 +31,12 @@ export default function RecordProgramButton({
   const initialValues = useMemo<TaskFormInitialValues>(
     () => ({
       channelId: prefillChannelId,
+      channelName,
       startTime: program.startTime,
       endTime: program.endTime,
       taskName: program.title,
     }),
-    [prefillChannelId, program],
+    [channelName, prefillChannelId, program],
   )
 
   if (reserved) {
@@ -90,12 +93,7 @@ export default function RecordProgramButton({
             open={open}
             onOpenChange={setOpen}
             lookbackOnly
-            initialValues={{
-              channelId: prefillChannelId,
-              startTime: program.startTime,
-              endTime: program.endTime,
-              taskName: program.title,
-            }}
+            initialValues={initialValues}
           />
         )}
       </>

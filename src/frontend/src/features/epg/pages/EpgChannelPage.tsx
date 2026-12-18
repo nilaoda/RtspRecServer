@@ -380,6 +380,7 @@ export default function EpgChannelPage() {
                     </div>
                     <RecordProgramButton
                       program={program}
+                      channelName={selectedChannel.name}
                       compact
                       isPast={isPast}
                       reserved={findReservedTaskWithChannel(program, matchedChannel, selectedChannel.name, tasks) != null}

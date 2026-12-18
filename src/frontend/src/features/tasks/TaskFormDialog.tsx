@@ -5,6 +5,7 @@ import * as z from 'zod'
 import { Check, ChevronsUpDown } from 'lucide-react'
 import { useAppContext } from '../../app/context'
 import type { ChannelConfig, CreateTaskPayload } from '../../types'
+import { namesRelated } from '../epg/lib/recording'
 import { ConflictWarning } from '../shared/ConflictWarning'
 import { useNow, useNowGetter } from '../shared/now-context'
 import { formatChannelCodecSummary } from '../shared/channel-probe'
@@ -138,9 +139,18 @@ export default function TaskFormDialog({
     () => lookbackOnly ? channels.filter((channel) => !isDefinitelyLiveOnlySource(channel.url)) : channels,
     [channels, lookbackOnly],
   )
+  const fromEpg = initialValues != null && entry == null
+  const epgChannelName = fromEpg ? initialValues.channelName : undefined
+  const suggestedId = initialValues?.channelId
   const channelGroups = useMemo(() => {
+    const matches: ChannelConfig[] = []
     const groups = new Map<string, typeof channels>()
     for (const channel of selectableChannels) {
+      if (epgChannelName && namesRelated(channel.name, epgChannelName)) {
+        if (channel.id === suggestedId) matches.unshift(channel)
+        else matches.push(channel)
+        continue
+      }
       const group = channel.group?.trim() || '未分组'
       const items = groups.get(group)
       if (items) {
@@ -149,18 +159,19 @@ export default function TaskFormDialog({
         groups.set(group, [channel])
       }
     }
-    return [...groups.entries()].sort(([left], [right]) => {
+    const sorted = [...groups.entries()].sort(([left], [right]) => {
       if (left === '未分组') return 1
       if (right === '未分组') return -1
       return left.localeCompare(right, 'zh-CN')
     })
-  }, [selectableChannels])
+    const sections = sorted.map(([group, items]) => ({ group, items }))
+    return matches.length ? [{ group: null, items: matches }, ...sections] : sections
+  }, [epgChannelName, suggestedId, selectableChannels])
   const [openCombobox, setOpenCombobox] = useState(false)
   const [preferRtspLive, setPreferRtspLive] = useState(false)
   const [allowRtspExtension, setAllowRtspExtension] = useState(false)
   const [copyRtspOverrides, setCopyRtspOverrides] = useState<TaskRtspOptions>({})
   const optionsInitialized = useRef(false)
-  const fromEpg = initialValues != null && entry == null
   const copying = entry === 'task'
 
   const form = useForm<TaskFormValues>({
@@ -491,6 +502,9 @@ export default function TaskFormDialog({
                 const selectedCodec = selectedChannel
                   ? formatChannelCodecSummary(channelProfiles[selectedChannel.id])
                   : null
+                const sourceLabel = fromEpg && selectedChannel
+                  ? `#${selectedChannel.id} · ${selectedChannel.group?.trim() || '未分组'}`
+                  : null
                 return (
                   <FormItem className="flex flex-col">
                     <FormLabel>频道</FormLabel>
@@ -508,9 +522,9 @@ export default function TaskFormDialog({
                                   <span className="truncate">{selectedChannel.name}</span>
                                   <ChannelProtocolBadge url={selectedChannel.url} className="shrink-0" />
                                 </span>
-                                {selectedCodec && (
+                                {(sourceLabel || selectedCodec) && (
                                   <span className="w-full max-w-full truncate text-left text-[11px] font-normal leading-tight text-muted-foreground">
-                                    {selectedCodec}
+                                    {[sourceLabel, selectedCodec].filter(Boolean).join(' · ')}
                                   </span>
                                 )}
                               </span>
@@ -537,13 +551,14 @@ export default function TaskFormDialog({
                           <CommandInput placeholder="搜索频道..." />
                           <CommandList className="min-h-0 overscroll-contain">
                             <CommandEmpty>未找到频道</CommandEmpty>
-                            {channelGroups.map(([group, groupChannels]) => (
-                              <CommandGroup key={group} heading={group}>
-                                {groupChannels.map((channel) => {
+                            {channelGroups.map(({ group, items }) => (
+                              <CommandGroup key={group ?? ''} heading={group ?? '匹配频道'}>
+                                {items.map((channel) => {
+                                  const sourceGroup = group ?? (channel.group?.trim() || '未分组')
                                   const codec = formatChannelCodecSummary(channelProfiles[channel.id])
                                   return (
                                     <CommandItem
-                                      value={`${channel.id} ${channel.name} ${group} ${codec ?? ''}`}
+                                      value={`${channel.id} ${channel.name} ${sourceGroup} ${codec ?? ''}`}
                                       key={channel.id}
                                       className="gap-2"
                                       onSelect={() => {
@@ -572,6 +587,7 @@ export default function TaskFormDialog({
                                           {channel.id} - {channel.name}
                                         </span>
                                         <span className="truncate text-[11px] text-muted-foreground">
+                                          {group === null && `${sourceGroup} · `}
                                           {codec ?? '未检测编码'}
                                         </span>
                                       </div>
