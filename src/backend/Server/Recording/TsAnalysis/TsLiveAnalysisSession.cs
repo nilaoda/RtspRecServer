@@ -144,9 +144,13 @@ internal sealed class TsLiveAnalysisSession : IDisposable
             {
                 _latest = value;
                 if (value.NewEvent is { } newEvent &&
-                    newEvent.Severity != TsCheckSeverity.Info &&
-                    _anomalyEvents.Count < TsCheckSummaryMapper.MaxTrackedAnomalyEvents)
+                    newEvent.Severity != TsCheckSeverity.Info)
                 {
+                    // 只保留最近的事件用于摘要，避免长时间录制后新异常不再进入列表。
+                    if (_anomalyEvents.Count >= TsCheckSummaryMapper.MaxTrackedAnomalyEvents)
+                    {
+                        _anomalyEvents.RemoveAt(0);
+                    }
                     _anomalyEvents.Add(newEvent);
                 }
             }
@@ -284,7 +288,8 @@ internal static class TsCheckSummaryMapper
 
     private static TsCheckAnomalyEvent[] BuildAnomalyEvents(IEnumerable<TsCheckEvent> events)
     {
-        // 同级别、同类型且在短时间内的异常合并为一条（跨 PID 也合并），避免短时间大量异常刷屏
+        // 同级别、同类型且在短时间内的异常合并为一条（跨 PID 也合并），避免短时间大量异常刷屏；
+        // 摘要只展示最近发生的若干组，保证实时录制时列表持续更新。
         var groups = new List<AnomalyGroup>(MaxAnomalyEvents);
         var lastGroupByKey = new Dictionary<(TsCheckSeverity, TsCheckEventType), AnomalyGroup>();
         foreach (var item in events)
@@ -329,7 +334,7 @@ internal static class TsCheckSummaryMapper
         }
 
         return groups
-            .Take(MaxAnomalyEvents)
+            .TakeLast(MaxAnomalyEvents)
             .Select(group => new TsCheckAnomalyEvent
             {
                 TimeSeconds = group.First.TimeSeconds,
