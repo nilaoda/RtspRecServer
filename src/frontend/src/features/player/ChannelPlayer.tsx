@@ -699,7 +699,7 @@ export default function ChannelPlayer({
         onMouseLeave={hideOverlay}
       >
         <video
-          key={channel.id}
+          key={`${channel.id}:${reloadKey}:${autoMuted ? 'muted' : 'default'}`}
           ref={videoRef}
           className="h-full w-full bg-black object-contain"
           controls={false}
