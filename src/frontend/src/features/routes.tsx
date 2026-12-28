@@ -8,6 +8,7 @@ const OverviewPage = lazy(() => import('./overview/OverviewPage'))
 const PlayerPage = lazy(() => import('./player/PlayerPage'))
 const TasksPage = lazy(() => import('./tasks/TasksPage'))
 const ChannelsPage = lazy(() => import('./channels/ChannelsPage'))
+const MulticastScanPage = lazy(() => import('./multicast-scan/MulticastScanPage'))
 const M3uImportPage = lazy(() => import('./channels/M3uImportPage'))
 const RecordingsPage = lazy(() => import('./recordings/RecordingsPage'))
 const TimersPage = lazy(() => import('./timers/TimersPage'))
@@ -38,6 +39,7 @@ const AppRoutes = () => {
         <Route path="/player" element={<EpgProvider><PlayerPage /></EpgProvider>} />
         <Route path="/tasks" element={<TasksPage />} />
         <Route path="/channels" element={<ChannelsPage />} />
+        <Route path="/multicast-scan" element={<MulticastScanPage />} />
         <Route path="/channels/import" element={<M3uImportPage />} />
         <Route path="/recordings" element={<RecordingsPage />} />
         <Route path="/timers" element={<TimersPage />} />

@@ -78,6 +78,7 @@ try
     builder.Services.AddSingleton<TaskErrorLogService>();
     builder.Services.AddSingleton<ChannelProbeService>();
     builder.Services.AddSingleton<ChannelRecordingSimulation>();
+    builder.Services.AddSingleton<MulticastScanService>();
     builder.Services.AddSingleton<ChannelPlaybackService>();
     builder.Services.AddSingleton<ChannelManagementService>();
     builder.Services.AddSingleton<RecordingTimerStore>();
@@ -159,7 +160,11 @@ try
     app.UseWebSockets();
 
     var configService = app.Services.GetRequiredService<ConfigurationService>();
-    var playbackLinks = new PlaybackLinks(configService, app.Services.GetRequiredService<RecordingTaskStore>());
+    var multicastScanService = app.Services.GetRequiredService<MulticastScanService>();
+    var playbackLinks = new PlaybackLinks(
+        configService,
+        app.Services.GetRequiredService<RecordingTaskStore>(),
+        multicastScanService);
     var mcpTokenService = app.Services.GetRequiredService<McpTokenService>();
     var channelManagement = app.Services.GetRequiredService<ChannelManagementService>();
     var channelOperations = channelManagement.SyncRoot;
@@ -447,6 +452,59 @@ try
         lock (channelOperations)
         {
             return playback.Subscribe(id, HttpMethods.IsHead(context.Request.Method));
+        }
+    }).WithMetadata(playbackLinks);
+
+    app.MapGet("/api/multicast-scan/interfaces", (MulticastScanService scan) => Results.Ok(scan.GetInterfaces()));
+
+    app.MapGet("/api/multicast-scan/status", (MulticastScanService scan, HttpContext context) =>
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        return Results.Ok(scan.GetSnapshot());
+    });
+
+    app.MapPost("/api/multicast-scan/start", (MulticastScanService scan, MulticastScanRequest request) =>
+    {
+        try
+        {
+            return Results.Ok(scan.Start(request));
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Results.BadRequest(ApiResponse.Create(ex.Message));
+        }
+    });
+
+    app.MapPost("/api/multicast-scan/stop", (MulticastScanService scan) =>
+    {
+        if (!scan.Stop())
+        {
+            return Results.Conflict(ApiResponse.Create("当前没有正在进行的组播扫描"));
+        }
+
+        return Results.Ok(scan.GetSnapshot());
+    });
+
+    app.MapMethods("/api/multicast-scan/{scanId:guid}/results/{resultId}/play.ts", ["GET", "HEAD"], (
+        MulticastScanService scan,
+        ChannelPlaybackService playback,
+        Guid scanId,
+        string resultId,
+        HttpContext context) =>
+    {
+        var result = scan.FindResult(scanId, resultId);
+        if (result is null)
+        {
+            return Results.NotFound(ApiResponse.Create("扫描结果不存在或已过期"));
+        }
+
+        lock (channelOperations)
+        {
+            return playback.SubscribePreview(
+                $"scan:{scanId:N}:{result.Id}",
+                result.ServiceName ?? $"{result.GroupAddress}:{result.Port}",
+                result.Url,
+                HttpMethods.IsHead(context.Request.Method));
         }
     }).WithMetadata(playbackLinks);
 

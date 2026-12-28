@@ -24,7 +24,7 @@ internal sealed class ChannelPlaybackService(
     internal const int ViewerQueueCapacity = 1024;
 
     private readonly object _sync = new();
-    private readonly Dictionary<int, PlaybackSession> _sessions = [];
+    private readonly Dictionary<string, PlaybackSession> _sessions = [];
 
     public IResult Subscribe(int channelId, bool headOnly = false)
     {
@@ -42,17 +42,42 @@ internal sealed class ChannelPlaybackService(
             return Results.BadRequest(ApiResponse.Create("当前协议不支持频道播放"));
         }
 
+        var transport = scheme == "rtsp" ? configuration.GetAppConfig().RecordingTransport : string.Empty;
+        return SubscribeCore($"channel:{channelId}", channel.Name, url, scheme, transport, headOnly, channelId);
+    }
+
+    public IResult SubscribePreview(string sessionKey, string displayName, string url, bool headOnly = false)
+    {
+        var trimmed = url.Trim();
+        var separator = trimmed.IndexOf("://", StringComparison.Ordinal);
+        var scheme = separator > 0 ? trimmed[..separator].ToLowerInvariant() : string.Empty;
+        if (scheme is not ("rtp" or "udp"))
+        {
+            return Results.BadRequest(ApiResponse.Create("当前协议不支持预览播放"));
+        }
+
+        return SubscribeCore(sessionKey, displayName, trimmed, scheme, string.Empty, headOnly, channelId: null);
+    }
+
+    private IResult SubscribeCore(
+        string sessionKey,
+        string displayName,
+        string url,
+        string scheme,
+        string transport,
+        bool headOnly,
+        int? channelId)
+    {
         if (headOnly)
         {
             return Results.Content(string.Empty, "video/mp2t");
         }
 
-        var transport = scheme == "rtsp" ? configuration.GetAppConfig().RecordingTransport : string.Empty;
         var viewer = new PlaybackViewer();
 
         lock (_sync)
         {
-            if (_sessions.TryGetValue(channelId, out var session) && (session.Url != url || session.Transport != transport))
+            if (_sessions.TryGetValue(sessionKey, out var session) && (session.Url != url || session.Transport != transport))
             {
                 StopSession(session);
                 session = null;
@@ -60,9 +85,9 @@ internal sealed class ChannelPlaybackService(
 
             if (session is null)
             {
-                session = new PlaybackSession(channel with { Url = url }, scheme, transport, lifetime.ApplicationStopping);
+                session = new PlaybackSession(sessionKey, displayName, url, scheme, transport, channelId, lifetime.ApplicationStopping);
                 session.Viewers.Add(viewer);
-                _sessions.Add(channelId, session);
+                _sessions.Add(sessionKey, session);
                 _ = Task.Run(() => ReceiveAsync(session));
             }
             else
@@ -82,7 +107,7 @@ internal sealed class ChannelPlaybackService(
         {
             foreach (var id in channelIds)
             {
-                if (_sessions.TryGetValue(id, out var session))
+                if (_sessions.TryGetValue($"channel:{id}", out var session))
                 {
                     StopSession(session);
                 }
@@ -92,8 +117,13 @@ internal sealed class ChannelPlaybackService(
 
     private async Task ReceiveAsync(PlaybackSession session)
     {
-        var channel = session.Channel;
-        var task = new RecordingTask { ChannelId = channel.Id, ChannelName = channel.Name, TaskName = channel.Name, Url = session.Url };
+        var task = new RecordingTask
+        {
+            ChannelId = session.ChannelId ?? -1,
+            ChannelName = session.DisplayName,
+            TaskName = session.DisplayName,
+            Url = session.Url
+        };
         using var output = new BatchedTsStream(data => Publish(session, data));
         try
         {
@@ -107,7 +137,7 @@ internal sealed class ChannelPlaybackService(
 
             if (!token.IsCancellationRequested && result.ErrorMessage is not null)
             {
-                logger.LogWarning("频道 {ChannelId} 播放源结束: {Error}", channel.Id, result.ErrorMessage);
+                logger.LogWarning("播放源 {Key} 结束: {Error}", session.Key, result.ErrorMessage);
             }
         }
         catch (OperationCanceledException) when (session.Cancellation.IsCancellationRequested)
@@ -115,21 +145,21 @@ internal sealed class ChannelPlaybackService(
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "频道 {ChannelId} 播放收流失败", channel.Id);
+            logger.LogWarning(ex, "播放源 {Key} 收流失败", session.Key);
         }
-            finally
+        finally
+        {
+            output.Flush();
+            lock (_sync)
             {
-                output.Flush();
-                lock (_sync)
+                session.IdleStopCancellation?.Cancel();
+                session.IdleStopCancellation = null;
+                if (_sessions.GetValueOrDefault(session.Key) == session)
                 {
-                    session.IdleStopCancellation?.Cancel();
-                    session.IdleStopCancellation = null;
-                    if (_sessions.GetValueOrDefault(channel.Id) == session)
-                    {
-                        _sessions.Remove(channel.Id);
-                    }
-                    CompleteViewers(session);
+                    _sessions.Remove(session.Key);
                 }
+                CompleteViewers(session);
+            }
 
             try
             {
@@ -152,13 +182,13 @@ internal sealed class ChannelPlaybackService(
                 if (!viewer.Queue.Writer.TryWrite(data))
                 {
                     // 慢连接不会阻塞收流，也不会把缺了中间数据的 TS 继续送给播放器。
-                    logger.LogWarning("频道 {ChannelId} 播放客户端读取过慢，缓冲已满，已断开连接", session.Channel.Id);
+                    logger.LogWarning("播放源 {Key} 客户端读取过慢，缓冲已满，已断开连接", session.Key);
                     viewer.Stop();
                     session.Viewers.RemoveAt(index);
                 }
             }
 
-            if (session.Viewers.Count == 0 && _sessions.GetValueOrDefault(session.Channel.Id) == session)
+            if (session.Viewers.Count == 0 && _sessions.GetValueOrDefault(session.Key) == session)
             {
                 ScheduleStop(session);
             }
@@ -191,7 +221,7 @@ internal sealed class ChannelPlaybackService(
             return;
         }
 
-        if (session.IdleStopCancellation is not null || _sessions.GetValueOrDefault(session.Channel.Id) != session)
+        if (session.IdleStopCancellation is not null || _sessions.GetValueOrDefault(session.Key) != session)
         {
             return;
         }
@@ -219,7 +249,7 @@ internal sealed class ChannelPlaybackService(
                 }
 
                 session.IdleStopCancellation = null;
-                if (session.Viewers.Count == 0 && _sessions.GetValueOrDefault(session.Channel.Id) == session)
+                if (session.Viewers.Count == 0 && _sessions.GetValueOrDefault(session.Key) == session)
                 {
                     StopSession(session);
                 }
@@ -233,7 +263,7 @@ internal sealed class ChannelPlaybackService(
     {
         session.IdleStopCancellation?.Cancel();
         session.IdleStopCancellation = null;
-        _sessions.Remove(session.Channel.Id);
+        _sessions.Remove(session.Key);
         session.StopCompletion = session.Cancellation.CancelAsync();
         CompleteViewers(session, stop: true);
     }
@@ -332,12 +362,21 @@ internal sealed class ChannelPlaybackService(
             cancellationToken: context.RequestAborted);
     }
 
-    private sealed class PlaybackSession(ChannelConfig channel, string scheme, string transport, CancellationToken stopping)
+    private sealed class PlaybackSession(
+        string key,
+        string displayName,
+        string url,
+        string scheme,
+        string transport,
+        int? channelId,
+        CancellationToken stopping)
     {
-        public ChannelConfig Channel { get; } = channel;
-        public string Url => Channel.Url;
+        public string Key { get; } = key;
+        public string DisplayName { get; } = displayName;
+        public string Url { get; } = url;
         public string Scheme { get; } = scheme;
         public string Transport { get; } = transport;
+        public int? ChannelId { get; } = channelId;
         public CancellationTokenSource Cancellation { get; } = CancellationTokenSource.CreateLinkedTokenSource(stopping);
         public CancellationTokenSource? IdleStopCancellation { get; set; }
         public Task StopCompletion { get; set; } = Task.CompletedTask;

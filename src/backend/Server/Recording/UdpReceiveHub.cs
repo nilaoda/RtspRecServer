@@ -166,6 +166,7 @@ internal sealed class UdpEndpointReceiver : IDisposable
     private readonly IPAddress _boundAddress;
     private readonly IPAddress? _multicastInterface;
     private readonly int _port;
+    private readonly bool _logMembership;
     private readonly Func<int, UdpSubscription[]> _getWildcardSubscribers;
     private readonly CancellationTokenSource _cancellation = new();
     private readonly List<UdpSubscription> _subscriptions = [];
@@ -174,10 +175,12 @@ internal sealed class UdpEndpointReceiver : IDisposable
     private UdpSubscription[] _snapshot = [];
     private bool _disposed;
 
-    public UdpEndpointReceiver(UdpReceiverKey key, Func<int, UdpSubscription[]> getWildcardSubscribers)
+    public UdpEndpointReceiver(UdpReceiverKey key, Func<int, UdpSubscription[]> getWildcardSubscribers,
+        bool logMembership = true)
     {
         _multicastInterface = key.MulticastInterface;
         _port = key.Port;
+        _logMembership = logMembership;
         _getWildcardSubscribers = getWildcardSubscribers;
         _boundAddress = key.BindAddress;
         _boundToGroup = OperatingSystem.IsLinux() && IsMulticast(key.BindAddress);
@@ -620,7 +623,10 @@ internal sealed class UdpEndpointReceiver : IDisposable
             ? new MulticastOption(group)
             : new MulticastOption(group, _multicastInterface);
         _socket.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.AddMembership, option);
-        Log.Information("UDP 共享接收加入组播组 {Group}:{Port}", group, _port);
+        if (_logMembership)
+        {
+            Log.Information("UDP 共享接收加入组播组 {Group}:{Port}", group, _port);
+        }
     }
 
     private void RefreshMemberships(object? state)
@@ -660,7 +666,10 @@ internal sealed class UdpEndpointReceiver : IDisposable
         }
         catch (Exception ex)
         {
-            Log.Warning(ex, "退出 UDP 组播组失败: {Group}:{Port}", group, _port);
+            if (_logMembership)
+            {
+                Log.Warning(ex, "退出 UDP 组播组失败: {Group}:{Port}", group, _port);
+            }
         }
     }
 
@@ -687,6 +696,12 @@ internal sealed class UdpReceiveHub
     private const int DefaultQueueCapacity = 16384;
     private readonly object _sync = new();
     private readonly Dictionary<UdpReceiverKey, UdpEndpointReceiver> _receivers = [];
+    private readonly bool _logMembership;
+
+    public UdpReceiveHub(bool logMembership = true)
+    {
+        _logMembership = logMembership;
+    }
 
     public UdpSubscription Subscribe(
         IPAddress? groupAddress,
@@ -700,7 +715,7 @@ internal sealed class UdpReceiveHub
         {
             if (!_receivers.TryGetValue(key, out var receiver))
             {
-                receiver = new UdpEndpointReceiver(key, GetWildcardSubscribers);
+                receiver = new UdpEndpointReceiver(key, GetWildcardSubscribers, _logMembership);
                 _receivers[key] = receiver;
             }
             try

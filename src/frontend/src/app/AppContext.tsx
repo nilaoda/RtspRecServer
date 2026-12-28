@@ -271,7 +271,8 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
   const reloadPageData = useCallback((onFocus: boolean) => {
     const hasRecordingForm = ['/tasks', '/epg', '/timers', '/autorec'].includes(page)
     const isPlayer = page === '/player'
-    if (hasRecordingForm || isPlayer || ['/', '/overview', '/channels', '/channels/import'].includes(page)) {
+    const isMulticastScan = page === '/multicast-scan'
+    if (hasRecordingForm || isPlayer || isMulticastScan || ['/', '/overview', '/channels', '/channels/import'].includes(page)) {
       void reloadChannels()
     }
     // 频道页挂载和检测结束时会自行加载档案，录像页挂载时也会自行加载文件；

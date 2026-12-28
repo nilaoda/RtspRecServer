@@ -15,6 +15,9 @@ import type {
   CreateTaskPayload,
   LogFileContent,
   LogFileInfo,
+  MulticastScanInterface,
+  MulticastScanRequest,
+  MulticastScanSnapshot,
   RecordingFileInfo,
   RecordingFileDeleteResult,
   RecordingSourceBitrate,
@@ -284,6 +287,22 @@ export const syncAutoRecRules = () =>
   fetchJson<{ message: string }>('/api/autorec/sync', { method: 'POST' })
 
 export const getChannels = () => fetchJson<ChannelConfig[]>('/api/channels', { silent: true })
+
+export const getMulticastScanInterfaces = () =>
+  fetchJson<MulticastScanInterface[]>('/api/multicast-scan/interfaces', { silent: true })
+
+export const getMulticastScanStatus = (signal?: AbortSignal) =>
+  fetchJson<MulticastScanSnapshot>('/api/multicast-scan/status', { silent: true, cache: 'no-store', signal })
+
+export const startMulticastScan = (payload: MulticastScanRequest) =>
+  fetchJson<MulticastScanSnapshot>('/api/multicast-scan/start', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+
+export const stopMulticastScan = () =>
+  fetchJson<MulticastScanSnapshot>('/api/multicast-scan/stop', { method: 'POST' })
 
 export const addChannel = (payload: { name: string; url: string; group?: string | null }) =>
   fetchJson<ChannelConfig>('/api/channels', {

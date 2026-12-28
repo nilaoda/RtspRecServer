@@ -15,6 +15,10 @@ public sealed partial class TsStreamAnalyzer : IDisposable
     private const int SessionCarryCapacity = TsPacketLayout.SyncProbeOverlapBytes * 2;
 
     public string? Resolution => _resolution;
+    private static readonly Dictionary<int, TsServiceSummary> EmptyServices = [];
+    private static readonly Dictionary<int, TsCheckProgramSummary> EmptyPrograms = [];
+    public IReadOnlyDictionary<int, TsServiceSummary> Services => _result is null ? EmptyServices : _result.Services;
+    public IReadOnlyDictionary<int, TsCheckProgramSummary> Programs => _result is null ? EmptyPrograms : _result.Programs;
     private const int MaxStoredEvents = 20_000;
     private const int MaxMpegAudioProbeBytes = 64 * 1024;
     private const double PcrGapThresholdSeconds = 0.5;

@@ -6,7 +6,10 @@ using RtspRecServer.Shared;
 namespace RtspRecServer.Server.Services;
 
 // 仅显式标记的播放端点接受签名。签名覆盖具体资源，不能用于管理接口或其他播放地址。
-internal sealed class PlaybackLinks(ConfigurationService configuration, RecordingTaskStore tasks)
+internal sealed class PlaybackLinks(
+    ConfigurationService configuration,
+    RecordingTaskStore tasks,
+    MulticastScanService? multicastScan = null)
 {
     public List<string> Sign(List<string> paths, AppConfig authenticated)
     {
@@ -71,6 +74,9 @@ internal sealed class PlaybackLinks(ConfigurationService configuration, Recordin
         {
             ["", "api", "channels", var id, "play.ts"] when int.TryParse(id, out var channelId)
                 && findChannel(channelId) is { } channel => $"{path}\n{channel.SourceKey}",
+            ["", "api", "multicast-scan", var scanId, "results", var resultId, "play.ts"]
+                when Guid.TryParse(scanId, out var id)
+                && multicastScan?.FindResult(id, resultId) is { } result => $"{path}\n{result.Url}",
             ["", "api", "tasks", var id, "play", { Length: > 0 }] when long.TryParse(id, out var taskId)
                 && tasks.GetById(taskId) is { FilePath: not null } task => $"{path}\n{task.CreatedAt.UtcTicks}\n{task.FilePath}",
             ["", "api", "recordings", "play", { Length: > 0 }] => $"{path}\n{config.RecordPath}",

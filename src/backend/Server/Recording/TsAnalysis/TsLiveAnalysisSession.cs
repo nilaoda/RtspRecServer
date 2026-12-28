@@ -19,7 +19,8 @@ internal sealed class TsLiveAnalysisSession : IDisposable
     public Func<UdpReceptionSummary?>? ReadUdpReception { get; set; }
 
     public TsLiveAnalysisSession(string displayName, double continuityWarmupSeconds = 0,
-        bool startupWarmupContinuityGapsOnly = false, bool resolveVideoResolution = false)
+        bool startupWarmupContinuityGapsOnly = false, bool resolveVideoResolution = false,
+        bool includeServiceMetadata = false)
     {
         var features = TsStreamAnalyzeFeatures.ContinuityValidation |
                        TsStreamAnalyzeFeatures.TimestampValidation |
@@ -38,11 +39,14 @@ internal sealed class TsLiveAnalysisSession : IDisposable
             ProgressIntervalMilliseconds = 500,
             ContinuityWarmupSeconds = continuityWarmupSeconds,
             StartupWarmupContinuityGapsOnly = startupWarmupContinuityGapsOnly,
+            IncludeServiceMetadata = includeServiceMetadata,
             Features = features
         }, _progressSink);
     }
 
     public string? Resolution => _analyzer.Resolution;
+    public IReadOnlyDictionary<int, TsServiceSummary> Services => _analyzer.Services;
+    public IReadOnlyDictionary<int, TsCheckProgramSummary> Programs => _analyzer.Programs;
 
     public void Append(ReadOnlySpan<byte> data)
     {

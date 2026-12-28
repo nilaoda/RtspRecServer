@@ -281,6 +281,68 @@ export type ChannelProbeResult = {
   attempts?: number
 }
 
+export type MulticastScanAddressMode = 'template' | 'range'
+
+export type MulticastScanRequest = {
+  localAddress?: string | null
+  addressMode: MulticastScanAddressMode
+  startAddress?: string
+  endAddress?: string
+  addressTemplate?: string
+  ports: string
+  durationSeconds: number
+  concurrency: number
+  skipExisting: boolean
+}
+
+export type MulticastScanInterface = {
+  name: string
+  address: string
+  description?: string | null
+}
+
+export type MulticastScanResult = {
+  id: string
+  groupAddress: string
+  port: number
+  protocol: 'rtp' | 'udp'
+  url: string
+  serviceName?: string | null
+  providerName?: string | null
+  programNumber?: number | null
+  resolution?: string | null
+  bitrateKbps?: number | null
+  videoBitrateKbps?: number | null
+  audioBitrateKbps?: number | null
+  videoTracks: TsStreamTrack[]
+  audioTracks: TsStreamTrack[]
+  tsVerdict: 'pass' | 'warning' | 'error' | 'incomplete' | 'unknown'
+  errorCount: number
+  warningCount: number
+  packetCount: number
+  elapsedSeconds: number
+  foundAt: string
+  existingChannelId?: number | null
+  existingChannelName?: string | null
+}
+
+export type MulticastScanSnapshot = {
+  status: 'idle' | 'scanning' | 'completed' | 'stopped' | 'failed'
+  scanId?: string | null
+  request?: MulticastScanRequest | null
+  totalTargets: number
+  completedTargets: number
+  activeTargets: number
+  skippedExisting: number
+  foundCount: number
+  stopping: boolean
+  startedAt?: string | null
+  finishedAt?: string | null
+  elapsedSeconds: number
+  errorMessage?: string | null
+  results: MulticastScanResult[]
+}
+
 export type ChannelRecordingSimulationUpdate = {
   id: string
   channelId: number
