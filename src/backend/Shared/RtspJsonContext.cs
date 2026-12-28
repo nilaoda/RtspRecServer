@@ -51,6 +51,7 @@ namespace RtspRecServer.Shared;
 [JsonSerializable(typeof(RecordingTaskBulkResult))]
 [JsonSerializable(typeof(DiskStatus))]
 [JsonSerializable(typeof(RecordingFileInfo))]
+[JsonSerializable(typeof(RecordingDurationInfo))]
 [JsonSerializable(typeof(RecordingFileProtectionRequest))]
 [JsonSerializable(typeof(RecordingFileDeleteRequest))]
 [JsonSerializable(typeof(RecordingFileDeleteResult))]

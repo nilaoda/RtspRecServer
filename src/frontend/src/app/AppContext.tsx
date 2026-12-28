@@ -280,7 +280,7 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
     if (hasRecordingForm || ((onFocus || isPlayer) && (page === '/channels' || isPlayer))) {
       void reloadChannelProfiles()
     }
-    if (onFocus && page === '/recordings') void reloadRecordings()
+    if (isPlayer || (onFocus && page === '/recordings')) void reloadRecordings()
     if (page === '/timers') void reloadTimers()
     if (page === '/autorec' || page === '/tasks') void reloadAutoRecRules()
   }, [page, reloadChannels, reloadChannelProfiles, reloadRecordings, reloadTimers, reloadAutoRecRules])

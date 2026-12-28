@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 
 import { useAppContext } from '../../app/context'
 import ChannelPlayer from '../player/ChannelPlayer'
+import type { RecordingPlaybackInfo } from '../player/lib.ts'
 import { downloadM3u, playbackUrls } from './m3u-download'
 import { Button } from '@/components/ui/button'
 import {
@@ -139,14 +140,16 @@ export default function PlayLinkMenu({
   withLabel = false,
   disabled = false,
   className,
+  recordingInfo = null,
 }: {
   path: string
   name: string
   withLabel?: boolean
   disabled?: boolean
   className?: string
+  recordingInfo?: RecordingPlaybackInfo | null
 }) {
-  const { appConfig, channels, channelProfiles } = useAppContext()
+  const { appConfig, channels, channelProfiles, recordings } = useAppContext()
   const [customTemplate, setCustomTemplate] = useState(readCustomTemplate)
   const [recentPlayerIds, setRecentPlayerIds] = useState<PlayerId[]>(readRecentPlayerIds)
   const [customOpen, setCustomOpen] = useState(false)
@@ -163,6 +166,28 @@ export default function PlayLinkMenu({
         name,
         url: path,
       }
+
+  const previewRecordingMatch = /^\/api\/recordings\/play\/([^/?#]+)$/.exec(path)
+  let previewRecordingName: string | null = null
+  if (previewRecordingMatch) {
+    try {
+      previewRecordingName = decodeURIComponent(previewRecordingMatch[1])
+    } catch {
+      previewRecordingName = null
+    }
+  }
+  const previewRecording: RecordingPlaybackInfo | null = recordingInfo ?? (previewRecordingName
+    ? (() => {
+        const record = recordings.find((item) => item.fileName === previewRecordingName)
+        return record
+          ? {
+              fileName: record.fileName,
+              fileSizeBytes: record.fileSizeBytes,
+              durationSeconds: record.recordedDurationSeconds,
+            }
+          : null
+      })()
+    : null)
 
   const pendingLink = useRef<{ path: string; urls: Promise<string[]> } | null>(null)
 
@@ -305,10 +330,10 @@ export default function PlayLinkMenu({
             <ListVideo className="mr-2 h-4 w-4" />
             下载 .m3u 播放列表
           </DropdownMenuItem>
-          {previewChannel && (
+          {(previewChannel || previewRecording) && (
             <DropdownMenuItem onSelect={() => setPreviewOpen(true)}>
               <MonitorPlay className="mr-2 h-4 w-4" />
-              内置播放器预览
+              {previewRecording ? '内置播放器播放' : '内置播放器预览'}
             </DropdownMenuItem>
           )}
 
@@ -357,7 +382,7 @@ export default function PlayLinkMenu({
         </DropdownMenuContent>
       </DropdownMenu>
 
-      {previewChannel && (
+      {(previewChannel || previewRecording) && (
         <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
           <DialogContent className="max-w-[calc(100vw-1.5rem)] gap-3 p-3 sm:max-w-[760px] sm:p-5">
             <DialogHeader className="pr-6">
@@ -365,18 +390,36 @@ export default function PlayLinkMenu({
                 <MonitorPlay className="h-4 w-4" />
                 内置播放器预览
               </DialogTitle>
-              <DialogDescription className="truncate">{previewChannel.name}</DialogDescription>
+              <DialogDescription className="truncate">
+                {previewChannel ? previewChannel.name : previewRecording?.fileName}
+              </DialogDescription>
             </DialogHeader>
             {previewOpen && (
               <div className="flex aspect-video max-h-[65dvh] w-full">
-                <ChannelPlayer
-                  key={previewChannel.id}
-                  channel={previewChannel}
-                  playPath={path}
-                  probe={channelProfiles[previewChannel.id]}
-                  program={null}
-                  signingEnabled={appConfig?.useAuth === true}
-                />
+                {previewChannel ? (
+                  <ChannelPlayer
+                    key={previewChannel.id}
+                    channel={previewChannel}
+                    playPath={path}
+                    probe={channelProfiles[previewChannel.id]}
+                    program={null}
+                    signingEnabled={appConfig?.useAuth === true}
+                  />
+                ) : previewRecording ? (
+                  <ChannelPlayer
+                    key={previewRecording.fileName}
+                    channel={{
+                      id: -1,
+                      name: previewRecording.fileName,
+                      url: path,
+                      group: '录像',
+                    }}
+                    playPath={path}
+                    recording={previewRecording}
+                    program={null}
+                    signingEnabled={appConfig?.useAuth === true}
+                  />
+                ) : null}
               </div>
             )}
           </DialogContent>

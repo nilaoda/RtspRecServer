@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { canPlayChannel, findCurrentProgram, getPlayerCodecMeta } from '../src/features/player/lib.ts'
+import { alignRecordingOffset, recordingOffsetForTime } from '../src/features/player/recording-loader.ts'
 
 test('accepts only protocols supported by the channel playback proxy', () => {
   const channel = (url) => ({ id: 1, name: 'DEMO-1', url })
@@ -90,4 +91,16 @@ test('matches current EPG program for a channel name with quality suffix', () =>
   assert.equal(findCurrentProgram('DEMO5plus', programs)?.channelId, 'demo-2')
   assert.equal(findCurrentProgram('DEMO-5', programs), null)
   assert.equal(findCurrentProgram('', programs), null)
+})
+
+test('aligns recording offsets to TS packets and maps playback time to file offset', () => {
+  assert.equal(alignRecordingOffset(0, 1000), 0)
+  assert.equal(alignRecordingOffset(-1, 1000), 0)
+  assert.equal(alignRecordingOffset(200, 1000), 188)
+  assert.equal(alignRecordingOffset(999, 1000), 940)
+  assert.equal(recordingOffsetForTime(0, 10, 1000), 0)
+  assert.equal(recordingOffsetForTime(5, 10, 1000), 376)
+  assert.equal(recordingOffsetForTime(10, 10, 1000), 940)
+  assert.equal(recordingOffsetForTime(20, 10, 1000), 940)
+  assert.equal(recordingOffsetForTime(5, 0, 1000), 0)
 })

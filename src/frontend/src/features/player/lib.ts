@@ -7,6 +7,12 @@ export const canPlayChannel = (channel: ChannelConfig) =>
 
 export const channelPlaybackPath = (channelId: number) => `/api/channels/${channelId}/play.ts`
 
+export type RecordingPlaybackInfo = {
+  fileName: string
+  fileSizeBytes: number
+  durationSeconds?: number | null
+}
+
 export type RuntimeMediaInfo = {
   width?: number
   height?: number

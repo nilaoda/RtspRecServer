@@ -1073,6 +1073,22 @@ try
         return Results.Ok(result);
     });
 
+    app.MapGet("/api/recordings/duration/{fileName}", (ConfigurationService configurationService, string fileName) =>
+    {
+        var config = configurationService.GetAppConfig();
+        var recordPath = ResolveRecordPath(config.RecordPath);
+        var resolve = RecordingFileResolver.Resolve(recordPath, fileName, out var fullPath);
+        return resolve switch
+        {
+            RecordingFileResolveResult.Ok => Results.Ok(new RecordingDurationInfo
+            {
+                DurationSeconds = RecordingPcrDurationProbe.TryEstimateDurationSeconds(fullPath)
+            }),
+            RecordingFileResolveResult.NotFound => Results.NotFound(ApiResponse.Create("录制文件不存在")),
+            _ => Results.BadRequest(ApiResponse.Create("非法路径"))
+        };
+    });
+
     app.MapMethods("/api/recordings/play/{fileName}", ["GET", "HEAD"], (ConfigurationService configurationService, string fileName) =>
     {
         var config = configurationService.GetAppConfig();

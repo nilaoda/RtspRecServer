@@ -323,7 +323,17 @@ const RecordingsPage = () => {
     return (
       <div className="flex items-center justify-end gap-1">
         {hasRecording && (
-          <PlayLinkMenu path={getRecordingPlayPath(record.fileName)} name={record.fileName} withLabel={mobile} className="h-8" />
+          <PlayLinkMenu
+            path={getRecordingPlayPath(record.fileName)}
+            name={record.fileName}
+            withLabel={mobile}
+            className="h-8"
+            recordingInfo={{
+              fileName: record.fileName,
+              fileSizeBytes: record.fileSizeBytes,
+              durationSeconds: record.recordedDurationSeconds,
+            }}
+          />
         )}
         <RecordingTaskLink taskId={record.taskId ?? undefined} />
         <DropdownMenu>

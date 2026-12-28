@@ -242,6 +242,11 @@ public sealed record RecordingFileInfo
     public bool IsProtected { get; init; }
 }
 
+public sealed record RecordingDurationInfo
+{
+    public double? DurationSeconds { get; init; }
+}
+
 public sealed record RecordingFileProtectionRequest
 {
     public string FileName { get; init; } = string.Empty;

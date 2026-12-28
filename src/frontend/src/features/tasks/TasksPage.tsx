@@ -773,7 +773,17 @@ const TasksPage = () => {
             <RefreshCw /><span className="lg:hidden">重试</span>
           </Button>
         )}
-        {hasRecording && <PlayLinkMenu path={getTaskPlayPath(task)} name={getTaskDownloadFileName(task)} />}
+        {hasRecording && (
+          <PlayLinkMenu
+            path={getTaskPlayPath(task)}
+            name={getTaskDownloadFileName(task)}
+            recordingInfo={{
+              fileName: getTaskDownloadFileName(task),
+              fileSizeBytes: task.bytesWritten,
+              durationSeconds: task.pcrElapsedSeconds ?? null,
+            }}
+          />
+        )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="ghost" size="icon" className="h-8 w-8" aria-label={`任务 #${task.id} 更多操作`} title="更多操作">
@@ -1404,7 +1414,18 @@ const TasksPage = () => {
         onStop={task => setStopConfirmOpen({ isOpen: true, taskId: task.id })}
         onCancel={setCancelTarget}
         onRetry={drawerDisplay?.canRetry ? openRetry : undefined}
-        playback={drawerTask && <PlayLinkMenu withLabel path={getTaskPlayPath(drawerTask)} name={getTaskDownloadFileName(drawerTask)} />}
+        playback={drawerTask && (
+          <PlayLinkMenu
+            withLabel
+            path={getTaskPlayPath(drawerTask)}
+            name={getTaskDownloadFileName(drawerTask)}
+            recordingInfo={drawerTask.bytesWritten > 0 ? {
+              fileName: getTaskDownloadFileName(drawerTask),
+              fileSizeBytes: drawerTask.bytesWritten,
+              durationSeconds: drawerTask.pcrElapsedSeconds ?? null,
+            } : null}
+          />
+        )}
       />
 
       <AlertDialog open={deleteConfirmOpen.isOpen} onOpenChange={(open) => !open && setDeleteConfirmOpen({ isOpen: false, taskId: null })}>
