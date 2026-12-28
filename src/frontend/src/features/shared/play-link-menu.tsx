@@ -1,9 +1,10 @@
 import { useRef, useState } from 'react'
 import copy from 'copy-to-clipboard'
-import { Copy, ExternalLink, ListVideo, Play, Settings2 } from 'lucide-react'
+import { Copy, ExternalLink, ListVideo, MonitorPlay, Play, Settings2 } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { useAppContext } from '../../app/context'
+import ChannelPlayer from '../player/ChannelPlayer'
 import { downloadM3u, playbackUrls } from './m3u-download'
 import { Button } from '@/components/ui/button'
 import {
@@ -145,12 +146,23 @@ export default function PlayLinkMenu({
   disabled?: boolean
   className?: string
 }) {
-  const { appConfig } = useAppContext()
+  const { appConfig, channels, channelProfiles } = useAppContext()
   const [customTemplate, setCustomTemplate] = useState(readCustomTemplate)
   const [recentPlayerIds, setRecentPlayerIds] = useState<PlayerId[]>(readRecentPlayerIds)
   const [customOpen, setCustomOpen] = useState(false)
+  const [previewOpen, setPreviewOpen] = useState(false)
   const [templateDraft, setTemplateDraft] = useState('')
   const [copyFallback, setCopyFallback] = useState<string | null>(null)
+
+  const previewChannelMatch = /^\/api\/channels\/(\d+)\/play\.ts(?:$|\?)/.exec(path)
+  const previewChannelId = previewChannelMatch ? Number(previewChannelMatch[1]) : null
+  const previewChannel = previewChannelId === null
+    ? null
+    : channels.find((channel) => channel.id === previewChannelId) ?? {
+        id: previewChannelId,
+        name,
+        url: path,
+      }
 
   const pendingLink = useRef<{ path: string; urls: Promise<string[]> } | null>(null)
 
@@ -293,6 +305,12 @@ export default function PlayLinkMenu({
             <ListVideo className="mr-2 h-4 w-4" />
             下载 .m3u 播放列表
           </DropdownMenuItem>
+          {previewChannel && (
+            <DropdownMenuItem onSelect={() => setPreviewOpen(true)}>
+              <MonitorPlay className="mr-2 h-4 w-4" />
+              内置播放器预览
+            </DropdownMenuItem>
+          )}
 
           <DropdownMenuSeparator />
           {recentPlayers.map((player) => (
@@ -338,6 +356,32 @@ export default function PlayLinkMenu({
           )}
         </DropdownMenuContent>
       </DropdownMenu>
+
+      {previewChannel && (
+        <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
+          <DialogContent className="max-w-[calc(100vw-1.5rem)] gap-3 p-3 sm:max-w-[760px] sm:p-5">
+            <DialogHeader className="pr-6">
+              <DialogTitle className="flex items-center gap-2 text-base">
+                <MonitorPlay className="h-4 w-4" />
+                内置播放器预览
+              </DialogTitle>
+              <DialogDescription className="truncate">{previewChannel.name}</DialogDescription>
+            </DialogHeader>
+            {previewOpen && (
+              <div className="flex aspect-video max-h-[65dvh] w-full">
+                <ChannelPlayer
+                  key={previewChannel.id}
+                  channel={previewChannel}
+                  playPath={path}
+                  probe={channelProfiles[previewChannel.id]}
+                  program={null}
+                  signingEnabled={appConfig?.useAuth === true}
+                />
+              </div>
+            )}
+          </DialogContent>
+        </Dialog>
+      )}
 
       <Dialog open={copyFallback !== null} onOpenChange={(open) => { if (!open) setCopyFallback(null) }}>
         <DialogContent className="max-w-[calc(100vw-2rem)] sm:max-w-[480px]">
