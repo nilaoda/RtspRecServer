@@ -5,7 +5,7 @@ import * as z from 'zod'
 import { Check, ChevronsUpDown } from 'lucide-react'
 import { useAppContext } from '../../app/context'
 import ChannelLogo from '../shared/ChannelLogo'
-import { formatChannelCodecSummary } from '../shared/channel-probe'
+import { formatChannelCodecSummaryLines } from '../shared/channel-probe'
 import { ChannelProtocolBadge } from '@/components/channel-protocol-badge'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -214,8 +214,8 @@ export default function TimerFormDialog({
               name="channelId"
               render={({ field }) => {
                 const selectedChannel = channels.find((channel) => String(channel.id) === field.value)
-                const selectedCodec = selectedChannel
-                  ? formatChannelCodecSummary(channelProfiles[selectedChannel.id])
+                const selectedLines = selectedChannel
+                  ? formatChannelCodecSummaryLines(channelProfiles[selectedChannel.id])
                   : null
                 return (
                   <FormItem className="flex flex-col">
@@ -235,10 +235,17 @@ export default function TimerFormDialog({
                                   <span className="truncate">{selectedChannel.name}</span>
                                   <ChannelProtocolBadge url={selectedChannel.url} className="shrink-0" />
                                 </span>
-                                {selectedCodec && (
-                                  <span className="w-full max-w-full truncate text-left text-[11px] font-normal leading-tight text-muted-foreground">
-                                    {selectedCodec}
-                                  </span>
+                                {selectedLines && (
+                                  <>
+                                    <span className="w-full max-w-full break-words text-left text-[11px] font-normal leading-tight text-muted-foreground">
+                                      {selectedLines.codec}
+                                    </span>
+                                    {selectedLines.details && (
+                                      <span className="w-full max-w-full break-words text-left text-[11px] font-normal leading-tight text-muted-foreground">
+                                        {selectedLines.details}
+                                      </span>
+                                    )}
+                                  </>
                                 )}
                               </span>
                             ) : (
@@ -262,17 +269,18 @@ export default function TimerFormDialog({
                       >
                         <Command className="min-h-0 [&_[cmdk-input-wrapper]]:shrink-0">
                           <CommandInput placeholder="搜索频道..." />
-                          <CommandList className="min-h-0 overscroll-contain">
+                          <CommandList className="min-h-0 max-h-[min(55dvh,420px)] overscroll-contain">
                             <CommandEmpty>未找到频道</CommandEmpty>
                             {channelGroups.map(([group, groupChannels]) => (
                               <CommandGroup key={group} heading={group}>
                                 {groupChannels.map((channel) => {
-                                  const codec = formatChannelCodecSummary(channelProfiles[channel.id])
+                                  const summary = formatChannelCodecSummaryLines(channelProfiles[channel.id])
+                                  const codec = summary ? [summary.codec, summary.details].filter(Boolean).join(' · ') : ''
                                   return (
                                     <CommandItem
-                                      value={`${channel.id} ${channel.name} ${group} ${codec ?? ''}`}
+                                      value={`${channel.id} ${channel.name} ${group} ${codec}`}
                                       key={channel.id}
-                                      className="gap-2"
+                                      className="gap-2 py-0.5"
                                       onSelect={() => {
                                         form.setValue('channelId', String(channel.id))
                                         setOpenCombobox(false)
@@ -284,16 +292,29 @@ export default function TimerFormDialog({
                                           channel.id.toString() === field.value ? 'opacity-100' : 'opacity-0',
                                         )}
                                       />
-                                      <ChannelLogo name={channel.name} className="h-7 w-12 shrink-0" />
-                                      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                                        <span className="truncate">
-                                          {channel.id} - {channel.name}
+                                      <ChannelLogo name={channel.name} className="h-6 w-10 shrink-0" />
+                                      <div className="flex min-w-0 flex-1 flex-col">
+                                        <div className="flex min-w-0 items-center gap-1.5">
+                                          <span className="truncate text-sm leading-4">
+                                            {channel.id} - {channel.name}
+                                          </span>
+                                          <ChannelProtocolBadge url={channel.url} className="shrink-0" />
+                                        </div>
+                                        <span
+                                          className="truncate text-[10px] leading-[14px] text-muted-foreground"
+                                          title={summary?.codec}
+                                        >
+                                          {summary?.codec ?? '未检测编码'}
                                         </span>
-                                        <span className="truncate text-[11px] text-muted-foreground">
-                                          {codec ?? '未检测编码'}
-                                        </span>
+                                        {summary?.details && (
+                                          <span
+                                            className="truncate text-[10px] leading-[14px] text-muted-foreground"
+                                            title={summary.details}
+                                          >
+                                            {summary.details}
+                                          </span>
+                                        )}
                                       </div>
-                                      <ChannelProtocolBadge url={channel.url} className="ml-auto shrink-0" />
                                     </CommandItem>
                                   )
                                 })}

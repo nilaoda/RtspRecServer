@@ -41,6 +41,47 @@ public class TsCheckSummaryMapperTests
     }
 
     [Fact]
+    public void FromResult_PrefersPcrBitrateAndReportsAudioBitrate()
+    {
+        var result = new TsCheckResult
+        {
+            FilePath = "test.ts",
+            FileSize = 10_000,
+            BytesScanned = 1_000,
+            Elapsed = TimeSpan.FromSeconds(1),
+            Pids =
+            {
+                [0x0100] = new TsCheckPidSummary
+                {
+                    Pid = 0x0100,
+                    StreamType = TsStreamTypes.H264,
+                    PacketCount = 80,
+                    Bitrate = 8_000_000
+                },
+                [0x0101] = new TsCheckPidSummary
+                {
+                    Pid = 0x0101,
+                    StreamType = TsStreamTypes.Aac,
+                    PacketCount = 10,
+                    Bitrate = 256_000
+                },
+                [0x1FFF] = new TsCheckPidSummary
+                {
+                    Pid = 0x1FFF,
+                    PacketCount = 5,
+                    Bitrate = 100_000
+                }
+            }
+        };
+
+        var summary = TsCheckSummaryMapper.FromResult(result);
+
+        Assert.Equal(8356, summary.BitrateKbps, 3);
+        Assert.Equal(8000, summary.VideoBitrateKbps!.Value, 3);
+        Assert.Equal(256, summary.AudioBitrateKbps!.Value, 3);
+    }
+
+    [Fact]
     public void FromProgress_KeepsLatestAnomalyGroups()
     {
         var events = Enumerable.Range(0, 6)

@@ -12,7 +12,12 @@ import { bulkEditChannels, createTasks, deleteChannels, startChannelScan, stopCh
 import type { ChannelBulkEditItem, ChannelConfig, ChannelProbeResult, CreateTaskPayload } from '../../types'
 import { formatDateTime } from '../shared/format'
 import ChannelLogo from '../shared/ChannelLogo'
-import { formatProbeBitrate } from '../shared/channel-probe'
+import {
+  formatProbeAudioBitrate,
+  formatProbeBitrate,
+  formatProbeBitrateSummary,
+  formatProbeVideoBitrate,
+} from '../shared/channel-probe'
 import PlayLinkMenu from '../shared/play-link-menu'
 import { downloadM3u, playbackUrls } from '../shared/m3u-download'
 import { getRecordingSourceMode } from '../shared/recording-source'
@@ -822,7 +827,7 @@ const ChannelsPage = () => {
           </div>
           {probe.accessible ? (
             <div className="text-[11px] text-muted-foreground">
-              {probe.resolution && `${probe.resolution} · `}{formatProbeBitrate(probe.bitrateKbps)}
+              {probe.resolution && `${probe.resolution} · `}{formatProbeBitrateSummary(probe) ?? '码率未识别'}
             </div>
           ) : (
             <div className={cn('text-[11px] text-red-600 dark:text-red-400', layout === 'table' && 'break-words')}>
@@ -1941,10 +1946,23 @@ const ChannelsPage = () => {
                     {selectedProbe?.resolution || '—'}
                   </div>
                 </div>
-                <div className="rounded-lg border p-3">
-                  <div className="text-xs text-muted-foreground">实时码率</div>
-                  <div className="mt-1 font-mono font-medium">{formatProbeBitrate(selectedProbe?.bitrateKbps)}</div>
-                </div>
+                {selectedProbe?.videoBitrateKbps != null || selectedProbe?.audioBitrateKbps != null ? (
+                  <>
+                    <div className="rounded-lg border p-3">
+                      <div className="text-xs text-muted-foreground">视频码率</div>
+                      <div className="mt-1 font-mono font-medium">{formatProbeVideoBitrate(selectedProbe?.videoBitrateKbps)}</div>
+                    </div>
+                    <div className="rounded-lg border p-3">
+                      <div className="text-xs text-muted-foreground">音频码率</div>
+                      <div className="mt-1 font-mono font-medium">{formatProbeAudioBitrate(selectedProbe?.audioBitrateKbps)}</div>
+                    </div>
+                  </>
+                ) : (
+                  <div className="rounded-lg border p-3">
+                    <div className="text-xs text-muted-foreground">总码率</div>
+                    <div className="mt-1 font-mono font-medium">{formatProbeBitrate(selectedProbe?.bitrateKbps)}</div>
+                  </div>
+                )}
                 <div className="rounded-lg border p-3">
                   <div className="text-xs text-muted-foreground">探测耗时</div>
                   <div className="mt-1 font-mono font-medium">

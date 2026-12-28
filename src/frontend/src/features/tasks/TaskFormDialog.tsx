@@ -9,7 +9,7 @@ import { namesRelated } from '../epg/lib/recording'
 import { ConflictWarning } from '../shared/ConflictWarning'
 import ChannelLogo from '../shared/ChannelLogo'
 import { useNow, useNowGetter } from '../shared/now-context'
-import { formatChannelCodecSummary } from '../shared/channel-probe'
+import { formatChannelCodecSummaryLines } from '../shared/channel-probe'
 import { formatBytes } from '../shared/format'
 import { estimateDraftBytes, formatRemaining, readThresholdGiB, thresholdBytes } from '../shared/storage-forecast'
 import { useStorageForecast } from '../shared/useStorageForecast'
@@ -500,8 +500,8 @@ export default function TaskFormDialog({
                     </ul>
                   )
                 }
-                const selectedCodec = selectedChannel
-                  ? formatChannelCodecSummary(channelProfiles[selectedChannel.id])
+                const selectedLines = selectedChannel
+                  ? formatChannelCodecSummaryLines(channelProfiles[selectedChannel.id])
                   : null
                 const sourceLabel = fromEpg && selectedChannel
                   ? `#${selectedChannel.id} · ${selectedChannel.group?.trim() || '未分组'}`
@@ -524,10 +524,19 @@ export default function TaskFormDialog({
                                   <span className="truncate">{selectedChannel.name}</span>
                                   <ChannelProtocolBadge url={selectedChannel.url} className="shrink-0" />
                                 </span>
-                                {(sourceLabel || selectedCodec) && (
-                                  <span className="w-full max-w-full truncate text-left text-[11px] font-normal leading-tight text-muted-foreground">
-                                    {[sourceLabel, selectedCodec].filter(Boolean).join(' · ')}
-                                  </span>
+                                {(sourceLabel || selectedLines) && (
+                                  <>
+                                    {(sourceLabel || selectedLines?.codec) && (
+                                      <span className="w-full max-w-full break-words text-left text-[11px] font-normal leading-tight text-muted-foreground">
+                                        {[sourceLabel, selectedLines?.codec].filter(Boolean).join(' · ')}
+                                      </span>
+                                    )}
+                                    {selectedLines?.details && (
+                                      <span className="w-full max-w-full break-words text-left text-[11px] font-normal leading-tight text-muted-foreground">
+                                        {selectedLines.details}
+                                      </span>
+                                    )}
+                                  </>
                                 )}
                               </span>
                             ) : (
@@ -551,18 +560,19 @@ export default function TaskFormDialog({
                       >
                         <Command className="min-h-0 [&_[cmdk-input-wrapper]]:shrink-0">
                           <CommandInput placeholder="搜索频道..." />
-                          <CommandList className="min-h-0 overscroll-contain">
+                          <CommandList className="min-h-0 max-h-[min(55dvh,420px)] overscroll-contain">
                             <CommandEmpty>未找到频道</CommandEmpty>
                             {channelGroups.map(({ group, items }) => (
                               <CommandGroup key={group ?? ''} heading={group ?? '匹配频道'}>
                                 {items.map((channel) => {
                                   const sourceGroup = group ?? (channel.group?.trim() || '未分组')
-                                  const codec = formatChannelCodecSummary(channelProfiles[channel.id])
+                                  const summary = formatChannelCodecSummaryLines(channelProfiles[channel.id])
+                                  const codec = summary ? [summary.codec, summary.details].filter(Boolean).join(' · ') : ''
                                   return (
                                     <CommandItem
-                                      value={`${channel.id} ${channel.name} ${sourceGroup} ${codec ?? ''}`}
+                                      value={`${channel.id} ${channel.name} ${sourceGroup} ${codec}`}
                                       key={channel.id}
-                                      className="gap-2"
+                                      className="gap-2 py-0.5"
                                       onSelect={() => {
                                         setOpenCombobox(false)
                                         if (copying) {
@@ -584,17 +594,30 @@ export default function TaskFormDialog({
                                           channel.id === selectedChannel?.id ? 'opacity-100' : 'opacity-0',
                                         )}
                                       />
-                                      <ChannelLogo name={channel.name} className="h-7 w-12 shrink-0" />
-                                      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                                        <span className="truncate">
-                                          {channel.id} - {channel.name}
-                                        </span>
-                                        <span className="truncate text-[11px] text-muted-foreground">
+                                      <ChannelLogo name={channel.name} className="h-6 w-10 shrink-0" />
+                                      <div className="flex min-w-0 flex-1 flex-col">
+                                        <div className="flex min-w-0 items-center gap-1.5">
+                                          <span className="truncate text-sm leading-4">
+                                            {channel.id} - {channel.name}
+                                          </span>
+                                          <ChannelProtocolBadge url={channel.url} className="shrink-0" />
+                                        </div>
+                                        <span
+                                          className="truncate text-[10px] leading-[14px] text-muted-foreground"
+                                          title={summary?.codec}
+                                        >
                                           {group === null && `${sourceGroup} · `}
-                                          {codec ?? '未检测编码'}
+                                          {summary?.codec ?? '未检测编码'}
                                         </span>
+                                        {summary?.details && (
+                                          <span
+                                            className="truncate text-[10px] leading-[14px] text-muted-foreground"
+                                            title={summary.details}
+                                          >
+                                            {summary.details}
+                                          </span>
+                                        )}
                                       </div>
-                                      <ChannelProtocolBadge url={channel.url} className="ml-auto shrink-0" />
                                     </CommandItem>
                                   )
                                 })}

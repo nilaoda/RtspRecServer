@@ -9,7 +9,25 @@ const formatBitrate = (kbps?: number) => {
 
 export const formatProbeBitrate = (kbps?: number) => formatBitrate(kbps) ?? '码率未识别'
 
-export const formatChannelCodecSummary = (probe?: ChannelProbeResult) => {
+export const formatProbeVideoBitrate = (kbps?: number | null) => formatBitrate(kbps ?? undefined) ?? '—'
+
+export const formatProbeAudioBitrate = (kbps?: number | null) => formatBitrate(kbps ?? undefined) ?? '—'
+
+export const formatProbeBitrateSummary = (probe?: ChannelProbeResult) => {
+  const video = formatBitrate(probe?.videoBitrateKbps ?? undefined)
+  const audio = formatBitrate(probe?.audioBitrateKbps ?? undefined)
+  if (video || audio) {
+    return [video, audio].filter(Boolean).join(' / ')
+  }
+  return formatBitrate(probe?.bitrateKbps)
+}
+
+export type ChannelCodecSummaryLines = {
+  codec: string
+  details: string | null
+}
+
+export const formatChannelCodecSummaryLines = (probe?: ChannelProbeResult): ChannelCodecSummaryLines | null => {
   if (!probe || !probe.accessible) {
     return null
   }
@@ -18,10 +36,20 @@ export const formatChannelCodecSummary = (probe?: ChannelProbeResult) => {
     [...new Set(tracks.map((track) => track.label).filter(Boolean))]
 
   const codec = [...uniqueLabels(probe.videoTracks), ...uniqueLabels(probe.audioTracks)].join(' / ')
-  const resolution = probe.resolution?.trim()
-  const bitrate = formatBitrate(probe.bitrateKbps)
-  if (!codec && !resolution && !bitrate) {
+  const details = [
+    probe.resolution?.trim(),
+    formatProbeBitrateSummary(probe),
+  ].filter(Boolean).join(' · ') || null
+  return {
+    codec: codec || '编码未识别',
+    details,
+  }
+}
+
+export const formatChannelCodecSummary = (probe?: ChannelProbeResult) => {
+  const lines = formatChannelCodecSummaryLines(probe)
+  if (!lines) {
     return null
   }
-  return [codec || '编码未识别', resolution, bitrate].filter(Boolean).join(' · ')
+  return [lines.codec, lines.details].filter(Boolean).join(' · ')
 }

@@ -30,6 +30,8 @@ public sealed record ChannelProbeResult
     public TsStreamTrack[] AudioTracks { get; init; } = [];
     public string? Resolution { get; init; }
     public double? BitrateKbps { get; init; }
+    public double? VideoBitrateKbps { get; init; }
+    public double? AudioBitrateKbps { get; init; }
     public string? TsVerdict { get; init; }
     public int ErrorCount { get; init; }
     public int WarningCount { get; init; }

@@ -80,6 +80,46 @@ public class TsAnalysisTests
     }
 
     [Fact]
+    public void LiveSession_ReportsPcrBasedBitrateAndAudioBitrate()
+    {
+        var packets = new List<byte[]>
+        {
+            CreatePsiPacket(0x0000, 0, BuildPatSection(0x0100)),
+            CreatePsiPacket(0x0100, 0, BuildPmtSection(
+                0x0101,
+                (TsStreamTypes.H264, 0x0101),
+                (TsStreamTypes.Aac, 0x0102)))
+        };
+        var videoCc = 0;
+        var audioCc = 0;
+        const int intervals = 50;
+        for (var index = 0; index < intervals; index++)
+        {
+            packets.Add(CreatePacket(0x0101, videoCc++ & 0x0F, pcrBase: index * 3600L));
+            for (var filler = 0; filler < 7; filler++)
+                packets.Add(CreatePacket(0x0101, videoCc++ & 0x0F));
+            packets.Add(CreatePesPacket(0x0102, audioCc++ & 0x0F, 90_000 + index * 3600L, 0xC0));
+            packets.Add(CreatePacket(0x1FFF, 0));
+        }
+
+        using var session = new TsLiveAnalysisSession("test");
+        foreach (var packet in packets)
+        {
+            session.Append(packet);
+        }
+
+        var summary = session.Complete();
+
+        Assert.NotNull(summary);
+        // 每 40ms 10 个 TS 包，PCR 区间对应 376 kbps，与测试执行的真实耗时无关。
+        Assert.InRange(summary!.BitrateKbps, 375.9, 376.1);
+        Assert.NotNull(summary.VideoBitrateKbps);
+        Assert.InRange(summary.VideoBitrateKbps!.Value, 299.5, 299.7);
+        Assert.NotNull(summary.AudioBitrateKbps);
+        Assert.InRange(summary.AudioBitrateKbps!.Value, 37.4, 37.5);
+    }
+
+    [Fact]
     public void LiveSession_ParsesVideoResolutionOnlyWhenRequested()
     {
         var videoPacket = CreatePesPacket(0x0101, 1, 90_000);

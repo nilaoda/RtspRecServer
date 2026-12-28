@@ -191,6 +191,8 @@ internal sealed class McpChannelTools(
         }
         if (!string.IsNullOrEmpty(result.Resolution)) builder.AppendLine($"分辨率: {result.Resolution}");
         if (result.BitrateKbps is { } bitrate) builder.AppendLine($"码率: {bitrate:0.#} kbps");
+        if (result.VideoBitrateKbps is { } videoBitrate) builder.AppendLine($"视频码率: {videoBitrate:0.#} kbps");
+        if (result.AudioBitrateKbps is { } audioBitrate) builder.AppendLine($"音频码率: {audioBitrate:0.#} kbps");
         if (!string.IsNullOrEmpty(result.TsVerdict))
         {
             builder.AppendLine($"TS 检测: {result.TsVerdict}（错误 {result.ErrorCount}，警告 {result.WarningCount}）");

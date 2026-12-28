@@ -365,7 +365,7 @@ public sealed class ChannelProbeService
                 output: Stream.Null,
                 resolveVideoResolution: true);
 
-            return MapResult(channel.Id, recording, checkedAt, startedAt.Elapsed, isHls);
+            return MapResult(channel.Id, recording, checkedAt, startedAt.Elapsed);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -461,26 +461,17 @@ public sealed class ChannelProbeService
         int channelId,
         RecordingResult recording,
         DateTimeOffset checkedAt,
-        TimeSpan elapsed,
-        bool isHls)
+        TimeSpan elapsed)
     {
         var tsCheck = recording.TsCheck;
         var accessible = recording.BytesWritten > 0 && tsCheck is { PacketCount: > 0 };
-        double? bitrate;
-        if (isHls)
+        var bitrate = tsCheck?.BitrateKbps is > 0 ? tsCheck.BitrateKbps : (double?)null;
+        if (bitrate is null && accessible && elapsed.TotalSeconds > 0)
         {
-            bitrate = recording.PcrElapsedSeconds is > 0
-                ? recording.BytesWritten * 8 / recording.PcrElapsedSeconds.Value / 1000
-                : null;
+            bitrate = recording.BytesWritten * 8 / elapsed.TotalSeconds / 1000;
         }
-        else
-        {
-            bitrate = tsCheck?.BitrateKbps is > 0
-                ? tsCheck.BitrateKbps
-                : accessible && elapsed.TotalSeconds > 0
-                    ? recording.BytesWritten * 8 / elapsed.TotalSeconds / 1000
-                    : null;
-        }
+        var audioBitrate = tsCheck?.AudioBitrateKbps is > 0 ? tsCheck.AudioBitrateKbps : null;
+        var videoBitrate = tsCheck?.VideoBitrateKbps is > 0 ? tsCheck.VideoBitrateKbps : null;
 
         return new ChannelProbeResult
         {
@@ -490,6 +481,8 @@ public sealed class ChannelProbeService
             AudioTracks = tsCheck?.AudioTracks ?? [],
             Resolution = recording.Resolution,
             BitrateKbps = bitrate,
+            VideoBitrateKbps = videoBitrate,
+            AudioBitrateKbps = audioBitrate,
             TsVerdict = tsCheck?.Verdict,
             ErrorCount = tsCheck?.ErrorCount ?? 0,
             WarningCount = tsCheck?.WarningCount ?? 0,

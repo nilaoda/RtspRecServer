@@ -26,7 +26,8 @@ internal sealed class TsLiveAnalysisSession : IDisposable
                        TsStreamAnalyzeFeatures.AvSyncValidation |
                        TsStreamAnalyzeFeatures.DetailedEvents |
                        TsStreamAnalyzeFeatures.Timeline |
-                       TsStreamAnalyzeFeatures.PesSizeValidation;
+                       TsStreamAnalyzeFeatures.PesSizeValidation |
+                       TsStreamAnalyzeFeatures.Bitrate;
         if (resolveVideoResolution)
         {
             features |= TsStreamAnalyzeFeatures.MediaResolution;
@@ -240,6 +241,21 @@ internal static class TsCheckSummaryMapper
             static pid => pid.PacketCount,
             static pid => FormatPid(pid));
         var anomalyEventDetails = BuildAnomalyEvents(result.Events);
+        // 优先使用基于 PCR 时钟与包占比求出的流码率，避免起播缓冲或收流停顿让按字节数/墙钟时间的结果失真。
+        var streamBitrate = result.Pids.Values.Sum(static pid => pid.Pid >= 0 ? pid.Bitrate : 0);
+        var videoBitrate = result.Pids.Values
+            .Where(static pid => pid.Pid >= 0 && pid.StreamType is byte streamType && TsStreamTypes.IsVideo(streamType))
+            .Sum(static pid => pid.Bitrate);
+        var audioBitrate = result.Pids.Values
+            .Where(static pid => pid.Pid >= 0 && IsAudio(pid))
+            .Sum(static pid => pid.Bitrate);
+        var bitrateKbps = streamBitrate > 0
+            ? streamBitrate / 1000
+            : result.Elapsed.TotalSeconds > 0
+                ? result.BytesScanned * 8 / result.Elapsed.TotalSeconds / 1000
+                : 0;
+        double? videoBitrateKbps = videoBitrate > 0 ? videoBitrate / 1000 : null;
+        double? audioBitrateKbps = audioBitrate > 0 ? audioBitrate / 1000 : null;
         var lastEvent = result.Events.LastOrDefault(static item => item.Severity == TsCheckSeverity.Error)
                         ?? result.Events.LastOrDefault(static item => item.Severity == TsCheckSeverity.Warning);
         var lastEventDetails = lastEvent is null
@@ -271,9 +287,9 @@ internal static class TsCheckSummaryMapper
             StartupAnomalies = result.StartupAnomalies,
             PacketCount = result.PacketCount,
             BytesScanned = result.BytesScanned,
-            BitrateKbps = result.Elapsed.TotalSeconds > 0
-                ? result.BytesScanned * 8 / result.Elapsed.TotalSeconds / 1000
-                : 0,
+            BitrateKbps = bitrateKbps,
+            VideoBitrateKbps = videoBitrateKbps,
+            AudioBitrateKbps = audioBitrateKbps,
             Video = videoTracks.FirstOrDefault()?.Label,
             Audio = audioTracks.FirstOrDefault()?.Label,
             VideoTracks = videoTracks,

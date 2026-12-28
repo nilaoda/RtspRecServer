@@ -70,6 +70,8 @@ export type TsCheckSummary = {
   packetCount: number
   bytesScanned: number
   bitrateKbps: number
+  videoBitrateKbps?: number | null
+  audioBitrateKbps?: number | null
   video?: string
   audio?: string
   videoTracks?: TsStreamTrack[]
@@ -268,6 +270,8 @@ export type ChannelProbeResult = {
   audioTracks: TsStreamTrack[]
   resolution?: string
   bitrateKbps?: number
+  videoBitrateKbps?: number | null
+  audioBitrateKbps?: number | null
   tsVerdict?: 'pass' | 'warning' | 'error' | 'incomplete' | 'unknown'
   errorCount: number
   warningCount: number

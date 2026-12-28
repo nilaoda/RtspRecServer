@@ -1666,6 +1666,61 @@ public class HlsRecordingServiceTests
         }
     }
 
+    [Fact]
+    public async Task RecordAsync_ReportsPcrBasedVideoAndAudioBitrates()
+    {
+        var packets = new List<byte[]>
+        {
+            CreatePsiPacket(PatPid, 0, BuildPatSection(PmtPid)),
+            CreatePsiPacket(PmtPid, 0, BuildPmtSection(
+                VideoPid, (0x1B, VideoPid), (0x0F, AudioPid)))
+        };
+        var videoCc = 0;
+        var audioCc = 0;
+        const int intervals = 50;
+        for (var index = 0; index < intervals; index++)
+        {
+            packets.Add(CreatePcrPacket(VideoPid, videoCc++ & 0x0F, index * 3600L));
+            for (var filler = 0; filler < 7; filler++)
+            {
+                packets.Add(CreatePayloadPacket(VideoPid, videoCc++ & 0x0F));
+            }
+            packets.Add(CreatePayloadPacket(AudioPid, audioCc++ & 0x0F));
+            packets.Add(CreatePayloadPacket(NullPid, 0));
+        }
+        var segment = packets.SelectMany(packet => packet).ToArray();
+
+        var (result, _) = await RecordSegmentsAsync([segment]);
+
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.NotNull(result.TsCheck);
+        // 每 40ms 10 个 TS 包，PCR 区间对应 376 kbps；HLS 与普通直播使用同一 tscheck 码率逻辑。
+        Assert.InRange(result.TsCheck!.BitrateKbps, 375.9, 376.1);
+        Assert.NotNull(result.TsCheck.VideoBitrateKbps);
+        Assert.InRange(result.TsCheck.VideoBitrateKbps!.Value, 299.5, 299.7);
+        Assert.NotNull(result.TsCheck.AudioBitrateKbps);
+        Assert.InRange(result.TsCheck.AudioBitrateKbps!.Value, 37.4, 37.5);
+    }
+
+    private static byte[] CreatePcrPacket(int pid, int continuityCounter, long pcrBase)
+    {
+        var packet = new byte[PacketSize];
+        Array.Fill(packet, (byte)0xFF);
+        packet[0] = 0x47;
+        packet[1] = (byte)((pid >> 8) & 0x1F);
+        packet[2] = (byte)pid;
+        packet[3] = (byte)(0x30 | (continuityCounter & 0x0F));
+        packet[4] = 7;
+        packet[5] = 0x10;
+        packet[6] = (byte)(pcrBase >> 25);
+        packet[7] = (byte)(pcrBase >> 17);
+        packet[8] = (byte)(pcrBase >> 9);
+        packet[9] = (byte)(pcrBase >> 1);
+        packet[10] = (byte)(((pcrBase & 1) << 7) | 0x7E);
+        packet[11] = 0;
+        return packet;
+    }
+
     private static byte[] CreatePsiAvSegment(int patCc, int pmtCc, int videoCc, int audioCc)
     {
         var packets = new[]

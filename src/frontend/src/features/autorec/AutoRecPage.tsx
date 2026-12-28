@@ -5,7 +5,7 @@ import { useAppContext } from '../../app/context'
 import { getEpgChannels } from '../../services/api'
 import type { AutoRecRule, AutoRecUpsertPayload, ChannelConfig, ChannelProbeResult } from '../../types'
 import ChannelLogo from '../shared/ChannelLogo'
-import { formatChannelCodecSummary } from '../shared/channel-probe'
+import { formatChannelCodecSummaryLines } from '../shared/channel-probe'
 import type { EpgChannel } from '../epg/types/epg'
 import { formatDateTime } from '../shared/format'
 import { ChannelProtocolBadge } from '@/components/channel-protocol-badge'
@@ -380,18 +380,19 @@ function RuleDialog({
                       >
                         <Command className="min-h-0 [&_[cmdk-input-wrapper]]:shrink-0">
                           <CommandInput placeholder="搜索录制源..." />
-                          <CommandList className="min-h-0 overscroll-contain">
+                          <CommandList className="min-h-0 max-h-[min(55dvh,420px)] overscroll-contain">
                             <CommandEmpty>未找到录制频道</CommandEmpty>
                             {channelGroups.map(([group, groupChannels]) => (
                               <CommandGroup key={group} heading={group}>
                                 {groupChannels.map((channel) => {
                                   const selected = binding.channelIds.includes(channel.id)
-                                  const codec = formatChannelCodecSummary(channelProfiles[channel.id])
+                                  const summary = formatChannelCodecSummaryLines(channelProfiles[channel.id])
+                                  const codec = summary ? [summary.codec, summary.details].filter(Boolean).join(' · ') : ''
                                   return (
                                     <CommandItem
                                       key={channel.id}
-                                      value={`${channel.id} ${channel.name} ${group} ${codec ?? ''}`}
-                                      className="gap-2"
+                                      value={`${channel.id} ${channel.name} ${group} ${codec}`}
+                                      className="gap-2 py-0.5"
                                       onSelect={() => toggleSource(index, channel.id)}
                                     >
                                       <Check
@@ -400,14 +401,27 @@ function RuleDialog({
                                           selected ? 'opacity-100' : 'opacity-0',
                                         )}
                                       />
-                                      <ChannelLogo name={channel.name} className="h-7 w-12 shrink-0" />
-                                      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                                        <span className="truncate">{channel.name}</span>
-                                        <span className="truncate text-[11px] text-muted-foreground">
-                                          {codec ?? '未检测编码'}
+                                      <ChannelLogo name={channel.name} className="h-6 w-10 shrink-0" />
+                                      <div className="flex min-w-0 flex-1 flex-col">
+                                        <div className="flex min-w-0 items-center gap-1.5">
+                                          <span className="truncate text-sm leading-4">{channel.name}</span>
+                                          <ChannelProtocolBadge url={channel.url} className="shrink-0" />
+                                        </div>
+                                        <span
+                                          className="truncate text-[10px] leading-[14px] text-muted-foreground"
+                                          title={summary?.codec}
+                                        >
+                                          {summary?.codec ?? '未检测编码'}
                                         </span>
+                                        {summary?.details && (
+                                          <span
+                                            className="truncate text-[10px] leading-[14px] text-muted-foreground"
+                                            title={summary.details}
+                                          >
+                                            {summary.details}
+                                          </span>
+                                        )}
                                       </div>
-                                      <ChannelProtocolBadge url={channel.url} className="ml-auto shrink-0" />
                                     </CommandItem>
                                   )
                                 })}

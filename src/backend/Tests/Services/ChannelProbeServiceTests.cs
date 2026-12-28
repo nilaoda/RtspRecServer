@@ -119,6 +119,9 @@ public class ChannelProbeServiceTests
             var result = Assert.Single(results);
             Assert.True(result.Accessible);
             Assert.Equal("1920×1080p", result.Resolution);
+            Assert.Equal(1000, result.BitrateKbps);
+            Assert.Equal(800, result.VideoBitrateKbps);
+            Assert.Equal(192, result.AudioBitrateKbps);
             Assert.Equal(1, result.Attempts);
             Assert.Equal(1, recording.Calls);
             Assert.True(recording.ResolveVideoResolution);
@@ -428,6 +431,8 @@ public class ChannelProbeServiceTests
                         PacketCount = 10,
                         BytesScanned = 1880,
                         BitrateKbps = 1000,
+                        VideoBitrateKbps = 800,
+                        AudioBitrateKbps = 192,
                         VideoTracks = [new TsStreamTrack { Pid = 256, Label = "H.264" }],
                         AudioTracks = [new TsStreamTrack { Pid = 257, Label = "AAC" }]
                     }

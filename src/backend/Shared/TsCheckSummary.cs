@@ -38,6 +38,8 @@ public sealed record TsCheckSummary
     public long PacketCount { get; init; }
     public long BytesScanned { get; init; }
     public double BitrateKbps { get; init; }
+    public double? VideoBitrateKbps { get; init; }
+    public double? AudioBitrateKbps { get; init; }
     public string? Video { get; init; }
     public string? Audio { get; init; }
     public TsStreamTrack[] VideoTracks { get; init; } = [];
