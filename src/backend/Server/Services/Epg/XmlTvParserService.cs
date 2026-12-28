@@ -32,6 +32,7 @@ namespace RtspRecServer.Server.Services.Epg
         public async Task<EpgDataCache> ParseXmlTvAsync(Stream xmlStream)
         {
             var channels = new List<EpgChannel>();
+            var channelIds = new HashSet<string>(StringComparer.Ordinal);
             var programs = new Dictionary<string, List<EpgProgram>>();
             var lastUpdateTime = DateTime.Now;
 
@@ -53,13 +54,10 @@ namespace RtspRecServer.Server.Services.Epg
                     {
                         case "channel":
                             var channel = await ParseChannelAsync(reader);
-                            if (channel != null)
+                            if (channel != null && channelIds.Add(channel.Id))
                             {
                                 channels.Add(channel);
-                                if (!programs.ContainsKey(channel.Id))
-                                {
-                                    programs[channel.Id] = new List<EpgProgram>();
-                                }
+                                programs.TryAdd(channel.Id, new List<EpgProgram>());
                             }
                             break;
                         case "programme":

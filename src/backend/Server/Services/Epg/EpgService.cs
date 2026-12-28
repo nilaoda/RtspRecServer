@@ -59,6 +59,7 @@ namespace RtspRecServer.Server.Services.Epg
                         
                         if (_epgData != null)
                         {
+                            DeduplicateChannels(_epgData);
                             _logger.LogInformation("成功从磁盘加载 EPG 缓存数据: {ChannelCount} 个频道, 最后更新时间: {LastUpdate}", 
                                 _epgData.Channels?.Count ?? 0, _epgData.LastUpdateTime);
                         }
@@ -290,6 +291,7 @@ namespace RtspRecServer.Server.Services.Epg
 
         public async Task SaveEpgDataAsync(EpgDataCache epgData)
         {
+            DeduplicateChannels(epgData);
             lock (_dataLock)
             {
                 _epgData = epgData;
@@ -311,6 +313,19 @@ namespace RtspRecServer.Server.Services.Epg
             _cache.Remove("epg_all_channels");
             _cache.Remove("epg_categories");
             _cache.Remove("epg_current_programs");
+        }
+
+        private static void DeduplicateChannels(EpgDataCache epgData)
+        {
+            if (epgData.Channels.Count < 2)
+            {
+                return;
+            }
+
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            epgData.Channels = epgData.Channels
+                .Where(channel => seen.Add(channel.Id))
+                .ToList();
         }
     }
 }

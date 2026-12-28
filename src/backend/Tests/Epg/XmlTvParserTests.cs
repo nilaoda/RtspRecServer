@@ -155,6 +155,21 @@ public class XmlTvParserTests
     }
 
     [Fact]
+    public async Task Parse_DeduplicatesChannelAliasesWithSameId()
+    {
+        var data = await ParseAsync("""
+            <tv>
+              <channel id="c1"><display-name>C1</display-name></channel>
+              <channel id="c1"><display-name>C1 别名</display-name></channel>
+              <channel id="c2"><display-name>C2</display-name></channel>
+            </tv>
+            """);
+
+        Assert.Equal(2, data.Channels.Count);
+        Assert.Equal("C1", Assert.Single(data.Channels, channel => channel.Id == "c1").Name);
+    }
+
+    [Fact]
     public async Task Parse_UsesChannelIdAsNameForEmptyChannelElement()
     {
         var data = await ParseAsync("""

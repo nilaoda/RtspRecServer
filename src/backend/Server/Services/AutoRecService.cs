@@ -119,7 +119,12 @@ public sealed class AutoRecService
                 return;
             }
 
-            var epgById = epgChannels.ToDictionary(item => item.Channel.Id, StringComparer.Ordinal);
+            // XMLTV 可能为同一频道 ID 声明多个别名，保留首个频道即可，避免重复键导致整轮同步失败。
+            var epgById = new Dictionary<string, EpgChannelWithPrograms>(StringComparer.Ordinal);
+            foreach (var item in epgChannels)
+            {
+                epgById.TryAdd(item.Channel.Id, item);
+            }
             var configuredChannels = _configurationService.GetChannels();
             var channelById = configuredChannels.ToDictionary(channel => channel.Id);
             foreach (var rule in rules.Where(rule => !rule.Enabled))

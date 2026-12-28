@@ -86,6 +86,34 @@ public class AutoRecServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Scan_IgnoresDuplicateEpgChannelAliases()
+    {
+        var now = DateTimeOffset.Parse("2026-12-05T10:00:00+08:00");
+        var programStart = DateTimeOffset.Parse("2026-12-05T11:00:00+08:00");
+        _epg.SetPrograms("epg1", "新闻联播", programStart, programStart.AddHours(1));
+        _epg.AddChannelAlias("epg1", "示例卫视 别名");
+        var rule = _service.Create(new AutoRecRuleUpsertRequest
+        {
+            Name = "新闻",
+            Keywords = ["新闻"],
+            Bindings =
+            [
+                new AutoRecBinding
+                {
+                    EpgChannelId = "epg1",
+                    EpgChannelName = "示例卫视",
+                    ChannelIds = [_channelId1]
+                }
+            ]
+        });
+
+        await _service.ScanAndSyncAsync(now, CancellationToken.None);
+
+        var task = Assert.Single(_manager.GetAllTasks());
+        Assert.Equal(rule.Id, task.AutoRecRuleId);
+    }
+
+    [Fact]
     public async Task Scan_SkipsWindowCoveredByEarlierRuleInSameScan()
     {
         var now = DateTimeOffset.UtcNow;
@@ -324,6 +352,16 @@ public class AutoRecServiceTests : IDisposable
                     }).ToList()
                 }
             ];
+        }
+
+        public void AddChannelAlias(string channelId, string aliasName)
+        {
+            var existing = _channels.First(item => item.Channel.Id == channelId);
+            _channels.Add(new EpgChannelWithPrograms
+            {
+                Channel = new EpgChannel { Id = channelId, Name = aliasName },
+                Programs = existing.Programs
+            });
         }
 
         public Task<List<EpgChannel>> GetChannelsAsync() => Task.FromResult(_channels.Select(item => item.Channel).ToList());
