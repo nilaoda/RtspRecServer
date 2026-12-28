@@ -515,34 +515,42 @@ export default function TaskFormDialog({
                           <Button
                             variant="outline"
                             role="combobox"
-                            className={cn('h-auto min-h-10 w-full min-w-0 justify-between py-1.5', !selectedChannel && 'text-muted-foreground')}
+                            className={cn('h-auto min-h-10 w-full min-w-0 justify-between gap-2 overflow-hidden p-0', !selectedChannel && 'text-muted-foreground')}
                           >
                             {selectedChannel ? (
-                              <span className="flex w-full min-w-0 flex-col items-start gap-0.5 text-left">
-                                <span className="flex w-full min-w-0 items-center gap-2">
-                                  <ChannelLogo name={selectedChannel.name} className="h-7 w-12 shrink-0" />
-                                  <span className="truncate">{selectedChannel.name}</span>
-                                  <ChannelProtocolBadge url={selectedChannel.url} className="shrink-0" />
+                              <span className="flex min-w-0 flex-1 items-stretch gap-2.5 text-left">
+                                <span className="flex w-20 shrink-0 items-center justify-center self-stretch bg-muted/40">
+                                  <ChannelLogo
+                                    name={selectedChannel.name}
+                                    className="h-9 w-14"
+                                    fallbackClassName="rounded-none text-xs"
+                                  />
                                 </span>
-                                {(sourceLabel || selectedLines) && (
-                                  <>
-                                    {(sourceLabel || selectedLines?.codec) && (
-                                      <span className="w-full max-w-full break-words text-left text-[11px] font-normal leading-tight text-muted-foreground">
-                                        {[sourceLabel, selectedLines?.codec].filter(Boolean).join(' · ')}
-                                      </span>
-                                    )}
-                                    {selectedLines?.details && (
-                                      <span className="w-full max-w-full break-words text-left text-[11px] font-normal leading-tight text-muted-foreground">
-                                        {selectedLines.details}
-                                      </span>
-                                    )}
-                                  </>
-                                )}
+                                <span className="flex min-w-0 flex-1 flex-col justify-center gap-0.5 py-2">
+                                  <span className="flex min-w-0 items-center gap-2">
+                                    <span className="truncate">{selectedChannel.name}</span>
+                                    <ChannelProtocolBadge url={selectedChannel.url} className="shrink-0" />
+                                  </span>
+                                  {(sourceLabel || selectedLines) && (
+                                    <>
+                                      {(sourceLabel || selectedLines?.codec) && (
+                                        <span className="w-full max-w-full break-words text-left text-[11px] font-normal leading-tight text-muted-foreground">
+                                          {[sourceLabel, selectedLines?.codec].filter(Boolean).join(' · ')}
+                                        </span>
+                                      )}
+                                      {selectedLines?.details && (
+                                        <span className="w-full max-w-full break-words text-left text-[11px] font-normal leading-tight text-muted-foreground">
+                                          {selectedLines.details}
+                                        </span>
+                                      )}
+                                    </>
+                                  )}
+                                </span>
                               </span>
                             ) : (
-                              <span className="truncate">选择频道...</span>
+                              <span className="truncate px-3 py-2 text-left">选择频道...</span>
                             )}
-                            <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                            <ChevronsUpDown className="mr-3 h-4 w-4 shrink-0 opacity-50" />
                           </Button>
                         </FormControl>
                       </PopoverTrigger>
