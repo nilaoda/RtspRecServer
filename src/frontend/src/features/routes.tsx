@@ -1,9 +1,11 @@
 import { lazy, Suspense } from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { epgRoutes } from './epg'
+import { EpgProvider } from './epg/context/EpgContext'
 import Loading from './shared/Loading'
 
 const OverviewPage = lazy(() => import('./overview/OverviewPage'))
+const PlayerPage = lazy(() => import('./player/PlayerPage'))
 const TasksPage = lazy(() => import('./tasks/TasksPage'))
 const ChannelsPage = lazy(() => import('./channels/ChannelsPage'))
 const M3uImportPage = lazy(() => import('./channels/M3uImportPage'))
@@ -33,6 +35,7 @@ const AppRoutes = () => {
       <Routes>
         <Route path="/" element={<HomeRoute />} />
         <Route path="/overview" element={<OverviewRoute />} />
+        <Route path="/player" element={<EpgProvider><PlayerPage /></EpgProvider>} />
         <Route path="/tasks" element={<TasksPage />} />
         <Route path="/channels" element={<ChannelsPage />} />
         <Route path="/channels/import" element={<M3uImportPage />} />

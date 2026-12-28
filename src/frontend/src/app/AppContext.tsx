@@ -270,11 +270,15 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
 
   const reloadPageData = useCallback((onFocus: boolean) => {
     const hasRecordingForm = ['/tasks', '/epg', '/timers', '/autorec'].includes(page)
-    if (hasRecordingForm || ['/', '/overview', '/channels', '/channels/import'].includes(page)) {
+    const isPlayer = page === '/player'
+    if (hasRecordingForm || isPlayer || ['/', '/overview', '/channels', '/channels/import'].includes(page)) {
       void reloadChannels()
     }
-    // 频道页挂载和检测结束时会自行加载档案，录像页挂载时也会自行加载文件。
-    if (hasRecordingForm || (onFocus && page === '/channels')) void reloadChannelProfiles()
+    // 频道页挂载和检测结束时会自行加载档案，录像页挂载时也会自行加载文件；
+    // 播放器页需要频道编码/分辨率信息，挂载时一并加载档案。
+    if (hasRecordingForm || ((onFocus || isPlayer) && (page === '/channels' || isPlayer))) {
+      void reloadChannelProfiles()
+    }
     if (onFocus && page === '/recordings') void reloadRecordings()
     if (page === '/timers') void reloadTimers()
     if (page === '/autorec' || page === '/tasks') void reloadAutoRecRules()

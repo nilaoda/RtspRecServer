@@ -8,6 +8,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
+    "postinstall": "node scripts/patch-mpegts.mjs",
     "preview": "vite preview",
     "test": "node --experimental-strip-types --test"
   },
@@ -38,6 +39,7 @@
     "date-fns": "^4.1.0",
     "dayjs": "^1.11.13",
     "lucide-react": "^0.563.0",
+    "mpegts.js": "1.8.2",
     "next-themes": "^0.4.6",
     "react": "^19.2.0",
     "react-day-picker": "^9.13.0",

@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router-dom'
 import {
   LayoutDashboard,
   LayoutList,
+  MonitorPlay,
   Tv,
   Video,
   CalendarDays,
@@ -49,6 +50,7 @@ const navItems = [
   { key: 'recordings', label: '录制管理', path: '/recordings', icon: Video },
   { key: 'epg', label: '节目表', path: '/epg', icon: CalendarDays },
   { key: 'logs', label: '运行日志', path: '/logs', icon: ScrollText },
+  { key: 'player', label: '播放器', path: '/player', icon: MonitorPlay },
   { key: 'settings', label: '应用配置', path: '/settings', icon: Settings },
 ]
 
