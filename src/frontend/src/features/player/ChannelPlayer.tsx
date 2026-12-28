@@ -146,9 +146,11 @@ export default function ChannelPlayer({
 }: ChannelPlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const stageRef = useRef<HTMLDivElement>(null)
+  const seekPreviewRef = useRef<HTMLCanvasElement>(null)
   const overlayHideTimer = useRef<number | null>(null)
   const controlsActiveRef = useRef(false)
   const panelHoverRef = useRef(false)
+  const seekingRef = useRef(false)
   const [reloadKey, setReloadKey] = useState(0)
   const [status, setStatus] = useState<PlaybackStatus>(autoStart ? 'loading' : 'idle')
   const [errorMessage, setErrorMessage] = useState('')
@@ -167,6 +169,8 @@ export default function ChannelPlayer({
   const [recordingTime, setRecordingTime] = useState(0)
   const [seekDraftSeconds, setSeekDraftSeconds] = useState<number | null>(null)
   const [seekDraftOffset, setSeekDraftOffset] = useState<number | null>(null)
+  const [isSeeking, setIsSeeking] = useState(false)
+  const [seekPreviewVisible, setSeekPreviewVisible] = useState(false)
   const now = useNow().getTime()
   // 检测档案可能在播放开始后才到达，只用于错误提示与能力预检，不因刷新档案重连播放器。
   const probeRef = useRef(probe)
@@ -215,7 +219,7 @@ export default function ChannelPlayer({
     if (!video) {
       return
     }
-    const syncPaused = () => setIsPaused(video.paused || video.ended)
+    const syncPaused = () => setIsPaused(seekingRef.current ? false : video.paused || video.ended)
     syncPaused()
     video.addEventListener('play', syncPaused)
     video.addEventListener('playing', syncPaused)
@@ -268,6 +272,9 @@ export default function ChannelPlayer({
       if (cancelled) {
         return
       }
+      seekingRef.current = false
+      setIsSeeking(false)
+      setSeekPreviewVisible(false)
       setStatus('error')
       setErrorMessage(message)
     }
@@ -276,6 +283,9 @@ export default function ChannelPlayer({
       if (cancelled) {
         return
       }
+      seekingRef.current = false
+      setIsSeeking(false)
+      setSeekPreviewVisible(false)
       setStatus('playing')
       setNeedsPlay(false)
     }
@@ -511,6 +521,9 @@ export default function ChannelPlayer({
   }, [])
 
   const retry = useCallback(() => {
+    seekingRef.current = false
+    setIsSeeking(false)
+    setSeekPreviewVisible(false)
     setStatus('loading')
     setErrorMessage('')
     setNeedsPlay(false)
@@ -565,16 +578,35 @@ export default function ChannelPlayer({
     const startSeconds = seekDuration > 0 && recordingFileSize > 0
       ? (aligned / recordingFileSize) * seekDuration
       : 0
+
+    // 先把当前帧画到预览层，旧播放器销毁和新流加载期间继续显示旧画面，避免黑屏闪烁。
+    const video = videoRef.current
+    const canvas = seekPreviewRef.current
+    if (video && canvas && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
+      const scale = Math.min(1, 1280 / video.videoWidth)
+      canvas.width = Math.max(1, Math.round(video.videoWidth * scale))
+      canvas.height = Math.max(1, Math.round(video.videoHeight * scale))
+      const context = canvas.getContext('2d')
+      if (context) {
+        try {
+          context.drawImage(video, 0, 0, canvas.width, canvas.height)
+          setSeekPreviewVisible(true)
+        } catch {
+          // 个别浏览器可能限制从 MSE 视频抓帧，失败时保持原有行为。
+        }
+      }
+    }
+
+    seekingRef.current = true
+    setIsSeeking(true)
     setSeekDraftSeconds(null)
     setSeekDraftOffset(null)
     setRecordingStartOffset(aligned)
     setRecordingOffset(aligned)
     setSeekStartSeconds(startSeconds)
     setRecordingTime(startSeconds)
-    setStatus('loading')
     setErrorMessage('')
     setNeedsPlay(false)
-    setMediaInfo(undefined)
     setReloadKey((key) => key + 1)
   }, [recordingFileName, recordingFileSize, seekDuration])
 
@@ -684,6 +716,16 @@ export default function ChannelPlayer({
               }
             }
           }}
+        />
+        <canvas
+          ref={seekPreviewRef}
+          aria-hidden="true"
+          className={cn(
+            'pointer-events-none absolute inset-0 z-10 h-full w-full bg-black object-contain',
+            seekPreviewVisible
+              ? 'opacity-100'
+              : 'opacity-0 transition-opacity duration-150 ease-out',
+          )}
         />
 
         <div
@@ -847,6 +889,12 @@ export default function ChannelPlayer({
                       aria-valuetext={seekLabel}
                       title={seekDuration > 0 ? '拖动跳转到指定时间' : '拖动按文件字节偏移跳转'}
                     />
+                    {isSeeking && (
+                      <span className="inline-flex shrink-0 items-center gap-1 text-[10px] text-white/60" role="status">
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                        跳转中
+                      </span>
+                    )}
                     <span className="shrink-0 font-mono text-[10px] tabular-nums text-white/75">{seekLabel}</span>
                   </div>
                 )}

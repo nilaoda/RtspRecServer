@@ -384,7 +384,7 @@ export default function PlayLinkMenu({
 
       {(previewChannel || previewRecording) && (
         <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
-          <DialogContent className="max-w-[calc(100vw-1.5rem)] gap-3 p-3 sm:max-w-[760px] sm:p-5">
+          <DialogContent className="max-h-[calc(100dvh-1.5rem)] max-w-[calc(100vw-1.5rem)] gap-3 overflow-y-auto p-3 sm:max-w-[min(1180px,calc(100vw-2rem))] sm:p-5">
             <DialogHeader className="pr-6">
               <DialogTitle className="flex items-center gap-2 text-base">
                 <MonitorPlay className="h-4 w-4" />
@@ -395,7 +395,7 @@ export default function PlayLinkMenu({
               </DialogDescription>
             </DialogHeader>
             {previewOpen && (
-              <div className="flex aspect-video max-h-[65dvh] w-full">
+              <div className="flex aspect-video max-h-[calc(100dvh-9rem)] w-full">
                 {previewChannel ? (
                   <ChannelPlayer
                     key={previewChannel.id}
