@@ -49,6 +49,14 @@ test('parses multicast urls and matches existing channels by group and port', ()
     group: '239.1.1.1',
     port: 8000,
   })
+  assert.deepEqual(parseMulticastUrl('rtp://239.1.1.1:8000?fec=8002'), {
+    group: '239.1.1.1',
+    port: 8000,
+  })
+  assert.deepEqual(parseMulticastUrl('rtp://239.1.1.1:8000?localaddr=192.0.2.10&fec=8002'), {
+    group: '239.1.1.1',
+    port: 8000,
+  })
   assert.deepEqual(parseMulticastUrl('udp://@239.1.1.2:9000'), {
     group: '239.1.1.2',
     port: 9000,
@@ -79,6 +87,15 @@ test('parses multicast urls and matches existing channels by group and port', ()
   }
   const channel = { id: 7, name: 'DEMO', url: 'rtp://239.1.1.1:8000?localaddr=192.0.2.10' }
   assert.equal(findChannelForResult(result, [channel])?.id, 7)
+  assert.equal(findChannelForResult(result, [
+    { id: 8, name: 'DEMO-FEC', url: 'rtp://239.1.1.1:8000?fec=8002' },
+  ])?.id, 8)
+  assert.equal(findChannelForResult(result, [
+    { id: 9, name: 'DEMO-BOTH', url: 'rtp://239.1.1.1:8000?localaddr=192.0.2.10&fec=8002' },
+  ])?.id, 9)
+  assert.equal(findChannelForResult(result, [
+    { id: 10, name: 'OTHER-PORT', url: 'rtp://239.1.1.1:8001?fec=8003' },
+  ]), null)
   assert.equal(resultDisplayName(result), 'DEMO Channel')
   assert.equal(resultDisplayName({ ...result, serviceName: null }), '239.1.1.1:8000')
   assert.equal(formatResultTracks(result.videoTracks), 'H.264')

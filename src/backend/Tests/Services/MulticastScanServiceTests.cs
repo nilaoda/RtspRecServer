@@ -126,8 +126,14 @@ public class MulticastScanServiceTests
         }
     }
 
-    [Fact]
-    public async Task Scan_SkipsExistingChannelWhenRequested()
+    [Theory]
+    [InlineData("rtp://{group}:{port}")]
+    [InlineData("rtp://{group}:{port}?fec=5002")]
+    [InlineData("rtp://{group}:{port}?localaddr=192.0.2.10")]
+    [InlineData("rtp://{group}:{port}?localaddr=192.0.2.10&fec=5002")]
+    [InlineData("rtp://@{group}:{port}?fec=5002")]
+    [InlineData("udp://@{group}:{port}?localaddr=192.0.2.10")]
+    public async Task Scan_SkipsExistingChannelWhenRequested(string urlTemplate)
     {
         var directory = Directory.CreateTempSubdirectory("rtsp-multicast-skip-");
         try
@@ -135,7 +141,8 @@ public class MulticastScanServiceTests
             var configuration = new ConfigurationService(directory.FullName);
             var group = IPAddress.Parse("239.255.37.45");
             const int port = 5000;
-            configuration.AddChannel(new ChannelConfig { Name = "DEMO", Url = $"rtp://{group}:{port}" });
+            var url = urlTemplate.Replace("{group}", group.ToString()).Replace("{port}", port.ToString());
+            configuration.AddChannel(new ChannelConfig { Name = "DEMO", Url = url });
             using var service = new MulticastScanService(
                 configuration,
                 new TestHostApplicationLifetime(),
