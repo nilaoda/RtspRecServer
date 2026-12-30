@@ -206,6 +206,13 @@ export const extendLiveTasks = (taskIds: number[], minutes: number) =>
     body: JSON.stringify({ taskIds, minutes }),
   })
 
+export const updateTasksEndTime = (taskIds: number[], endTime: string) =>
+  fetchJson<BulkTaskResult>('/api/tasks/bulk-end-time', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ taskIds, endTime }),
+  })
+
 export const updateTaskEndTime = (id: number, payload: UpdateTaskEndTimePayload) =>
   fetchJson<RecordingTaskDto>(`/api/tasks/${id}/end-time`, {
     method: 'PUT',

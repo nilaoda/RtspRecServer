@@ -2503,6 +2503,63 @@ public class RecordingManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task UpdateTasksEndTime_UpdatesEligibleTasksAndSkipsOthers()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var pendingLive = AddTask(true, now.AddHours(1), now.AddHours(2));
+        var pendingPlayback = AddTask(false, now.AddHours(1), now.AddHours(2));
+        var recordingLive = AddTask(true, now.AddMinutes(-10), now.AddMinutes(20), RecordingStatus.Recording);
+        var completed = AddTask(true, now.AddHours(-2), now.AddHours(-1), RecordingStatus.Completed);
+        var newEnd = now.AddHours(3);
+
+        var result = await _manager.UpdateTasksEndTimeAsync(
+            [pendingLive.Id, pendingPlayback.Id, recordingLive.Id, pendingLive.Id, completed.Id, 9999],
+            newEnd,
+            CancellationToken.None);
+
+        Assert.Equal([pendingLive.Id, pendingPlayback.Id, recordingLive.Id], result.SucceededIds);
+        Assert.Equal([completed.Id, 9999], result.FailedIds);
+        Assert.Equal(3, result.Succeeded);
+        Assert.Equal(2, result.Failed);
+        Assert.Equal(newEnd, _store.GetById(pendingLive.Id)!.EndTime);
+        Assert.Equal(newEnd, _store.GetById(pendingPlayback.Id)!.EndTime);
+        Assert.Equal(newEnd, _store.GetById(recordingLive.Id)!.EndTime);
+        Assert.Equal(completed.EndTime, _store.GetById(completed.Id)!.EndTime);
+        Assert.Equal(3, _notifier.Tasks.Count);
+    }
+
+    [Fact]
+    public async Task UpdateTasksEndTime_KeepsExistingRestrictionsPerTask()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var pending = AddTask(true, now.AddHours(1), now.AddHours(2));
+        var recordingHls = _store.Add(new RecordingTask
+        {
+            ChannelId = 1,
+            ChannelName = "HLS",
+            Url = "http://host/live.m3u8?starttime=old&endtime=old",
+            TaskName = "hls-playback",
+            DisplayName = "hls-playback",
+            IsLive = false,
+            IsHls = true,
+            StartTime = now.AddMinutes(-10),
+            EndTime = now.AddMinutes(20),
+            Status = RecordingStatus.Recording
+        });
+        var newEnd = now.AddHours(3);
+
+        var result = await _manager.UpdateTasksEndTimeAsync(
+            [pending.Id, recordingHls.Id],
+            newEnd,
+            CancellationToken.None);
+
+        Assert.Equal([pending.Id], result.SucceededIds);
+        Assert.Equal([recordingHls.Id], result.FailedIds);
+        Assert.Equal(newEnd, _store.GetById(pending.Id)!.EndTime);
+        Assert.Equal(recordingHls.EndTime, _store.GetById(recordingHls.Id)!.EndTime);
+    }
+
+    [Fact]
     public async Task ExtendLiveTasks_UsesEachCurrentEndTimeAndSkipsPendingTasks()
     {
         var directory = Directory.CreateTempSubdirectory("rtsp-bulk-extend-");

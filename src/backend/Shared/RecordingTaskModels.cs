@@ -137,6 +137,12 @@ public sealed record RecordingTaskBulkExtendRequest
     public int Minutes { get; init; }
 }
 
+public sealed record RecordingTaskBulkEndTimeRequest
+{
+    public long[] TaskIds { get; init; } = [];
+    public DateTimeOffset EndTime { get; init; }
+}
+
 public sealed record RecordingTaskBulkResult
 {
     public int Succeeded { get; init; }

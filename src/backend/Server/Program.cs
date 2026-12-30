@@ -730,6 +730,20 @@ try
         }
     });
 
+    app.MapPost("/api/tasks/bulk-end-time", async (
+        RecordingManager manager, RecordingTaskBulkEndTimeRequest request, CancellationToken cancellationToken) =>
+    {
+        try
+        {
+            var result = await manager.UpdateTasksEndTimeAsync(request.TaskIds ?? [], request.EndTime, cancellationToken);
+            return Results.Ok(result);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Results.BadRequest(ApiResponse.Create(ex.Message));
+        }
+    });
+
     app.MapPost("/api/tasks/bulk-delete", (
         RecordingManager manager,
         AutoRecService autoRecService,

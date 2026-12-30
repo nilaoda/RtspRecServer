@@ -1068,6 +1068,48 @@ public sealed partial class RecordingManager
         };
     }
 
+    public async Task<RecordingTaskBulkResult> UpdateTasksEndTimeAsync(
+        IReadOnlyCollection<long> taskIds,
+        DateTimeOffset endTime,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var updates = new List<(RecordingTask Task, RecordingSession? Session)>();
+        var succeededIds = new List<long>();
+        var failedIds = new List<long>();
+        // 在推送通知之前应用整批修改，避免其他任务在等待通知时达到旧的结束时间。
+        lock (_taskTransitionLock)
+        {
+            foreach (var id in taskIds.Where(id => id > 0).Distinct())
+            {
+                try
+                {
+                    var (task, session) = ChangeTaskEndTime(id, _ => endTime, recordingOnly: false);
+                    if (task is not null)
+                    {
+                        updates.Add((task, session));
+                        succeededIds.Add(id);
+                        continue;
+                    }
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or ArgumentOutOfRangeException)
+                {
+                    // 某条任务可能已结束、已开始或不允许延长，其他任务仍可修改。
+                }
+                failedIds.Add(id);
+            }
+        }
+
+        await Task.WhenAll(updates.Select(update => PublishTaskEditAsync(update.Task, update.Session, CancellationToken.None)));
+        return new RecordingTaskBulkResult
+        {
+            Succeeded = succeededIds.Count,
+            Failed = failedIds.Count,
+            SucceededIds = succeededIds.ToArray(),
+            FailedIds = failedIds.ToArray()
+        };
+    }
+
     // 调用方持有 _taskTransitionLock。
     private (RecordingTask? Task, RecordingSession? Session) ChangeTaskEndTime(
         long id,

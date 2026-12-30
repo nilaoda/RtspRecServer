@@ -50,6 +50,7 @@ namespace RtspRecServer.Shared;
 [JsonSerializable(typeof(RecordingTaskTimeUpdateRequest))]
 [JsonSerializable(typeof(RecordingTaskBulkRequest))]
 [JsonSerializable(typeof(RecordingTaskBulkExtendRequest))]
+[JsonSerializable(typeof(RecordingTaskBulkEndTimeRequest))]
 [JsonSerializable(typeof(RecordingTaskBulkResult))]
 [JsonSerializable(typeof(DiskStatus))]
 [JsonSerializable(typeof(RecordingFileInfo))]

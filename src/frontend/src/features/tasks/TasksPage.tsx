@@ -5,9 +5,9 @@ import { toast } from 'sonner'
 
 import { useAppContext } from '../../app/context'
 import { useNow, useNowGetter } from '../shared/now-context'
-import { extendLiveTasks, getTaskLog, retryTask } from '../../services/api'
+import { extendLiveTasks, getTaskLog, retryTask, updateTasksEndTime } from '../../services/api'
 import type { RecordingTaskDto, RecordingTaskRuntimeSnapshot } from '../../types'
-import { formatDateTime, formatDuration } from '../shared/format'
+import { formatDateTime, formatDuration, toLocalIsoString } from '../shared/format'
 import {
   activeRetriesByRoot, getRecordedDurationMs, getRecordingBitrateKbps, isAutoRetry, normalizeStatus, pendingLabel, retryRootId,
   type RecordingStatusKey,
@@ -30,7 +30,7 @@ import {
   updateTaskEditorSession,
   type TaskEditorSession,
 } from './task-edit-policy'
-import { getTaskFormInitialValues, type TaskFormInitialValues } from './task-form-values'
+import { compareTaskTimes, getTaskFormInitialValues, type TaskFormInitialValues } from './task-form-values'
 import { canLocateRecording, canUseRecording } from './task-actions.ts'
 import { historyQuery, matchesActiveTask, rangeLabels, sourceLabels, statusLabel, tabStatuses, taskFilterChips, taskFilters } from './task-filters'
 import { formatBitrateKbps, formatPlannedDuration, formatTaskBytes, taskTimeDisplay } from './task-display'
@@ -512,6 +512,13 @@ const TasksPage = () => {
   const [selectedTaskIds, setSelectedTaskIds] = useState<Set<number>>(() => new Set())
   const [bulkStopConfirmOpen, setBulkStopConfirmOpen] = useState(false)
   const [bulkDeleteConfirmOpen, setBulkDeleteConfirmOpen] = useState(false)
+  const [bulkEndTimeEditor, setBulkEndTimeEditor] = useState<{
+    taskIds: number[]
+    skippedCount: number
+    endTime: Date | undefined
+    saving: boolean
+    error?: string
+  } | null>(null)
   const [extending, setExtending] = useState(false)
 
   const taskCounts = { active: tasks.length, completed: historyTotal }
@@ -596,6 +603,17 @@ const TasksPage = () => {
       : selectedTasks.filter((task) => normalizeStatus(task.status) !== 'Recording').map((task) => task.id),
     [isHistory, selectedTaskIds, selectedTasks],
   )
+  const selectedEndEditableTasks = useMemo(
+    () => selectedTasks.filter((task) =>
+      canEditTaskEndTime(normalizeStatus(task.status), task.isHls, task.isLive)),
+    [selectedTasks],
+  )
+  const bulkEndTimeTasks = useMemo(
+    () => bulkEndTimeEditor
+      ? tasks.filter((task) => bulkEndTimeEditor.taskIds.includes(task.id))
+      : [],
+    [bulkEndTimeEditor, tasks],
+  )
   const pageTaskIds = useMemo(() => pagedTasks.map((task) => task.id), [pagedTasks])
   const allPageSelected = pageTaskIds.length > 0 && pageTaskIds.every((id) => selectedTaskIds.has(id))
   const somePageSelected = pageTaskIds.some((id) => selectedTaskIds.has(id)) && !allPageSelected
@@ -633,6 +651,7 @@ const TasksPage = () => {
     clearSelection()
     setBulkStopConfirmOpen(false)
     setBulkDeleteConfirmOpen(false)
+    setBulkEndTimeEditor(null)
   }, [clearSelection, linkedTaskId, activeTab, showTimeline, filters.query, filters.status, filters.source, filters.range, filters.start, filters.end])
 
   useEffect(() => {
@@ -851,6 +870,82 @@ const TasksPage = () => {
       // 请求层统一显示错误。
     } finally {
       setExtending(false)
+    }
+  }
+
+  const openBulkEndTimeEditor = useCallback(() => {
+    if (selectedEndEditableTasks.length === 0) return
+    const latestEnd = selectedEndEditableTasks.reduce((latest, task) => {
+      const value = parseTaskTime(task.endTime)
+      return Number.isFinite(value) ? Math.max(latest, value) : latest
+    }, 0)
+    const fallback = getNow().getTime() + 60 * 60 * 1000
+    setTaskEditor(null)
+    setBulkEndTimeEditor({
+      taskIds: selectedEndEditableTasks.map((task) => task.id),
+      skippedCount: selectedTasks.length - selectedEndEditableTasks.length,
+      endTime: new Date(latestEnd > 0 ? latestEnd : fallback),
+      saving: false,
+    })
+  }, [getNow, selectedEndEditableTasks, selectedTasks.length])
+
+  const updateBulkEndTimeDraft = (patch: Partial<Pick<NonNullable<typeof bulkEndTimeEditor>, 'endTime'>>) => {
+    setBulkEndTimeEditor((current) => current ? { ...current, ...patch, error: undefined } : current)
+  }
+
+  const addBulkEndTimeMinutes = (minutes: number) => {
+    const now = getNow()
+    setBulkEndTimeEditor((current) => {
+      if (!current) return current
+      const base = current.endTime && current.endTime.getTime() > now.getTime() ? current.endTime : now
+      return { ...current, endTime: new Date(base.getTime() + minutes * 60 * 1000), error: undefined }
+    })
+  }
+
+  const onSaveBulkEndTime = async () => {
+    const editor = bulkEndTimeEditor
+    if (!editor || editor.saving) return
+    if (!editor.endTime) {
+      setBulkEndTimeEditor((current) => current ? { ...current, error: '请选择结束时间' } : current)
+      return
+    }
+    const endTime = toLocalIsoString(editor.endTime)
+    const currentTasks = tasks.filter((task) => editor.taskIds.includes(task.id))
+    const nowIso = toLocalIsoString(getNow())
+    const validCount = currentTasks.filter((task) => {
+      if (compareTaskTimes(endTime, task.startTime) <= 0) return false
+      if (requiresFutureTaskEnd(task) && compareTaskTimes(endTime, nowIso) <= 0) return false
+      if (normalizeStatus(task.status) === 'Recording' && !task.isLive && !task.isHls &&
+          task.canExtendRtspPlayback === false && compareTaskTimes(endTime, task.endTime) > 0) return false
+      return true
+    }).length
+    if (validCount === 0) {
+      setBulkEndTimeEditor((current) => current ? {
+        ...current,
+        error: '结束时间必须晚于任务开始时间及当前时间，并符合录制中的修改限制',
+      } : current)
+      return
+    }
+    setBulkEndTimeEditor((current) => current ? { ...current, saving: true, error: undefined } : current)
+    try {
+      const result = await updateTasksEndTime(editor.taskIds, endTime)
+      await reloadTasks()
+      if (result.failed === 0) {
+        toast.success(`已修改 ${result.succeeded} 个任务的结束时间`)
+        setBulkEndTimeEditor(null)
+      } else if (result.succeeded === 0) {
+        setBulkEndTimeEditor((current) => current ? {
+          ...current,
+          saving: false,
+          error: '所选任务均无法修改结束时间，可能已结束或状态已变化',
+        } : current)
+        toast.error('批量修改结束时间失败')
+      } else {
+        toast.warning(`已修改 ${result.succeeded} 个任务，${result.failed} 个任务无法修改`)
+        setBulkEndTimeEditor(null)
+      }
+    } catch {
+      setBulkEndTimeEditor((current) => current ? { ...current, saving: false, error: '保存失败，请重试' } : current)
     }
   }
 
@@ -1243,6 +1338,19 @@ const TasksPage = () => {
                     </div>
                     {selectedCount > 0 && (
                       <div className="ml-auto flex min-w-0 items-center gap-1.5 overflow-x-auto scrollbar-hide">
+                        {selectedEndEditableTasks.length > 0 && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="h-8 shrink-0"
+                            onClick={openBulkEndTimeEditor}
+                            title="批量修改所选任务的结束时间"
+                          >
+                            <CalendarClock className="h-3.5 w-3.5" />
+                            修改结束时间
+                          </Button>
+                        )}
                         {selectedLiveRecordingIds.length > 0 && (
                           <DropdownMenu>
                             <DropdownMenuTrigger asChild>
@@ -1798,6 +1906,65 @@ const TasksPage = () => {
           }
         }}
       />
+
+      <Dialog open={bulkEndTimeEditor !== null} onOpenChange={(open) => { if (!open && !bulkEndTimeEditor?.saving) setBulkEndTimeEditor(null) }}>
+        <DialogContent className="max-h-[90dvh] max-w-[calc(100vw-2rem)] overflow-y-auto sm:max-w-[440px]">
+          <DialogHeader>
+            <DialogTitle>批量修改结束时间</DialogTitle>
+            <DialogDescription>
+              将统一修改 {bulkEndTimeEditor?.taskIds.length ?? 0} 个等待中或录制中的任务结束时间；不满足规则的任务会被跳过。
+              {bulkEndTimeEditor && bulkEndTimeEditor.skippedCount > 0
+                ? ` 另有 ${bulkEndTimeEditor.skippedCount} 条已结束或不支持修改的任务不会修改。`
+                : ''}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
+              <span>已选任务：<span className="font-medium text-foreground">{bulkEndTimeEditor?.taskIds.length ?? 0}</span> 条</span>
+              {bulkEndTimeTasks.length > 0 && (
+                <span>
+                  等待中 {bulkEndTimeTasks.filter((task) => normalizeStatus(task.status) === 'Pending').length} 条
+                  {' · '}
+                  录制中 {bulkEndTimeTasks.filter((task) => normalizeStatus(task.status) === 'Recording').length} 条
+                </span>
+              )}
+            </div>
+            <div className="space-y-2">
+              <div className="text-xs text-muted-foreground">快捷延长</div>
+              <div className="flex flex-wrap gap-2">
+                {[5, 10, 30, 60].map((minutes) => (
+                  <Button
+                    key={minutes}
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={bulkEndTimeEditor?.saving}
+                    onClick={() => addBulkEndTimeMinutes(minutes)}
+                  >
+                    +{minutes < 60 ? `${minutes} 分钟` : `${minutes / 60} 小时`}
+                  </Button>
+                ))}
+              </div>
+            </div>
+            <div className="space-y-1">
+              <div className="text-sm font-medium">新的结束时间</div>
+              <DateTimePicker
+                date={bulkEndTimeEditor?.endTime}
+                setDate={(endTime) => updateBulkEndTimeDraft({ endTime })}
+              />
+            </div>
+            {bulkEndTimeEditor?.error && <p role="alert" className="text-sm text-destructive">{bulkEndTimeEditor.error}</p>}
+            <DialogFooter className="gap-2 sm:gap-0">
+              <Button type="button" variant="outline" onClick={() => setBulkEndTimeEditor(null)} disabled={bulkEndTimeEditor?.saving}>
+                取消
+              </Button>
+              <Button type="button" onClick={() => void onSaveBulkEndTime()} disabled={bulkEndTimeEditor?.saving}>
+                {bulkEndTimeEditor?.saving ? '保存中…' : `修改 ${bulkEndTimeEditor?.taskIds.length ?? 0} 条任务`}
+              </Button>
+            </DialogFooter>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={endEditor !== null} onOpenChange={(open) => !open && closeTaskEditor(endEditor)}>
         <DialogContent className="max-h-[90dvh] max-w-[calc(100vw-2rem)] overflow-y-auto sm:max-w-[420px]">
