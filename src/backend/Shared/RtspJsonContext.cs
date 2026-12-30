@@ -9,6 +9,8 @@ namespace RtspRecServer.Shared;
 [JsonSerializable(typeof(AppConfig))]
 [JsonSerializable(typeof(AppConfigView))]
 [JsonSerializable(typeof(EpgConfig))]
+[JsonSerializable(typeof(HttpsConfig))]
+[JsonSerializable(typeof(HttpsConfigUpdate))]
 [JsonSerializable(typeof(AppConfigUpdateRequest))]
 [JsonSerializable(typeof(ChannelConfig))]
 [JsonSerializable(typeof(ChannelImportItem))]

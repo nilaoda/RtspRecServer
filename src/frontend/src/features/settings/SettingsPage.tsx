@@ -39,6 +39,7 @@ import {
 const restartLabels: Record<string, string> = {
   port: '端口',
   host: '监听地址',
+  https: 'HTTPS 访问',
 }
 
 const settingsSchema = z
@@ -49,6 +50,8 @@ const settingsSchema = z
     zteTimeOffsetHours: z.coerce.number().int('必须是整数').min(-14, '范围 -14 到 +14').max(14, '范围 -14 到 +14'),
     port: z.coerce.number().int('必须是整数').min(1, '端口范围 1-65535').max(65535, '端口范围 1-65535'),
     host: z.string().min(1, '监听地址不能为空'),
+    httpsEnabled: z.boolean(),
+    httpsPort: z.coerce.number().int('必须是整数').min(1, '端口范围 1-65535').max(65535, '端口范围 1-65535'),
     recordPath: z.string().min(1, '录制目录不能为空'),
     useAuth: z.boolean(),
     username: z.string(),
@@ -81,6 +84,9 @@ const settingsSchema = z
   .superRefine((values, ctx) => {
     if (values.useAuth && !values.username.trim()) {
       ctx.addIssue({ code: 'custom', path: ['username'], message: '启用认证时用户名不能为空' })
+    }
+    if (values.httpsEnabled && values.httpsPort === values.port) {
+      ctx.addIssue({ code: 'custom', path: ['httpsPort'], message: 'HTTPS 端口不能与监听端口相同' })
     }
   })
 
@@ -124,6 +130,8 @@ function getSettingsValues(appConfig: AppConfig): SettingsFormValues {
     zteTimeOffsetHours: appConfig.zteTimeOffsetHours,
     port: appConfig.port,
     host: appConfig.host.join(', '),
+    httpsEnabled: appConfig.https.enabled,
+    httpsPort: appConfig.https.port,
     recordPath: appConfig.recordPath,
     useAuth: appConfig.useAuth,
     username: appConfig.username,
@@ -176,6 +184,10 @@ const SettingsForm = ({ appConfig }: { appConfig: AppConfig }) => {
         zteTimeOffsetHours: values.zteTimeOffsetHours,
         port: values.port,
         host: hosts,
+        https: {
+          enabled: values.httpsEnabled,
+          port: values.httpsPort,
+        },
         recordPath: values.recordPath.trim(),
         useAuth: values.useAuth,
         username: values.username.trim(),
@@ -353,6 +365,54 @@ const SettingsForm = ({ appConfig }: { appConfig: AppConfig }) => {
                   平台偏移只影响回放 URL 的时间参数，不影响直播任务、任务调度时间或录像文件名。
                 </p>
               </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>HTTPS 访问</CardTitle>
+              <CardDescription>
+                开启后服务端自动生成自签证书并在 HTTPS 端口提供访问，用于浏览器安全上下文（如 WebGPU 与 AVS2 多线程）。修改后需要重启服务。
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <FormField
+                control={form.control}
+                name="httpsEnabled"
+                render={({ field }) => (
+                  <FormItem className="flex flex-row items-center justify-between gap-4 rounded-lg border p-3">
+                    <div className="space-y-0.5">
+                      <FormLabel className="flex items-center gap-1.5">
+                        启用 HTTPS
+                        <RestartBadge />
+                      </FormLabel>
+                      <FormDescription>
+                        首次访问 https://服务器地址:HTTPS端口 会提示证书不受信任，手动选择继续访问，或安装公钥证书 https-cert.cer 即可；证书默认保存在程序目录，目录不可写时自动改存用户数据目录或系统临时目录，具体路径见启动日志；原 HTTP 端口继续保留。
+                      </FormDescription>
+                    </div>
+                    <FormControl>
+                      <Switch checked={field.value} onCheckedChange={field.onChange} />
+                    </FormControl>
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name="httpsPort"
+                render={({ field }) => (
+                  <FormItem className="max-w-md">
+                    <FormLabel className="flex items-center gap-1.5">
+                      HTTPS 端口
+                      <RestartBadge />
+                    </FormLabel>
+                    <FormControl>
+                      <Input type="number" min={1} max={65535} {...field} />
+                    </FormControl>
+                    <FormDescription>HTTPS 监听端口，默认 8443，不能与普通监听端口相同。</FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
             </CardContent>
           </Card>
 

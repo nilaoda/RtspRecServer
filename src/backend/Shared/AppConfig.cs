@@ -13,6 +13,7 @@ public sealed record AppConfig
     public int Port { get; init; } = 8080;
     public string RecordPath { get; init; } = "./records";
     public string[] Host { get; init; } = ["0.0.0.0"];
+    public HttpsConfig Https { get; init; } = new();
     public bool UseAuth { get; init; }
     public string Username { get; init; } = "admin";
     public string Password { get; init; } = "admin";
@@ -50,6 +51,18 @@ public sealed record EpgConfigUpdate
     public int? CacheDurationHours { get; init; }
 }
 
+public sealed record HttpsConfig
+{
+    public bool Enabled { get; init; }
+    public int Port { get; init; } = 8443;
+}
+
+public sealed record HttpsConfigUpdate
+{
+    public bool? Enabled { get; init; }
+    public int? Port { get; init; }
+}
+
 /// <summary>全量配置更新请求；字段为 null 表示保持原值（密码为空表示不修改）。</summary>
 public sealed record AppConfigUpdateRequest
 {
@@ -60,6 +73,7 @@ public sealed record AppConfigUpdateRequest
     public int? Port { get; init; }
     public string? RecordPath { get; init; }
     public string[]? Host { get; init; }
+    public HttpsConfigUpdate? Https { get; init; }
     public bool? UseAuth { get; init; }
     public string? Username { get; init; }
     public string? Password { get; init; }
@@ -85,6 +99,7 @@ public sealed record AppConfigView
     public int Port { get; init; }
     public string RecordPath { get; init; } = string.Empty;
     public string[] Host { get; init; } = [];
+    public HttpsConfig Https { get; init; } = new();
     public bool UseAuth { get; init; }
     public string Username { get; init; } = string.Empty;
     public bool HasPassword { get; init; }

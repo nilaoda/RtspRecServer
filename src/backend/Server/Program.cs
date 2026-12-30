@@ -46,8 +46,9 @@ try
 {
     Log.Information("应用程序启动中...");
     
-    var builder = WebApplication.CreateBuilder(args);
-    var serverUrls = ApplyServerUrls(builder, bootConfig);
+    var startupOptions = StartupOptions.Parse(args);
+    var builder = WebApplication.CreateBuilder(startupOptions.RemainingArgs);
+    var serverUrls = ApplyServerUrls(builder, bootConfig, startupOptions);
 
     builder.Services.ConfigureHttpJsonOptions(options =>
     {
@@ -1280,11 +1281,35 @@ static AppConfig LoadAppConfig()
     }
 }
 
-static string[] ApplyServerUrls(WebApplicationBuilder builder, AppConfig config)
+static string[] ApplyServerUrls(WebApplicationBuilder builder, AppConfig config, StartupOptions startupOptions)
 {
     var port = config.Port <= 0 ? 8080 : config.Port;
     var hosts = config.Host is { Length: > 0 } ? config.Host : ["0.0.0.0"];
-    var plan = ListenAddressResolver.Resolve(port, hosts);
+    var httpsConfig = config.Https ?? new HttpsConfig();
+    var httpsEnabled = startupOptions.HttpsEnabled ?? httpsConfig.Enabled;
+    var httpsPort = startupOptions.HttpsPort ?? (httpsConfig.Port <= 0 ? 8443 : httpsConfig.Port);
+    var plan = httpsEnabled
+        ? ListenAddressResolver.Resolve(port, hosts, httpsPort)
+        : ListenAddressResolver.Resolve(port, hosts);
+    if (httpsEnabled)
+    {
+        var certificate = HttpsCertificateService.EnsureCertificate(AppContext.BaseDirectory, hosts);
+        builder.WebHost.ConfigureKestrel(kestrel =>
+            kestrel.ConfigureHttpsDefaults(https => https.ServerCertificate = certificate.Certificate));
+        var certificateDirectory = Path.GetDirectoryName(certificate.CertificatePath);
+        if (!string.IsNullOrEmpty(certificateDirectory) &&
+            !string.Equals(
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath(certificateDirectory)),
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath(AppContext.BaseDirectory)),
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+        {
+            Log.Warning("程序目录不可写，HTTPS 证书已改存到: {Directory}", certificateDirectory);
+        }
+        Log.Information("HTTPS 已启用，证书: {CertificatePath}（{State}），公钥证书: {PublicCertificatePath}，SHA-256: {Fingerprint}",
+            certificate.CertificatePath, certificate.Generated ? "新生成" : "已加载",
+            certificate.PublicCertificatePath, certificate.Fingerprint);
+        Log.Information("自签证书首次访问会提示不受信任，请在浏览器手动继续访问或信任公钥证书。");
+    }
     foreach (var hint in plan.Hints)
     {
         Log.Information("监听地址: {Hint}", hint);

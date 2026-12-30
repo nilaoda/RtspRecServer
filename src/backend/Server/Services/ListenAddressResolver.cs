@@ -56,9 +56,21 @@ internal static class ListenAddressResolver
         return [.. result];
     }
 
-    /// <summary>按端口构建 Kestrel 监听 URL，并做通配地址合并。</summary>
-    public static ListenPlan Resolve(int port, IEnumerable<string?> hosts)
+    /// <summary>按端口构建 Kestrel 监听 URL，并做通配地址合并；指定 HTTPS 端口时同时生成 HTTPS 地址。</summary>
+    public static ListenPlan Resolve(int port, IEnumerable<string?> hosts, int? httpsPort = null)
     {
+        if (httpsPort is { } httpsPortValue)
+        {
+            if (httpsPortValue is < 1 or > 65535)
+            {
+                throw new InvalidOperationException("HTTPS 端口必须在 1-65535 之间");
+            }
+            if (httpsPortValue == port)
+            {
+                throw new InvalidOperationException("HTTPS 端口不能与监听端口相同");
+            }
+        }
+
         var normalized = NormalizeHosts(hosts);
         var hasIpv6Any = normalized.Contains(Ipv6Any, StringComparer.Ordinal);
         var hasIpv4Any = normalized.Contains(Ipv4Any, StringComparer.Ordinal);
@@ -87,6 +99,10 @@ internal static class ListenAddressResolver
 
             effective.Add(host);
             urls.Add(isIpv6 ? $"http://[{host}]:{port}" : $"http://{host}:{port}");
+            if (httpsPort is { } httpsUrlPort)
+            {
+                urls.Add(isIpv6 ? $"https://[{host}]:{httpsUrlPort}" : $"https://{host}:{httpsUrlPort}");
+            }
         }
 
         return new ListenPlan([.. urls], [.. effective], [.. hints]);

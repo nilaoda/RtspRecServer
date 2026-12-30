@@ -175,6 +175,24 @@ public sealed class ConfigurationService
                 throw new InvalidOperationException("监听地址不能为空");
             }
 
+            var https = current.Https ?? new HttpsConfig();
+            if (request.Https is { } httpsUpdate)
+            {
+                https = new HttpsConfig
+                {
+                    Enabled = httpsUpdate.Enabled ?? https.Enabled,
+                    Port = httpsUpdate.Port ?? https.Port
+                };
+            }
+            if (https.Port is < 1 or > 65535)
+            {
+                throw new InvalidOperationException("HTTPS 端口必须在 1-65535 之间");
+            }
+            if (https.Enabled && https.Port == port)
+            {
+                throw new InvalidOperationException("HTTPS 端口不能与监听端口相同");
+            }
+
             var username = request.Username is null ? current.Username : request.Username.Trim();
             if (string.IsNullOrWhiteSpace(username))
             {
@@ -267,6 +285,7 @@ public sealed class ConfigurationService
                 Port = port,
                 RecordPath = recordPath,
                 Host = host,
+                Https = https,
                 UseAuth = request.UseAuth ?? current.UseAuth,
                 Username = username,
                 Password = password,
@@ -310,6 +329,7 @@ public sealed class ConfigurationService
             Port = config.Port,
             RecordPath = config.RecordPath,
             Host = config.Host,
+            Https = config.Https ?? new HttpsConfig(),
             UseAuth = config.UseAuth,
             Username = config.Username,
             HasPassword = !string.IsNullOrEmpty(config.Password),
@@ -330,7 +350,7 @@ public sealed class ConfigurationService
 
     private string[] GetRestartRequiredFields(AppConfig config)
     {
-        var fields = new List<string>(2);
+        var fields = new List<string>(3);
         if (config.Port != _bootConfig.Port)
         {
             fields.Add("port");
@@ -338,6 +358,12 @@ public sealed class ConfigurationService
         if (!HostsEqual(config.Host, _bootConfig.Host))
         {
             fields.Add("host");
+        }
+        var https = config.Https ?? new HttpsConfig();
+        var bootHttps = _bootConfig.Https ?? new HttpsConfig();
+        if (https.Enabled != bootHttps.Enabled || https.Port != bootHttps.Port)
+        {
+            fields.Add("https");
         }
         return fields.ToArray();
     }

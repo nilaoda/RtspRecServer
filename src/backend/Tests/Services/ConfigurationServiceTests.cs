@@ -539,6 +539,49 @@ public class ConfigurationServiceTests
         }
     }
 
+    [Fact]
+    public void UpdateAppConfig_HandlesHttpsSettingsAndRestartRequirement()
+    {
+        var directory = CreateTempDirectory();
+        try
+        {
+            var service = new ConfigurationService(directory);
+            var view = service.GetAppConfigView();
+            Assert.False(view.Https.Enabled);
+            Assert.Equal(8443, view.Https.Port);
+
+            Assert.Throws<InvalidOperationException>(() =>
+                service.UpdateAppConfig(new AppConfigUpdateRequest
+                {
+                    Https = new HttpsConfigUpdate { Enabled = true, Port = 8080 }
+                }));
+            Assert.Throws<InvalidOperationException>(() =>
+                service.UpdateAppConfig(new AppConfigUpdateRequest
+                {
+                    Https = new HttpsConfigUpdate { Port = 0 }
+                }));
+
+            service.UpdateAppConfig(new AppConfigUpdateRequest
+            {
+                Https = new HttpsConfigUpdate { Enabled = true, Port = 9443 }
+            });
+            view = service.GetAppConfigView();
+            Assert.True(view.Https.Enabled);
+            Assert.Equal(9443, view.Https.Port);
+            Assert.Equal(["https"], view.RestartRequiredFields);
+
+            service.UpdateAppConfig(new AppConfigUpdateRequest
+            {
+                Https = new HttpsConfigUpdate { Enabled = false, Port = 8443 }
+            });
+            Assert.Empty(service.GetAppConfigView().RestartRequiredFields);
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(70000)]

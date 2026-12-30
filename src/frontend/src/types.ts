@@ -7,6 +7,11 @@ export type EpgConfig = {
   cacheDurationHours: number
 }
 
+export type HttpsConfig = {
+  enabled: boolean
+  port: number
+}
+
 export type AppConfig = {
   siteName: string
   timeZone: string
@@ -15,6 +20,7 @@ export type AppConfig = {
   port: number
   recordPath: string
   host: string[]
+  https: HttpsConfig
   useAuth: boolean
   username: string
   hasPassword: boolean

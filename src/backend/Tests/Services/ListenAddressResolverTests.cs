@@ -25,6 +25,21 @@ public class ListenAddressResolverTests
     }
 
     [Fact]
+    public void Resolve_WithHttpsPort_AddsHttpsUrls()
+    {
+        var plan = ListenAddressResolver.Resolve(8080, ["0.0.0.0", "::1"], 8443);
+
+        Assert.Equal(["http://0.0.0.0:8080", "https://0.0.0.0:8443", "http://[::1]:8080", "https://[::1]:8443"], plan.Urls);
+        Assert.Equal(["0.0.0.0", "::1"], plan.Hosts);
+    }
+
+    [Fact]
+    public void Resolve_HttpsPortConflictsWithHttpPort_Throws()
+    {
+        Assert.Throws<InvalidOperationException>(() => ListenAddressResolver.Resolve(8080, ["0.0.0.0"], 8080));
+    }
+
+    [Fact]
     public void Resolve_Ipv6Any_CoversIpv4Addresses()
     {
         // :: 双栈监听已覆盖所有 IPv4 目标，IPv4 条目应合并掉，避免同端口重复绑定

@@ -408,6 +408,10 @@ export type UpdateConfigPayload = {
   port?: number
   recordPath?: string
   host?: string[]
+  https?: {
+    enabled?: boolean
+    port?: number
+  }
   useAuth?: boolean
   username?: string
   password?: string | null
