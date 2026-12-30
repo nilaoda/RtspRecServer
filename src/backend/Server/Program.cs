@@ -247,6 +247,12 @@ try
         OnPrepareResponse = ctx =>
         {
             var headers = ctx.Context.Response.Headers;
+            // HTTPS 可能由反向代理终止。页面和解码 Worker 都需要隔离策略才能使用共享内存。
+            if (ctx.File.Name == "index.html" || ctx.Context.Request.Path.StartsWithSegments("/decoder-wasm"))
+            {
+                headers["Cross-Origin-Opener-Policy"] = "same-origin";
+                headers["Cross-Origin-Embedder-Policy"] = "credentialless";
+            }
             headers.CacheControl = ctx.Context.Request.Path.StartsWithSegments("/assets")
                 ? "public, max-age=31536000, immutable"
                 : "no-cache";

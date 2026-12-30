@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import mpegts from 'mpegts.js'
-import { AlertTriangle, Loader2, Maximize2, Minimize2, Pause, Play, RefreshCw, Volume2, VolumeX } from 'lucide-react'
+import { AlertTriangle, Loader2, Maximize2, Minimize2, Pause, Play, RefreshCw, Settings2, Volume2, VolumeX } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { Popover, PopoverTrigger } from '@/components/ui/popover'
+import WasmSettingsPanel from './WasmSettingsPanel'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import type { ChannelConfig, ChannelProbeResult } from '../../types'
@@ -15,8 +17,14 @@ import { useNow } from '../shared/now-context'
 import { getRecordingDuration } from '../../services/api'
 import { channelPlaybackPath, getPlayerCodecMeta, type RecordingPlaybackInfo, type RuntimeMediaInfo } from './lib.ts'
 import { alignRecordingOffset, createRecordingRangeLoader, recordingOffsetForTime } from './recording-loader.ts'
+import {
+  codecLabel, loadDecoder, needsSoftwareVideo, recordingSource, supportsDolby,
+  readWasmSettings, saveWasmSettings, seekWasmRecording, supportsAvs2Threads,
+  type WasmSettings, type WasmPlayer,
+} from './decoder.ts'
 
 type MpegtsPlayer = ReturnType<typeof mpegts.createPlayer>
+type MpegtsLoader = NonNullable<Parameters<typeof mpegts.createPlayer>[1]>['customLoader']
 type PlaybackStatus = 'idle' | 'loading' | 'playing' | 'error'
 
 type FullscreenDocument = Document & {
@@ -42,30 +50,6 @@ type ChannelPlayerProps = {
   onStart?: () => void
   playPath?: string
   recording?: RecordingPlaybackInfo | null
-}
-
-const hasHevcTracks = (probe?: ChannelProbeResult) =>
-  probe?.videoTracks?.some((track) => /hevc|h\.?265/i.test(track.label)) ?? false
-
-const hasAc3Tracks = (probe?: ChannelProbeResult) =>
-  probe?.audioTracks?.some((track) => /^(ac-3|e-?ac-3)/i.test(track.label.trim())) ?? false
-
-type MseCapability = {
-  isTypeSupported?: (mimeType: string) => boolean
-}
-
-const supportsAc3Mse = () => {
-  try {
-    const view = window as Window & {
-      ManagedMediaSource?: MseCapability
-      MediaSource?: MseCapability
-    }
-    return [view.MediaSource, view.ManagedMediaSource].some((source) =>
-      source?.isTypeSupported?.('audio/mp4; codecs="ac-3"') ||
-      source?.isTypeSupported?.('audio/mp4; codecs="ec-3"'))
-  } catch {
-    return false
-  }
 }
 
 const isAc3MseError = (detail: string, info: unknown) => {
@@ -145,6 +129,18 @@ export default function ChannelPlayer({
   recording = null,
 }: ChannelPlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null)
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const wasmRef = useRef<WasmPlayer | null>(null)
+  const seekGeneration = useRef(0)
+  const pauseAfterSeek = useRef(false)
+  const [wasmSettings, setWasmSettings] = useState(readWasmSettings)
+  const [renderInfo, setRenderInfo] = useState('')
+  const [avs2Threads, setAvs2Threads] = useState<number>()
+  const [settingsHost, setSettingsHost] = useState<HTMLElement | null>(null)
+  const resumeAfterSettings = useRef<{ seconds: number; offset: number; paused: boolean } | null>(null)
+  const [engine, setEngine] = useState('')
+  const [fallback, setFallback] = useState<'auto' | 'remux' | 'muted' | 'wasm'>('auto')
+  const [audioUnavailable, setAudioUnavailable] = useState(false)
   const stageRef = useRef<HTMLDivElement>(null)
   const seekPreviewRef = useRef<HTMLCanvasElement>(null)
   const overlayHideTimer = useRef<number | null>(null)
@@ -157,7 +153,6 @@ export default function ChannelPlayer({
   const [needsPlay, setNeedsPlay] = useState(false)
   const [mediaInfo, setMediaInfo] = useState<RuntimeMediaInfo>()
   const [isFullscreen, setIsFullscreen] = useState(false)
-  const [autoMuted, setAutoMuted] = useState(false)
   const [overlayVisible, setOverlayVisible] = useState(false)
   const [volume, setVolume] = useState(1)
   const [muted, setMuted] = useState(false)
@@ -172,9 +167,6 @@ export default function ChannelPlayer({
   const [isSeeking, setIsSeeking] = useState(false)
   const [seekPreviewVisible, setSeekPreviewVisible] = useState(false)
   const now = useNow().getTime()
-  // 检测档案可能在播放开始后才到达，只用于错误提示与能力预检，不因刷新档案重连播放器。
-  const probeRef = useRef(probe)
-  const audioUnavailable = !supportsAc3Mse() && (hasAc3Tracks(probe) || autoMuted)
   const recordingFileName = recording?.fileName ?? null
   const recordingFileSize = recording?.fileSizeBytes ?? 0
   const recordingPropDuration = recording?.durationSeconds
@@ -182,10 +174,6 @@ export default function ChannelPlayer({
     ? recordingPropDuration
     : fetchedRecordingDuration
   const isRecording = recording != null
-
-  useEffect(() => {
-    probeRef.current = probe
-  }, [probe])
 
   useEffect(() => {
     if (!recordingFileName || (recordingPropDuration != null && recordingPropDuration > 0)) {
@@ -212,14 +200,18 @@ export default function ChannelPlayer({
     }
     video.volume = volume
     video.muted = muted || volume <= 0.001 || audioUnavailable
-  }, [audioUnavailable, channel.id, muted, reloadKey, volume])
+    wasmRef.current?.setVolume(volume)
+    wasmRef.current?.setMuted(video.muted)
+  }, [audioUnavailable, channel.id, muted, reloadKey, volume, fallback])
 
   useEffect(() => {
     const video = videoRef.current
     if (!video) {
       return
     }
-    const syncPaused = () => setIsPaused(seekingRef.current ? false : video.paused || video.ended)
+    const syncPaused = () => {
+      if (!wasmRef.current) setIsPaused(!seekingRef.current && (video.paused || video.ended))
+    }
     syncPaused()
     video.addEventListener('play', syncPaused)
     video.addEventListener('playing', syncPaused)
@@ -231,7 +223,7 @@ export default function ChannelPlayer({
       video.removeEventListener('pause', syncPaused)
       video.removeEventListener('ended', syncPaused)
     }
-  }, [channel.id, reloadKey])
+  }, [channel.id, reloadKey, fallback])
 
   useEffect(() => {
     if (!isRecording) {
@@ -242,6 +234,7 @@ export default function ChannelPlayer({
       return
     }
     const syncTime = () => {
+      if (wasmRef.current) return
       const current = Number.isFinite(video.currentTime) ? video.currentTime : 0
       setRecordingTime(seekStartSeconds + current)
     }
@@ -254,7 +247,7 @@ export default function ChannelPlayer({
       video.removeEventListener('seeked', syncTime)
       video.removeEventListener('loadedmetadata', syncTime)
     }
-  }, [channel.id, isRecording, recordingStartOffset, reloadKey, seekStartSeconds])
+  }, [channel.id, isRecording, recordingStartOffset, reloadKey, seekStartSeconds, fallback])
 
   useEffect(() => {
     if (!autoStart) {
@@ -265,22 +258,31 @@ export default function ChannelPlayer({
       return
     }
 
-    let cancelled = false
+    const controller = new AbortController()
+    const { signal } = controller
+    let wasm: WasmPlayer | undefined
+    let startupTimer: number | undefined
+    let reconnectTimer: number | undefined
+    let canRetrySoftware = false
+    let switching = false
     let player: MpegtsPlayer | null = null
 
     const fail = (message: string) => {
-      if (cancelled) {
+      if (signal.aborted || switching) {
         return
       }
       seekingRef.current = false
       setIsSeeking(false)
       setSeekPreviewVisible(false)
+      controller.abort()
+      window.clearTimeout(startupTimer)
+      setSettingsHost(null)
       setStatus('error')
       setErrorMessage(message)
     }
 
     const handlePlaying = () => {
-      if (cancelled) {
+      if (signal.aborted || switching) {
         return
       }
       seekingRef.current = false
@@ -288,10 +290,30 @@ export default function ChannelPlayer({
       setSeekPreviewVisible(false)
       setStatus('playing')
       setNeedsPlay(false)
+      if (pauseAfterSeek.current && !wasm) {
+        pauseAfterSeek.current = false
+        video.pause()
+      }
+    }
+
+    const switchEngine = (next: typeof fallback) => {
+      if (signal.aborted || switching) return
+      switching = true
+      setStatus('loading')
+      setNeedsPlay(false)
+      setFallback(next)
+    }
+
+    const handleEnded = () => {
+      if (recordingFileName == null) fail('直播流已结束，请重新连接。')
     }
 
     const handleVideoError = () => {
-      if (cancelled) {
+      if (signal.aborted) {
+        return
+      }
+      if (canRetrySoftware && video.error?.code === MediaError.MEDIA_ERR_DECODE) {
+        switchEngine('wasm')
         return
       }
       fail(describeVideoError(video.error))
@@ -299,21 +321,12 @@ export default function ChannelPlayer({
 
     video.addEventListener('playing', handlePlaying)
     video.addEventListener('error', handleVideoError)
+    video.addEventListener('ended', handleEnded)
 
     const start = async () => {
       try {
-        const features = mpegts.getFeatureList()
-        if (!features.mseLivePlayback) {
-          fail('当前浏览器不支持在线视频流播放（MSE），请使用新版浏览器或外部播放器。')
-          return
-        }
-        if (hasHevcTracks(probeRef.current) && !features.mseH265Playback) {
-          fail('当前浏览器或系统不支持 HEVC 解码，请改用 Safari、支持 HEVC 的浏览器或外部播放器。')
-          return
-        }
-
         const urls = await playbackUrls([playPath ?? channelPlaybackPath(channel.id)], signingEnabled)
-        if (cancelled) {
+        if (signal.aborted) {
           return
         }
         const url = urls[0]
@@ -322,55 +335,184 @@ export default function ChannelPlayer({
           return
         }
 
-        const disableAudio =
-          autoMuted || (hasAc3Tracks(probeRef.current) && !supportsAc3Mse())
-        if (recordingFileName != null) {
-          player = mpegts.createPlayer(
-            {
-              type: 'mse',
-              isLive: false,
-              url,
-              filesize: Math.max(0, recordingFileSize - recordingStartOffset),
-              ...(disableAudio ? { hasAudio: false } : {}),
+        const live = recordingFileName == null
+        const sdk = await loadDecoder()
+        signal.throwIfAborted()
+        const liveSource = live ? await sdk.openLiveTsSource(url, { signal }) : null
+        const source = liveSource ?? await sdk.openTsSource(
+          recordingSource(url, recordingFileSize, setRecordingOffset), { signal },
+        )
+        const tracks = await source.probe()
+        signal.throwIfAborted()
+        const picture = tracks.video[0]
+        if (picture?.codec !== 'avs2') setAvs2Threads(undefined)
+        const sounds = tracks.audio.filter(track => !picture || track.programNumber === picture.programNumber)
+        const sound = sounds.find(track => sdk.audioCodecs.some(codec => codec === track.codec)) ?? sounds[0]
+        const features = mpegts.getFeatureList()
+        const hevc = picture?.codec === 'hevc'
+        const software = fallback === 'wasm' || needsSoftwareVideo(picture?.codec, features.mseLivePlayback)
+        setAudioUnavailable(fallback === 'muted')
+        if (software) {
+          const canvas = canvasRef.current
+          if (!canvas) return
+          setEngine('WASM')
+          setRenderInfo('')
+          wasm = await sdk.createWasmPlayer({
+            source,
+            canvas,
+            signal,
+            ...wasmSettings,
+            singleThread: !supportsAvs2Threads(),
+            onStateChange(state) {
+              if (signal.aborted || state.status === 'loading') return
+              window.clearTimeout(startupTimer)
+              if (state.status === 'ended' && live) {
+                fail('直播流已结束，请重新连接。')
+                return
+              }
+              if (state.videoCodec === 'avs2') {
+                setAvs2Threads(state.singleThread ? 1 : state.threads)
+              }
+              setIsPaused(state.status !== 'playing')
+              handlePlaying()
             },
-            {
-              enableWorker: false,
-              lazyLoad: true,
-              lazyLoadMaxDuration: 2,
-              lazyLoadRecoverDuration: 0.5,
-              autoCleanupSourceBuffer: true,
-              customLoader: createRecordingRangeLoader(recordingStartOffset, (offset) => {
-                if (!cancelled) {
-                  setRecordingOffset(offset)
-                }
-              }) as never,
+            onMediaInfo(info) {
+              if (signal.aborted) return
+              setMediaInfo({
+                width: info.width,
+                height: info.height,
+                fps: info.sourceFps ?? undefined,
+                videoCodec: codecLabel(info.videoCodec ?? picture?.codec),
+                audioCodec: codecLabel(info.audioCodec),
+              })
             },
-          )
-        } else {
-          player = mpegts.createPlayer(
-            {
-              type: 'mse',
-              isLive: true,
-              url,
-              ...(disableAudio ? { hasAudio: false } : {}),
+            onStats({ renderBackend, hdrMode, hdrRequested }) {
+              if (signal.aborted) return
+              if (renderBackend) {
+                const backend = renderBackend === 'webgpu' ? 'WebGPU' : 'WebGL2'
+                const output = hdrMode ? `${hdrMode} · HDR 画布` : hdrRequested ? 'SDR 画布' : ''
+                setRenderInfo(output ? `${backend} · ${output}` : backend)
+              }
+              if (!live && wasm && !seekingRef.current) setRecordingTime(wasm.currentTime)
             },
-            {
-              enableWorker: true,
-              liveBufferLatencyChasing: true,
-              autoCleanupSourceBuffer: true,
+            onWarning({ code, threads }) {
+              if (signal.aborted) return
+              if (code === 'avs2-memory-fallback') setAvs2Threads(threads)
+              if (code === 'unsupported-audio' || code === 'audio-unavailable') {
+                setAudioUnavailable(true)
+              }
             },
-          )
+            onError: error => fail(`软解播放失败：${error.message}`),
+          })
+          signal.throwIfAborted()
+          wasmRef.current = wasm
+          wasm.setVolume(video.volume)
+          wasm.setMuted(video.muted)
+          // 直接打开播放链接时，浏览器可能将 AudioContext 挂起，等待用户手势。
+          if (!navigator.userActivation?.hasBeenActive) {
+            startupTimer = window.setTimeout(() => setNeedsPlay(true), 1200)
+          }
+          const resume = resumeAfterSettings.current
+          if (resume && !live && resume.seconds > 0) {
+            await seekWasmRecording(wasm, resume.seconds, resume.offset)
+          } else if (recordingStartOffset > 0) {
+            await wasm.seekBytes(recordingStartOffset)
+          } else {
+            await wasm.play()
+          }
+          if (!signal.aborted && resume) {
+            resumeAfterSettings.current = null
+            if (resume.paused) wasm.pause()
+          }
+          return
         }
+        if (!features.mseLivePlayback) {
+          fail('当前浏览器不支持此视频所需的 MSE 播放。')
+          return
+        }
+        if (hevc && !features.mseH265Playback) {
+          fail('当前浏览器或系统不支持 HEVC 解码，请改用 Safari、支持 HEVC 的浏览器或外部播放器。')
+          return
+        }
+
+        const disableAudio = fallback === 'muted'
+        const dolby = sound?.codec === 'ac3' || sound?.codec === 'eac3'
+        const remux = picture && sound && dolby && !disableAudio &&
+          (fallback === 'remux' || !supportsDolby(sound.codec))
+          ? { videoTrack: picture, audioTrack: sound } : undefined
+        canRetrySoftware = picture?.codec === 'h264'
+        setEngine(remux ? `MSE · ${codecLabel(remux.audioTrack.codec)} → AAC` : 'MSE')
+        const remuxFailed = () => switchEngine(canRetrySoftware ? 'wasm' : 'muted')
+        let loader
+        if (liveSource) {
+          // MSE 断流后重建时间轴，避免新流的 PTS 回退触发解码错误。
+          liveSource.setReconnect(false)
+          const getBufferedAhead = () => {
+            const buffered = video.buffered
+            return buffered.length ? Math.max(0, buffered.end(buffered.length - 1) - video.currentTime) : 0
+          }
+          loader = remux
+            ? sdk.createLiveRemuxAudioLoader(mpegts, { source, getBufferedAhead, ...remux })
+            : sdk.createLiveTsLoader(mpegts, { source, getBufferedAhead })
+        } else if (remux) {
+          if (!source.file) throw new Error('录像源不支持分段读取')
+          // 主动跳转按原始 TS 定位。缓冲暂停和恢复由同一 Loader 类保留转码状态。
+          let offset = recordingStartOffset
+          if (offset > 0) {
+            const keyframe = await sdk.findSeekKeyframe(source.file, remux.videoTrack, offset, { signal })
+            signal.throwIfAborted()
+            offset = keyframe?.offset ?? offset
+          }
+          loader = sdk.createRemuxAudioLoader(mpegts, source.file.slice(offset), remux.videoTrack, remux.audioTrack)
+        } else {
+          loader = createRecordingRangeLoader(recordingStartOffset, setRecordingOffset)
+        }
+        player = mpegts.createPlayer(
+          {
+            type: 'mse',
+            isLive: live,
+            url,
+            ...(!live && !remux ? { filesize: recordingFileSize - recordingStartOffset } : {}),
+            ...(disableAudio ? { hasAudio: false } : {}),
+          },
+          {
+            enableWorker: false,
+            liveBufferLatencyChasing: live,
+            lazyLoad: !live,
+            lazyLoadMaxDuration: 2,
+            lazyLoadRecoverDuration: 0.5,
+            autoCleanupSourceBuffer: true,
+            customLoader: loader as MpegtsLoader,
+          },
+        )
         player.on(mpegts.Events.ERROR, (type: string, detail: string, info: unknown) => {
-          if (!disableAudio && isAc3MseError(detail, info)) {
-            setStatus('loading')
-            setAutoMuted(true)
+          if (signal.aborted || switching) return
+          if (live && info && typeof info === 'object' && 'liveCode' in info) {
+            if (info.liveCode === 'STREAM_ENDED' || info.liveCode === 'STALL_TIMEOUT' || info.liveCode === 'CONNECTION_FAILED') {
+              switching = true
+              setStatus('loading')
+              reconnectTimer = window.setTimeout(() => setReloadKey(key => key + 1), 500)
+              return
+            }
+            fail('直播连接中断，请重新连接。')
             return
           }
-          fail(describePlayerError(type, detail, info, hasHevcTracks(probeRef.current)))
+          if (remux && (type === mpegts.ErrorTypes.NETWORK_ERROR || isAc3MseError(detail, info))) {
+            remuxFailed()
+            return
+          }
+          if (!disableAudio && isAc3MseError(detail, info)) {
+            switchEngine(dolby && picture ? 'remux' : 'muted')
+            return
+          }
+          if (canRetrySoftware && type === mpegts.ErrorTypes.MEDIA_ERROR) {
+            switchEngine('wasm')
+            return
+          }
+          fail(describePlayerError(type, detail, info, hevc))
         })
         player.on(mpegts.Events.MEDIA_INFO, (info: RuntimeMediaInfo) => {
-          if (cancelled) {
+          if (signal.aborted) {
             return
           }
           setMediaInfo({
@@ -388,12 +530,12 @@ export default function ChannelPlayer({
         try {
           await video.play()
         } catch (error) {
-          if (!cancelled && error instanceof DOMException && error.name === 'NotAllowedError') {
+          if (!signal.aborted && error instanceof DOMException && error.name === 'NotAllowedError') {
             setNeedsPlay(true)
           }
         }
       } catch (error) {
-        if (cancelled) {
+        if (signal.aborted) {
           return
         }
         fail(error instanceof Error ? `播放器初始化失败：${error.message}` : '播放器初始化失败，请稍后重试。')
@@ -403,9 +545,13 @@ export default function ChannelPlayer({
     void start()
 
     return () => {
-      cancelled = true
+      window.clearTimeout(startupTimer)
+      window.clearTimeout(reconnectTimer)
+      wasmRef.current = null
+      controller.abort()
       video.removeEventListener('playing', handlePlaying)
       video.removeEventListener('error', handleVideoError)
+      video.removeEventListener('ended', handleEnded)
       if (player) {
         try {
           player.pause()
@@ -425,7 +571,7 @@ export default function ChannelPlayer({
         // 忽略重置播放器时的异常
       }
     }
-  }, [autoMuted, autoStart, channel.id, channel.url, playPath, recordingFileName, recordingFileSize, recordingStartOffset, reloadKey, signingEnabled])
+  }, [wasmSettings, fallback, autoStart, channel.id, channel.url, playPath, recordingFileName, recordingFileSize, recordingStartOffset, reloadKey, signingEnabled])
 
   useEffect(() => {
     const doc = document as FullscreenDocument
@@ -514,7 +660,8 @@ export default function ChannelPlayer({
       return
     }
     setNeedsPlay(false)
-    void video.play().catch(() => {
+    const wasm = wasmRef.current
+    void (wasm ? wasm.play() : video.play()).catch(() => {
       setNeedsPlay(true)
       toast.error('浏览器阻止了自动播放，请点击视频播放按钮')
     })
@@ -527,7 +674,12 @@ export default function ChannelPlayer({
     setStatus('loading')
     setErrorMessage('')
     setNeedsPlay(false)
+    pauseAfterSeek.current = false
+    resumeAfterSettings.current = null
     setMediaInfo(undefined)
+    setEngine('')
+    setFallback('auto')
+    setAudioUnavailable(false)
     setReloadKey((key) => key + 1)
   }, [])
 
@@ -536,12 +688,17 @@ export default function ChannelPlayer({
     if (!video) {
       return
     }
+    if (wasmRef.current) {
+      if (isPaused) handlePlay()
+      else wasmRef.current.pause()
+      return
+    }
     if (video.paused) {
       handlePlay()
     } else {
       video.pause()
     }
-  }, [handlePlay])
+  }, [handlePlay, isPaused])
 
   const toggleMute = useCallback(() => {
     if (audioUnavailable) {
@@ -570,6 +727,20 @@ export default function ChannelPlayer({
 
   const seekDuration = recordingDuration != null && recordingDuration > 0 ? recordingDuration : 0
 
+  const applyWasmSettings = (settings: WasmSettings) => {
+    const player = wasmRef.current
+    if (!player) return
+    const seconds = player.currentTime
+    const offset = seekDuration > 0
+      ? recordingOffsetForTime(seconds, seekDuration, recordingFileSize)
+      : recordingOffset
+    resumeAfterSettings.current = { seconds, offset, paused: isPaused }
+    saveWasmSettings(settings)
+    setSettingsHost(null)
+    setStatus('loading')
+    setWasmSettings(settings)
+  }
+
   const restartRecordingAt = useCallback((offset: number) => {
     if (!recordingFileName) {
       return
@@ -579,6 +750,27 @@ export default function ChannelPlayer({
       ? (aligned / recordingFileSize) * seekDuration
       : 0
 
+    const wasm = wasmRef.current
+    if (wasm) {
+      const generation = ++seekGeneration.current
+      seekingRef.current = true
+      setIsSeeking(true)
+      setSeekDraftSeconds(null)
+      setSeekDraftOffset(null)
+      setRecordingTime(startSeconds)
+      setRecordingOffset(aligned)
+      void seekWasmRecording(wasm, startSeconds, aligned).catch(() => {
+        if (wasmRef.current === wasm && generation === seekGeneration.current) toast.error('录像跳转失败，请重试')
+      }).finally(() => {
+        if (wasmRef.current !== wasm || generation !== seekGeneration.current) return
+        seekingRef.current = false
+        setIsSeeking(false)
+        setRecordingTime(wasm.currentTime)
+      })
+      return
+    }
+
+    pauseAfterSeek.current = videoRef.current?.paused ?? false
     // 先把当前帧画到预览层，旧播放器销毁和新流加载期间继续显示旧画面，避免黑屏闪烁。
     const video = videoRef.current
     const canvas = seekPreviewRef.current
@@ -651,8 +843,11 @@ export default function ChannelPlayer({
         { label: '音频码率', value: meta.audioBitrate },
       ]
     : [{ label: '码率', value: meta.bitrate }]
+  const engineLabel = avs2Threads ? `WASM ${avs2Threads === 1 ? '单线程' : avs2Threads + ' 线程'}` : engine
   const metaItems = [
     { label: '编码', value: meta.codec },
+    { label: '播放', value: engineLabel },
+    { label: '渲染', value: engine === 'WASM' ? renderInfo : undefined },
     { label: '分辨率', value: meta.resolution },
     { label: '扫描', value: meta.scan },
     ...bitrateItems,
@@ -666,15 +861,16 @@ export default function ChannelPlayer({
     ? `录像 · ${formatBytes(recordingFileSize)}`
     : [channel.group?.trim(), protocol].filter(Boolean).join(' · ')
   const audioNotice = audioUnavailable
-    ? '当前浏览器不支持 AC-3 音轨解码，将无声播放；请改用其他浏览器或外部播放器。'
+    ? '当前音轨无法解码，已切换为无声播放。'
     : null
   const effectivelyMuted = muted || volume <= 0.001 || audioUnavailable
   const panelAvailable = status === 'idle' || (status === 'playing' && !needsPlay)
   const showInfoBlock = panelAvailable
   const renderControls = status === 'playing' && !needsPlay
-  const showControls = overlayVisible && renderControls
+  const controlsVisible = overlayVisible || settingsHost !== null
+  const showControls = controlsVisible && renderControls
   const hasEpgInfo = Boolean(program || nextProgram)
-  const showPanel = panelAvailable && (status === 'idle' || overlayVisible)
+  const showPanel = panelAvailable && (status === 'idle' || controlsVisible)
   const seekMax = seekDuration > 0
     ? seekDuration
     : Math.max(0, recordingFileSize - 188)
@@ -692,14 +888,14 @@ export default function ChannelPlayer({
         className={cn(
           'relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black',
           isFullscreen ? 'h-full w-full' : 'rounded-xl border border-border/70 shadow-sm',
-          isFullscreen && !overlayVisible && 'cursor-none',
+          isFullscreen && !controlsVisible && 'cursor-none',
         )}
         onMouseEnter={showOverlay}
         onMouseMove={showOverlay}
         onMouseLeave={hideOverlay}
       >
         <video
-          key={`${channel.id}:${reloadKey}:${autoMuted ? 'muted' : 'default'}`}
+          key={`${channel.id}:${reloadKey}:${fallback}`}
           ref={videoRef}
           className="h-full w-full bg-black object-contain"
           controls={false}
@@ -716,6 +912,15 @@ export default function ChannelPlayer({
               }
             }
           }}
+        />
+        <canvas
+          key={`${wasmSettings.renderBackend}:${reloadKey}`}
+          ref={canvasRef}
+          aria-hidden="true"
+          className={cn(
+            'pointer-events-none absolute inset-0 h-full w-full object-contain',
+            !engine.startsWith('WASM') && 'hidden',
+          )}
         />
         <canvas
           ref={seekPreviewRef}
@@ -849,7 +1054,7 @@ export default function ChannelPlayer({
                     title={audioNotice}
                   >
                     <AlertTriangle className="h-3 w-3 shrink-0" />
-                    AC-3 无声播放
+                    无声播放
                   </span>
                 )}
               </div>
@@ -879,7 +1084,7 @@ export default function ChannelPlayer({
                       max={seekMax}
                       step={seekDuration > 0 ? 0.1 : 1}
                       value={displaySeekValue}
-                      onChange={(event) => handleRecordingSeekChange(Number(event.target.value))}
+                      onInput={(event) => handleRecordingSeekChange(Number(event.currentTarget.value))}
                       onPointerUp={commitRecordingSeek}
                       onKeyUp={commitRecordingSeek}
                       onBlur={commitRecordingSeek}
@@ -935,6 +1140,32 @@ export default function ChannelPlayer({
                     </div>
                   </div>
                   <div className="ml-auto flex items-center gap-1.5">
+                    {engine === 'WASM' && (
+                      <Popover
+                        open={settingsHost !== null}
+                        onOpenChange={open => setSettingsHost(open ? stageRef.current : null)}
+                      >
+                        <PopoverTrigger asChild>
+                          <button
+                            type="button"
+                            title="软解播放设置"
+                            aria-label="软解播放设置"
+                            disabled={isSeeking}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-white/10 bg-black/40 text-white/85 hover:bg-black/65 hover:text-white focus-visible:ring-2 focus-visible:ring-white/60 data-[state=open]:bg-white/20"
+                          >
+                            <Settings2 className="h-4 w-4" />
+                          </button>
+                        </PopoverTrigger>
+                        {settingsHost && (
+                          <WasmSettingsPanel
+                            container={settingsHost}
+                            settings={wasmSettings}
+                            activeThreads={avs2Threads}
+                            onApply={applyWasmSettings}
+                          />
+                        )}
+                      </Popover>
+                    )}
                     <button
                       type="button"
                       onClick={retry}
@@ -990,7 +1221,7 @@ export default function ChannelPlayer({
         {status === 'loading' && !needsPlay && (
           <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-black/55 text-white">
             <Loader2 className="h-7 w-7 animate-spin" />
-            <span className="text-xs text-white/80">正在连接频道…</span>
+            <span className="text-xs text-white/80">{engine.startsWith('WASM') ? '正在加载软解码器…' : '正在连接频道…'}</span>
           </div>
         )}
 

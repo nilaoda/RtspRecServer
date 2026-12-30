@@ -22,6 +22,12 @@ const patches = [
       '"VANC"===E?d.smpte2038_pids[f]=!0:"AV01"===E?d.common_pids.av1=f:"Opus"===E?d.common_pids.opus=f:"KLVA"===E&&(d.asynchronous_klv_pids[f]=!0)}else if(106===y)d.common_pids.ac3=f;else if(122===y)d.common_pids.eac3=f;else if(127===y)',
   },
   {
+    // 上游只对 FLV 传递了 hasAudio，TS 的 PMT 过滤也需要这个标志。
+    name: '传递 TS 音轨覆盖标志',
+    search: '_setupTSDemuxerRemuxer=function(e){var t=this._demuxer=new we(e,this._config);',
+    replace: '_setupTSDemuxerRemuxer=function(e){var t=this._demuxer=new we(e,this._config);t.overridedHasAudio=this._mediaDataSource.hasAudio;',
+  },
+  {
     name: 'TS 流支持 hasAudio:false',
     search: 'c+=5+p}a===this.current_program_&&(null==this.pmt_',
     replace:

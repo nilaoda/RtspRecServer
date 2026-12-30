@@ -1,0 +1,103 @@
+import type { Player as WasmPlayer } from 'decoder-wasm'
+
+type SDK = typeof import('decoder-wasm')
+export type { WasmPlayer }
+
+export const loadDecoder = async (): Promise<SDK> => {
+  const base = new URL(import.meta.env.BASE_URL, document.baseURI)
+  const url = new URL('decoder-wasm/index.js', base)
+  return import(/* @vite-ignore */ url.href)
+}
+
+export const needsSoftwareVideo = (codec: string | undefined, mse: boolean) =>
+  ['avs+', 'avsplus', 'avs2', 'mpeg2video', 'mpeg2'].includes(codec ?? '') ||
+  (codec === 'h264' && !mse)
+
+export const supportsDolby = (codec: string) => {
+  const mime = codec === 'eac3' ? 'audio/mp4; codecs="ec-3"' : 'audio/mp4; codecs="ac-3"'
+  const managed = (window as Window & { ManagedMediaSource?: typeof MediaSource }).ManagedMediaSource
+  return window.MediaSource?.isTypeSupported?.(mime) || managed?.isTypeSupported?.(mime)
+}
+
+export const codecLabel = (codec?: string | null) => {
+  const labels: Record<string, string> = {
+    avsplus: 'AVS+', avs2: 'AVS2', mpeg2: 'MPEG-2', h264: 'H.264',
+    ac3: 'AC-3', eac3: 'E-AC-3', 'mpeg-audio': 'MPEG Audio',
+  }
+  return codec ? labels[codec] ?? codec.toUpperCase() : undefined
+}
+
+// 使用列表中的长度作为此次播放的快照，正在录制的文件总长度可持续增长。
+export function recordingSource(url: string, size: number, onProgress: (offset: number) => void) {
+  if (!size) return url
+  let lastProgress = 0
+  return {
+    size,
+    async readRange(start: number, end: number, signal?: AbortSignal) {
+      const response = await fetch(url, {
+        headers: { Range: `bytes=${start}-${end - 1}` },
+        cache: 'no-store',
+        signal,
+      })
+      if (response.status !== 206 ||
+          !response.headers.get('Content-Range')?.startsWith(`bytes ${start}-${end - 1}/`)) {
+        await response.body?.cancel()
+        throw new Error(`录像分段读取失败（HTTP ${response.status}）`)
+      }
+      const data = await response.arrayBuffer()
+      const now = performance.now()
+      if (!signal?.aborted && (now - lastProgress >= 200 || end === size)) {
+        lastProgress = now
+        onProgress(end)
+      }
+      return data
+    },
+  }
+}
+
+export type WasmSettings = {
+  renderBackend: 'webgpu' | 'webgl2'
+  threads: 'auto' | number
+  skipNonReferenceFrames?: 'auto' | boolean
+}
+
+const wasmStorageKey = 'rtsp_player_avs2'
+
+export function supportsAvs2Threads() {
+  return location.protocol === 'https:' && window.isSecureContext &&
+    window.crossOriginIsolated && typeof SharedArrayBuffer !== 'undefined'
+}
+
+export function readWasmSettings(): WasmSettings {
+  try {
+    const { renderBackend, threads, skipNonReferenceFrames } = JSON.parse(localStorage.getItem(wasmStorageKey) ?? '{}')
+    return {
+      renderBackend: renderBackend === 'webgl2' ? 'webgl2' : 'webgpu',
+      threads: Number.isInteger(threads) && threads >= 1 && threads <= 8 ? threads : 'auto',
+      skipNonReferenceFrames: typeof skipNonReferenceFrames === 'boolean' || skipNonReferenceFrames === 'auto'
+        ? skipNonReferenceFrames : undefined,
+    }
+  } catch {
+    return { threads: 'auto', renderBackend: 'webgpu' }
+  }
+}
+
+export function saveWasmSettings(settings: WasmSettings) {
+  try {
+    localStorage.setItem(wasmStorageKey, JSON.stringify(settings))
+  } catch {
+    // 浏览器禁用存储时，仍可对当前播放器应用设置。
+  }
+}
+
+export async function seekWasmRecording(player: WasmPlayer, seconds: number, offset: number) {
+  if (seconds > 0) {
+    try {
+      await player.seek(seconds)
+      return
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'DURATION_UNKNOWN')) throw error
+    }
+  }
+  await player.seekBytes(offset)
+}

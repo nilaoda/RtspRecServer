@@ -38,6 +38,7 @@
     "copy-to-clipboard": "^4.0.2",
     "date-fns": "^4.1.0",
     "dayjs": "^1.11.13",
+    "decoder-wasm": "https://github.com/nilaoda/decoder_wasm/releases/download/v0.3.1/decoder-wasm-sdk-0.3.1.tar.gz",
     "lucide-react": "^0.563.0",
     "mpegts.js": "1.8.2",
     "next-themes": "^0.4.6",
@@ -66,6 +67,7 @@
     "tailwindcss": "^3.4.17",
     "typescript": "~5.9.3",
     "typescript-eslint": "^8.46.4",
-    "vite": "^7.2.4"
+    "vite": "^7.2.4",
+    "vite-plugin-static-copy": "^3.4.0"
   }
 }
