@@ -418,7 +418,7 @@ export default function ChannelPlayer({
                 const output = hdrMode ? `${hdrMode} · HDR 画布` : hdrRequested ? 'SDR 画布' : ''
                 setRenderInfo(output ? `${backend} · ${output}` : backend)
               }
-              if (!live && wasm && !seekingRef.current) setRecordingTime(seekStartRef.current + wasm.currentTime)
+              if (!live && wasm && !seekingRef.current) setRecordingTime(wasm.currentTime)
             },
             onWarning({ code, threads }) {
               if (signal.aborted) return
@@ -439,8 +439,6 @@ export default function ChannelPlayer({
           }
           const resume = resumeAfterSettings.current
           if (resume && !live && resume.seconds > 0) {
-            seekStartRef.current = resume.seconds
-            setSeekStartSeconds(resume.seconds)
             await seekWasmRecording(wasm, resume.seconds, resume.offset)
           } else if (recordingStartOffset > 0) {
             await wasm.seekBytes(recordingStartOffset)
@@ -758,7 +756,7 @@ export default function ChannelPlayer({
   const applyWasmSettings = (settings: WasmSettings) => {
     const player = wasmRef.current
     if (!player) return
-    const seconds = seekStartRef.current + player.currentTime
+    const seconds = player.currentTime
     const offset = seekDuration > 0
       ? recordingOffsetForTime(seconds, seekDuration, recordingFileSize)
       : recordingOffset
@@ -796,7 +794,7 @@ export default function ChannelPlayer({
         if (wasmRef.current !== wasm || generation !== seekGeneration.current) return
         seekingRef.current = false
         setIsSeeking(false)
-        setRecordingTime(startSeconds + wasm.currentTime)
+        setRecordingTime(wasm.currentTime)
       })
       return
     }
@@ -875,9 +873,13 @@ export default function ChannelPlayer({
     const timer = window.setInterval(() => {
       if (seekingRef.current || seekDraftRef.current) return
       const wasm = wasmRef.current
-      const elapsed = wasm ? wasm.currentTime : videoRef.current?.currentTime
-      if (elapsed == null || !Number.isFinite(elapsed)) return
-      const next = Math.min(seekDuration, Math.max(0, seekStartRef.current + elapsed))
+      const raw = wasm
+        ? wasm.currentTime
+        : videoRef.current && Number.isFinite(videoRef.current.currentTime)
+          ? seekStartRef.current + videoRef.current.currentTime
+          : null
+      if (raw == null || !Number.isFinite(raw)) return
+      const next = Math.min(seekDuration, Math.max(0, raw))
       setRecordingTime(previous => Math.abs(next - previous) < 0.04 ? previous : next)
     }, 100)
     return () => window.clearInterval(timer)
