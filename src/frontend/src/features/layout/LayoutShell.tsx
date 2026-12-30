@@ -428,7 +428,7 @@ const LayoutShell = () => {
       </aside>
 
       {/* Main Content */}
-      <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
+      <main className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
         <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border bg-background px-3 sm:px-4 lg:px-6 xl:px-8">
           <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
             <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
