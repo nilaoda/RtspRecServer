@@ -23,6 +23,7 @@ import { formatRecordingTime, formatRemaining, readThresholdGiB, thresholdBytes,
 import { useRecordingRuntime } from '../shared/useRecordingRuntime'
 import { useStorageForecast } from '../shared/useStorageForecast'
 import { dayMs as nextDay } from '../tasks/task-filters'
+import { formatBitrateKbps } from '../tasks/task-display'
 
 const recentTsWindow = 15 * 60 * 1000
 const clock = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
@@ -116,7 +117,7 @@ function CapacityBar({ label, count, limit }: { label: string; count: number; li
   if (limit <= 0) return null
   return (
     <Progress aria-label={`${label}占用比例`} value={Math.min(100, count / limit * 100)}
-      className="h-1 bg-white/15" indicatorClassName={cn('motion-reduce:transition-none', count >= limit ? 'bg-amber-400' : 'bg-emerald-400')} />
+      className="h-1 bg-white/15" indicatorClassName={cn('motion-reduce:transition-none', count >= limit ? 'bg-amber-300' : 'bg-emerald-400')} />
   )
 }
 
@@ -253,7 +254,7 @@ export default function OverviewPage() {
               {disk ? (
                 <span className="flex w-full items-center gap-2">
                   <Progress aria-label="磁盘空闲百分比" value={Math.min(100, disk.freeBytes / disk.totalBytes * 100)}
-                    className="h-1 max-w-14 bg-white/15" indicatorClassName={cn('motion-reduce:transition-none', diskWarning ? 'bg-amber-400' : 'bg-emerald-400')} />
+                    className="h-1 max-w-14 bg-white/15" indicatorClassName={cn('motion-reduce:transition-none', diskWarning ? 'bg-amber-300' : 'bg-emerald-400')} />
                   <span className="whitespace-nowrap">共 {formatBytes(disk.totalBytes)}</span>
                 </span>
               ) : '空间数据不可用'}
@@ -265,7 +266,7 @@ export default function OverviewPage() {
           </div>
           <div className="mt-1 flex flex-wrap gap-x-6 gap-y-1 text-xs leading-5 text-[#b3c7c2] tabular-nums sm:text-sm">
             <span>预计新增 <strong className="font-medium text-white">{addedBytes === null ? '未知' : formatBytes(addedBytes)}</strong>
-              <span className={cn('ml-2', diskWarning && 'text-amber-200')}>{formatRemaining(remaining)}</span>
+              <span className={cn('ml-2', (remaining === null || diskWarning) && 'text-amber-200')}>{formatRemaining(remaining)}</span>
               {missing > 0 && <span className="ml-2 text-amber-200">{addedBytes !== null && '部分估算 · '}{missing} 项码率未知</span>}
             </span>
             <span>并发峰值 {preview ? (
@@ -285,18 +286,18 @@ export default function OverviewPage() {
             return (
               <li key={task.id}>
                 <OverviewRow to={`/tasks?task=${task.id}`}>
-                  <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-600 dark:bg-emerald-400" />
+                  <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-success" />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-semibold" title={taskName(task)}>{taskName(task)}</p>
                     <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                       <span>{task.channelName}</span>
                       {channel && <ChannelProtocolBadge url={channel.url} />}
                       <TaskRetryInfo task={task} />
-                      {shared > 1 && <span className="text-emerald-700 dark:text-emerald-300">共享收流 · {shared} 个任务</span>}
+                      {shared > 1 && <span className="text-success">共享收流 · {shared} 个任务</span>}
                     </div>
                   </div>
                   <div className="shrink-0 text-right text-xs tabular-nums">
-                    <p className="font-medium">{rate > 0 ? `${(rate / 1000).toFixed(1)} Mbps` : '等待数据'}</p>
+                    <p className="font-medium">{rate > 0 ? formatBitrateKbps(rate) : '等待数据'}</p>
                     {task.isLive && <p className="mt-1 text-muted-foreground">{clock.format(new Date(task.endTime))} 停录</p>}
                   </div>
                 </OverviewRow>
@@ -334,7 +335,7 @@ export default function OverviewPage() {
                         </p>
                         <TaskRetryInfo task={task} />
                       </div>
-                      <span className={cn('max-w-[7rem] shrink-0 text-right text-xs leading-5 tabular-nums', waitingForCapacity ? 'text-amber-700 dark:text-amber-300' : 'text-muted-foreground')}>
+                      <span className={cn('max-w-[7rem] shrink-0 text-right text-xs leading-5 tabular-nums', waitingForCapacity ? 'text-warning' : 'text-muted-foreground')}>
                         {pendingLabel(task, reason, now) ?? '待录制'}
                       </span>
                     </OverviewRow>
@@ -363,7 +364,7 @@ export default function OverviewPage() {
               {preview && conflict && (
                 <li>
                   <OverviewRow to={`/tasks?view=timeline&date=${formatDateTime(new Date(conflict.startTime)).slice(0, 10)}`}>
-                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-amber-500/10 text-amber-700 dark:text-amber-300">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-warning/10 text-warning">
                       <TriangleAlert aria-hidden="true" className="h-4 w-4" />
                     </span>
                     <div className="min-w-0 flex-1">
@@ -382,7 +383,7 @@ export default function OverviewPage() {
                   <li key={alert.id}>
                     <OverviewRow to={alert.task ? `/tasks?task=${alert.task.id}` : '/recordings'}>
                       <span className={cn('flex h-8 w-8 shrink-0 items-center justify-center rounded-md', alert.kind === 'error'
-                        ? 'bg-red-500/10 text-red-700 dark:text-red-300' : 'bg-amber-500/10 text-amber-700 dark:text-amber-300')}>
+                        ? 'bg-destructive/10 text-destructive' : 'bg-warning/10 text-warning')}>
                         <Icon aria-hidden="true" className="h-4 w-4" />
                       </span>
                       <div className="min-w-0 flex-1">

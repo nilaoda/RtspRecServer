@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import mpegts from 'mpegts.js'
-import { AlertTriangle, Loader2, Maximize2, Minimize2, Pause, Play, RefreshCw, Settings2, Volume2, VolumeX } from 'lucide-react'
+import { AlertTriangle, Film, Loader2, Maximize2, Minimize2, Pause, Play, RefreshCw, Settings2, Volume2, VolumeX } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { Popover, PopoverTrigger } from '@/components/ui/popover'
@@ -869,13 +869,13 @@ export default function ChannelPlayer({
     ? '当前音轨无法解码，已切换为无声播放。'
     : null
   const effectivelyMuted = muted || volume <= 0.001 || audioUnavailable
-  const panelAvailable = status === 'idle' || (status === 'playing' && !needsPlay)
+  const panelAvailable = status === 'playing' && !needsPlay
   const showInfoBlock = panelAvailable
-  const renderControls = status === 'playing' && !needsPlay
+  const renderControls = panelAvailable
   const controlsVisible = overlayVisible || settingsHost !== null
   const showControls = controlsVisible && renderControls
   const hasEpgInfo = Boolean(program || nextProgram)
-  const showPanel = panelAvailable && (status === 'idle' || controlsVisible)
+  const showPanel = panelAvailable && controlsVisible
   const seekMax = seekDuration > 0
     ? seekDuration
     : Math.max(0, recordingFileSize - 188)
@@ -1212,14 +1212,39 @@ export default function ChannelPlayer({
           <button
             type="button"
             onClick={onStart}
-            className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-black/55 text-white transition-colors hover:bg-black/45 focus-visible:outline-none"
+            className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-[#0d1513] px-6 text-white transition-colors hover:bg-[#101b18] focus-visible:outline-none sm:gap-4"
             aria-label="开始播放"
           >
-            <span className="flex h-16 w-16 items-center justify-center rounded-full bg-white/90 text-black shadow-lg transition-transform hover:scale-105">
-              <Play className="ml-1 h-7 w-7" />
-            </span>
-            <span className="text-sm font-medium">点击开始播放</span>
-            <span className="text-xs text-white/65">{isRecording ? '点击播放按钮开始播放录像' : '点击频道或播放按钮开始播出'}</span>
+            <div className="flex max-w-md flex-col items-center gap-3 text-center">
+              {isRecording ? (
+                <span className="grid h-14 w-20 place-items-center rounded-xl border border-white/10 bg-white/5 text-white/70 sm:h-16 sm:w-24">
+                  <Film className="h-7 w-7" />
+                </span>
+              ) : (
+                <span className="dark inline-flex items-center justify-center rounded-xl border border-white/10 bg-white/5 p-2">
+                  <ChannelLogo name={channel.name} className="h-8 w-14 sm:h-10 sm:w-16" fallbackClassName="text-sm" />
+                </span>
+              )}
+              <div className="space-y-1">
+                <div className="text-base font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-lg">{channel.name}</div>
+                {subtitle && <div className="text-xs text-white/55">{subtitle}</div>}
+                {program && (
+                  <div className="mt-1 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-xs text-white/70">
+                    <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-white/70">正在播出</span>
+                    <span className="max-w-[260px] truncate font-medium text-white/90" title={program.program.title}>
+                      {program.program.title}
+                    </span>
+                    <span className="font-mono text-[11px] text-white/50">
+                      {formatProgramTime(program.startTime)}–{formatProgramTime(program.endTime)}
+                    </span>
+                  </div>
+                )}
+              </div>
+              <span className="mt-1 inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-5 text-sm font-medium text-primary-foreground shadow-lg transition-transform hover:scale-[1.02] sm:h-11">
+                <Play className="ml-0.5 h-4 w-4" />
+                开始播放
+              </span>
+            </div>
           </button>
         )}
 

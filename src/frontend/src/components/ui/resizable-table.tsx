@@ -56,8 +56,8 @@ function TableLayoutMenu({ layout }: { layout: TableLayout }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button type="button" variant="outline" size="sm" className="hidden lg:inline-flex">
-          <Columns3 />
+        <Button type="button" variant="outline" size="sm" className="hidden h-9 px-3 text-[13px] lg:inline-flex">
+          <Columns3 className="h-4 w-4" />
           列设置
         </Button>
       </DropdownMenuTrigger>

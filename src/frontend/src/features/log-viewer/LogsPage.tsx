@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { getLogContent, getLogs } from '../../services/api'
 import type { LogFileContent, LogFileInfo } from '../../types'
 import { formatBytes, formatDateTime } from '../shared/format'
+import PageHeader from '../shared/PageHeader'
 
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -138,22 +139,20 @@ const LogsPage = () => {
   const selectedInfo = files.find((file) => file.fileName === selectedFile)
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">运行日志</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            查看服务端每日运行日志。日志默认保留 30 天。
-          </p>
-        </div>
-        <Button variant="outline" onClick={() => { void loadFiles(); void loadContent(selectedFile) }}>
-          <RefreshCw className="mr-2 h-4 w-4" />
-          刷新
-        </Button>
-      </div>
+    <div className="space-y-5">
+      <PageHeader
+        title="运行日志"
+        description="查看服务端每日运行日志。日志默认保留 30 天。"
+        actions={(
+          <Button variant="outline" onClick={() => { void loadFiles(); void loadContent(selectedFile) }}>
+            <RefreshCw className="h-4 w-4" />
+            刷新
+          </Button>
+        )}
+      />
 
-      <Card>
-        <CardHeader className="flex flex-col gap-3 pb-4 sm:flex-row sm:items-center sm:justify-between">
+      <Card className="overflow-hidden">
+        <CardHeader className="flex flex-col gap-3 border-b border-border bg-surface px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
           <div className="flex flex-wrap items-center gap-3">
             <Select value={selectedFile} onValueChange={setSelectedFile} disabled={files.length === 0}>
               <SelectTrigger className="w-[220px]">
@@ -205,7 +204,7 @@ const LogsPage = () => {
             role="region"
             aria-label="运行日志内容"
             tabIndex={0}
-            className="min-h-[360px] max-h-[65vh] overflow-auto rounded-b-xl bg-slate-950 text-slate-100"
+            className="min-h-[360px] max-h-[65vh] overflow-auto bg-[#0b1110] font-mono text-[#dbe7e2]"
           >
             {loading ? (
               <div className="flex h-[360px] items-center justify-center">

@@ -7,7 +7,6 @@ import {
   ChevronRight,
   Copy,
   FileText,
-  FileUp,
   Folder,
   Loader2,
   RefreshCw,
@@ -20,6 +19,7 @@ import { toast } from 'sonner'
 import { useAppContext } from '../../app/context'
 import { importChannels } from '../../services/api'
 import { ChannelProtocolBadge } from '@/components/channel-protocol-badge'
+import PageHeader from '../shared/PageHeader'
 import { parseM3u, readM3uFile, type ParsedM3uChannel } from './m3u'
 
 import { Badge } from '@/components/ui/badge'
@@ -312,36 +312,19 @@ const M3uImportPage = () => {
         }}
       />
 
-      <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-        <Link to="/channels" className="transition-colors hover:text-foreground">
-          频道配置
-        </Link>
-        <ChevronRight className="h-3.5 w-3.5" />
-        <span className="text-foreground">导入 M3U</span>
-      </div>
-
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
-              <FileUp className="h-6 w-6 text-primary" />
-              导入 M3U 频道
-            </h2>
-            <Badge variant="outline" className="text-[10px] font-normal">
-              纯前端解析
-            </Badge>
-          </div>
-          <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
-            拖入播放列表，识别频道后选择要加入频道配置的项。文件只在浏览器本地读取，不会上传。
-          </p>
-        </div>
-        <Button asChild variant="outline">
-          <Link to="/channels">
-            <ArrowLeft className="mr-2 h-4 w-4" />
-            返回频道配置
-          </Link>
-        </Button>
-      </div>
+      <PageHeader
+        title="导入 M3U 频道"
+        meta={<Badge variant="outline" className="text-[10px] font-normal">纯前端解析</Badge>}
+        description="拖入播放列表，识别频道后选择要加入频道配置的项。文件只在浏览器本地读取，不会上传。"
+        actions={(
+          <Button asChild variant="outline">
+            <Link to="/channels">
+              <ArrowLeft className="h-4 w-4" />
+              返回频道配置
+            </Link>
+          </Button>
+        )}
+      />
 
       {!parsed ? (
         <Card
@@ -369,7 +352,6 @@ const M3uImportPage = () => {
                 </label>
               </Button>
             </div>
-            <p className="mt-3 text-xs text-muted-foreground">本地解析，不上传文件</p>
           </CardContent>
         </Card>
       ) : (

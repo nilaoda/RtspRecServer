@@ -45,10 +45,10 @@ const isRecordingStatus = (task: RecordingTaskDto) => task.status === 'Recording
 
 const dotClass = (severity: GroupSeverity) =>
   severity === 'error'
-    ? 'bg-red-500'
+    ? 'bg-destructive'
     : severity === 'warning'
-      ? 'bg-amber-500'
-      : 'bg-emerald-500'
+      ? 'bg-warning'
+      : 'bg-success'
 
 const lineClass = (severity: GroupSeverity) =>
   severity === 'error'
@@ -215,16 +215,22 @@ const TaskErrorLogPanel = () => {
         </div>
       )}
 
-      <div className="flex h-9 items-center gap-1 px-3">
+      <div className="group flex h-10 items-center gap-1 px-4 sm:px-6 xl:px-8">
         <button
           type="button"
           aria-expanded={expanded}
-          className="flex min-w-0 flex-1 items-center gap-2 rounded-md text-left outline-none hover:bg-muted/30"
+          className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
           onClick={toggleExpanded}
         >
           <ScrollText className="h-4 w-4 shrink-0 text-muted-foreground" />
-          <span className="shrink-0 text-xs font-medium whitespace-nowrap">实时错误日志</span>
-          <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground" aria-live="polite">
+          <span className="shrink-0 whitespace-nowrap text-[13px] font-medium text-foreground">实时错误日志</span>
+          <span
+            className={cn(
+              'flex min-w-0 items-center gap-1.5 whitespace-nowrap text-xs sm:text-[13px]',
+              errorGroups === 0 && warningGroups === 0 ? 'font-medium text-primary' : 'text-muted-foreground',
+            )}
+            aria-live="polite"
+          >
             {errorGroups === 0 && warningGroups === 0 ? (
               <>
                 <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', dotClass('ok'))} />
@@ -233,29 +239,23 @@ const TaskErrorLogPanel = () => {
             ) : (
               <>
                 {errorGroups > 0 && (
-                  <>
+                  <span className="inline-flex items-center gap-1.5 text-destructive">
                     <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', dotClass('error'))} />
-                    {errorGroups} 个任务异常
-                  </>
+                    {errorGroups}<span className="hidden sm:inline">个任务</span>异常
+                  </span>
                 )}
                 {warningGroups > 0 && (
-                  <>
-                    <span
-                      className={cn(
-                        'h-1.5 w-1.5 shrink-0 rounded-full',
-                        dotClass('warning'),
-                        errorGroups > 0 && 'ml-1.5',
-                      )}
-                    />
-                    {warningGroups} 个任务警告
-                  </>
+                  <span className={cn('inline-flex items-center gap-1.5 text-warning', errorGroups > 0 && 'ml-1.5')}>
+                    <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', dotClass('warning'))} />
+                    {warningGroups}<span className="hidden sm:inline">个任务</span>警告
+                  </span>
                 )}
               </>
             )}
-            {totalEntries > 0 && <span className="ml-1.5 hidden sm:inline">共 {totalEntries} 条</span>}
+            {totalEntries > 0 && <span className="ml-1.5 hidden text-xs text-muted-foreground sm:inline">共 {totalEntries} 条</span>}
             {totalEntries > 0 && latestPanelAt > 0 && (
               <span
-                className="ml-1.5 shrink-0 text-[10px] tabular-nums text-muted-foreground"
+                className="ml-1.5 hidden shrink-0 text-[11px] tabular-nums text-muted-foreground sm:inline"
                 title={latestOccurredAt > 0 ? '最近异常发生时间' : '最近日志时间'}
               >
                 {formatClock(latestPanelAt)}
@@ -263,21 +263,23 @@ const TaskErrorLogPanel = () => {
             )}
           </span>
         </button>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-7 shrink-0 px-2 text-xs text-muted-foreground"
-          disabled={totalEntries === 0}
-          onClick={() => void clearTaskErrorLog()}
-        >
-          <Trash2 className="mr-1 h-3.5 w-3.5" />
-          清空
-        </Button>
+        {totalEntries > 0 && (
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label="清空实时错误日志"
+            className="h-8 shrink-0 px-2 text-xs text-muted-foreground"
+            onClick={() => void clearTaskErrorLog()}
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">清空</span>
+          </Button>
+        )}
         <button
           type="button"
           aria-label={expanded ? '收起错误日志' : '展开错误日志'}
           aria-expanded={expanded}
-          className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-muted-foreground outline-none hover:bg-muted/60"
+          className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-muted-foreground lg:opacity-0 outline-none transition-opacity hover:bg-muted/60 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/40 group-hover:opacity-100"
           onClick={toggleExpanded}
         >
           <ChevronDown

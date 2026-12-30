@@ -6,6 +6,7 @@ import { getEpgChannels } from '../../services/api'
 import type { AutoRecRule, AutoRecUpsertPayload, ChannelConfig, ChannelProbeResult } from '../../types'
 import ChannelLogo from '../shared/ChannelLogo'
 import { formatChannelCodecSummaryLines } from '../shared/channel-probe'
+import PageHeader from '../shared/PageHeader'
 import type { EpgChannel } from '../epg/types/epg'
 import { formatDateTime } from '../shared/format'
 import { ChannelProtocolBadge } from '@/components/channel-protocol-badge'
@@ -486,46 +487,46 @@ const AutoRecPage = () => {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div>
-          <h2 className="flex items-center gap-2 text-2xl font-semibold">
-            <Sparkles className="h-6 w-6" />
-            自动录制
-          </h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            按 EPG 节目关键词自动创建任务；节目表时间变化时自动跟随，手动调整过时间的任务会脱离跟随。
-          </p>
-        </div>
-        <div className="flex w-full gap-2 sm:w-auto">
-          <Button
-            variant="outline"
-            className="flex-1 sm:flex-none"
-            disabled={syncing}
-            onClick={async () => {
-              setSyncing(true)
-              try {
-                await syncAutoRecRules()
-              } finally {
-                setSyncing(false)
-              }
-            }}
-          >
-            <RefreshCw className={syncing ? 'mr-2 h-4 w-4 animate-spin' : 'mr-2 h-4 w-4'} />
-            立即同步
-          </Button>
-          <Button onClick={openCreate} className="flex-1 sm:flex-none">
-            <Plus className="mr-2 h-4 w-4" />
-            新建自动录制规则
-          </Button>
-        </div>
-      </div>
+    <div className="space-y-5">
+      <PageHeader
+        title="自动录制"
+        description="按 EPG 节目关键词自动创建任务；节目表时间变化时自动跟随，手动调整过时间的任务会脱离跟随。"
+        actions={(
+          <>
+            <Button
+              variant="outline"
+              className="flex-1 sm:flex-none"
+              disabled={syncing}
+              onClick={async () => {
+                setSyncing(true)
+                try {
+                  await syncAutoRecRules()
+                } finally {
+                  setSyncing(false)
+                }
+              }}
+            >
+              <RefreshCw className={syncing ? 'h-4 w-4 animate-spin' : 'h-4 w-4'} />
+              立即同步
+            </Button>
+            <Button onClick={openCreate} className="flex-1 sm:flex-none">
+              <Plus className="h-4 w-4" />
+              新建自动录制规则
+            </Button>
+          </>
+        )}
+      />
 
       {autoRecRules.length === 0 ? (
         <Card>
-          <CardContent className="flex flex-col items-center justify-center gap-2 py-12 text-center">
-            <Sparkles className="h-10 w-10 text-muted-foreground" />
-            <p className="text-muted-foreground">暂无自动录制规则，点击右上角新建一条。</p>
+          <CardContent className="flex flex-col items-center justify-center gap-3 py-14 text-center">
+            <span className="grid h-12 w-12 place-items-center rounded-xl border border-border bg-muted/40 text-muted-foreground">
+              <Sparkles className="h-5 w-5" />
+            </span>
+            <div>
+              <p className="text-sm font-medium text-foreground">暂无自动录制规则</p>
+              <p className="mt-1 text-xs text-muted-foreground">点击右上角「新建自动录制规则」，按 EPG 关键词自动排程。</p>
+            </div>
           </CardContent>
         </Card>
       ) : (

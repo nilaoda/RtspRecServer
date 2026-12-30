@@ -15,6 +15,7 @@ import {
 import { toast } from 'sonner'
 
 import { ChannelProtocolBadge } from '@/components/channel-protocol-badge'
+import PageHeader from '../shared/PageHeader'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -314,25 +315,20 @@ export default function MulticastScanPage() {
       : '开始扫描'
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight">
-            <Radar className="h-5 w-5 text-primary" />
-            组播扫描
-          </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            按地址模板或范围探测组播流，识别服务名、编码、分辨率与码率，并可直接预览或添加为频道。
-          </p>
-        </div>
-        <Badge variant={statusBadgeVariant(snapshot)} className="gap-1.5">
-          <StatusIcon snapshot={snapshot} />
-          {scanStatusLabel(snapshot)}
-        </Badge>
-      </div>
+    <div className="space-y-5">
+      <PageHeader
+        title="组播扫描"
+        description="按地址模板或范围探测组播流，识别服务名、编码、分辨率与码率，并可直接预览或添加为频道。"
+        meta={(
+          <Badge variant={statusBadgeVariant(snapshot)} className="gap-1.5">
+            <StatusIcon snapshot={snapshot} />
+            {scanStatusLabel(snapshot)}
+          </Badge>
+        )}
+      />
 
-      <Card>
-        <CardHeader className="pb-3">
+      <Card className="overflow-hidden">
+        <CardHeader className="border-b border-border bg-surface px-4 py-3 sm:px-5">
           <CardTitle className="text-base">扫描配置</CardTitle>
           <CardDescription>
             支持第三、第四段地址范围，例如 239.1.{'{1-254}'}.1 或 239.1.1.{'{1-254}'}；端口支持逗号列表和范围。
@@ -541,7 +537,7 @@ export default function MulticastScanPage() {
       </Card>
 
       {snapshot && snapshot.status !== 'idle' && (
-        <Card>
+        <Card className="overflow-hidden">
           <CardContent className="space-y-3 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -571,7 +567,7 @@ export default function MulticastScanPage() {
         </Card>
       )}
 
-      <Card>
+      <Card className="overflow-hidden">
         <CardHeader className="gap-3 pb-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">

@@ -1,9 +1,10 @@
 import { useState } from 'react'
-import { CalendarClock, Plus, Timer as TimerIcon, Trash2, Pencil } from 'lucide-react'
+import { CalendarClock, Plus, Trash2, Pencil } from 'lucide-react'
 import { useAppContext } from '../../app/context'
 import { useNow } from '../shared/now-context'
 import type { RecordingTimer, TimerUpsertPayload } from '../../types'
 import { formatDateTime } from '../shared/format'
+import PageHeader from '../shared/PageHeader'
 import { ChannelProtocolBadge } from '@/components/channel-protocol-badge'
 import { nextWindowAt, describeWeekdays } from './lib/window'
 import TimerFormDialog from './TimerFormDialog'
@@ -58,32 +59,32 @@ const TimersPage = () => {
   const channelExists = (timer: RecordingTimer) => channels.some((channel) => channel.id === timer.channelId)
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div>
-          <h2 className="text-2xl font-semibold flex items-center gap-2">
-            <TimerIcon className="h-6 w-6" />
-            定时规则
-          </h2>
-          <p className="text-sm text-muted-foreground mt-1">
-            按星期和时间窗口自动创建录制任务，未来三天的计划会显示在任务列表中；命中窗口时若已有同频道任务则跳过。
-          </p>
-        </div>
-        <Button onClick={openCreate} className="w-full sm:w-auto">
-          <Plus className="mr-2 h-4 w-4" />
-          新建定时规则
-        </Button>
-      </div>
+    <div className="space-y-5">
+      <PageHeader
+        title="定时规则"
+        description="按星期和时间窗口自动创建录制任务，未来三天的计划会显示在任务列表中；命中窗口时若已有同频道任务则跳过。"
+        actions={(
+          <Button onClick={openCreate} className="w-full sm:w-auto">
+            <Plus className="h-4 w-4" />
+            新建定时规则
+          </Button>
+        )}
+      />
 
       {timers.length === 0 ? (
         <Card>
-          <CardContent className="flex flex-col items-center justify-center gap-2 py-12 text-center">
-            <CalendarClock className="h-10 w-10 text-muted-foreground" />
-            <p className="text-muted-foreground">暂无定时规则，点击右上角新建一条。</p>
+          <CardContent className="flex flex-col items-center justify-center gap-3 py-14 text-center">
+            <span className="grid h-12 w-12 place-items-center rounded-xl border border-border bg-muted/40 text-muted-foreground">
+              <CalendarClock className="h-5 w-5" />
+            </span>
+            <div>
+              <p className="text-sm font-medium text-foreground">暂无定时规则</p>
+              <p className="mt-1 text-xs text-muted-foreground">点击右上角「新建定时规则」按星期和时间窗口自动录制。</p>
+            </div>
           </CardContent>
         </Card>
       ) : (
-        <Card>
+        <Card className="overflow-hidden">
           <CardContent className="p-0">
             <div className="hidden overflow-x-auto lg:block">
               <Table>

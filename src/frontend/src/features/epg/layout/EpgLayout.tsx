@@ -2,6 +2,7 @@ import { Suspense } from 'react'
 import { RefreshCw, ArrowLeft } from 'lucide-react'
 import { useEpgContext } from '../context/useEpgContext'
 import Loading from '../../shared/Loading'
+import PageHeader from '../../shared/PageHeader'
 import { Link, Outlet, useLocation } from 'react-router-dom'
 import { Button } from "@/components/ui/button"
 import { cn } from '@/lib/utils'
@@ -28,9 +29,9 @@ export const EpgLayout: React.FC = () => {
 
   return (
     <div className={cn(
-      'flex flex-col gap-4 sm:gap-5',
+      'flex flex-col gap-4',
       isFullHeightPage
-        ? 'h-[calc(100dvh-5.5rem)] min-h-[23rem] lg:h-[calc(100dvh-6.5rem)]'
+        ? 'h-[calc(100dvh-5.5rem)] min-h-0 lg:h-[calc(100dvh-6.5rem)]'
         : 'min-h-[calc(100dvh-5.5rem)] lg:min-h-[calc(100dvh-6.5rem)]',
     )}>
       {isDetailPage ? (
@@ -43,29 +44,32 @@ export const EpgLayout: React.FC = () => {
           </Button>
         </div>
       ) : (
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b pb-3">
-          <h2 className="text-sm font-semibold text-muted-foreground">电子节目表</h2>
-          <AlertDialog>
-            <AlertDialogTrigger asChild>
-              <Button variant="outline" size="sm" disabled={loading || refreshing} className="gap-2">
-                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                {refreshing ? '正在刷新节目表...' : '刷新节目表'}
-              </Button>
-            </AlertDialogTrigger>
-            <AlertDialogContent>
-              <AlertDialogHeader>
-                <AlertDialogTitle>刷新节目表</AlertDialogTitle>
-                <AlertDialogDescription>
-                  更新节目表需要从远程服务器下载并解析大量数据，请尽量不要频繁操作。确定要继续吗？
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel>取消</AlertDialogCancel>
-                <AlertDialogAction onClick={refresh}>确定</AlertDialogAction>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
-        </div>
+        <PageHeader
+          title="节目表"
+          description="查看当前节目与各频道节目单，支持按频道和分类浏览。"
+          actions={(
+            <AlertDialog>
+              <AlertDialogTrigger asChild>
+                <Button variant="outline" disabled={loading || refreshing} className="gap-2">
+                  <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                  {refreshing ? '正在刷新节目表...' : '刷新节目表'}
+                </Button>
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>刷新节目表</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    更新节目表需要从远程服务器下载并解析大量数据，请尽量不要频繁操作。确定要继续吗？
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>取消</AlertDialogCancel>
+                  <AlertDialogAction onClick={refresh}>确定</AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+          )}
+        />
       )}
 
       <div className="flex-1 min-h-0" aria-busy={loading || refreshing}>

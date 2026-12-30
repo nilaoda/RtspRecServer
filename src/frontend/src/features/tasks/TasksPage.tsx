@@ -1,13 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
-import { Loader2, Plus, EllipsisVertical, Copy, Info, Download, Trash2, StopCircle, Ban, RefreshCw, CalendarClock, ChevronLeft, ChevronRight, FileText, FolderSearch, Pencil, Sparkles, GanttChart, List, X } from 'lucide-react'
+import { Loader2, Plus, EllipsisVertical, Copy, Info, Download, Trash2, StopCircle, Ban, RefreshCw, CalendarClock, ChevronLeft, ChevronRight, ChevronDown, FileText, FolderSearch, Pencil, GanttChart, List, X, Search, SlidersHorizontal, Check, CircleHelp, TriangleAlert, CircleAlert } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { useAppContext } from '../../app/context'
 import { useNow, useNowGetter } from '../shared/now-context'
 import { extendLiveTasks, getTaskLog, retryTask } from '../../services/api'
 import type { RecordingTaskDto, RecordingTaskRuntimeSnapshot } from '../../types'
-import { formatBytes, formatDateTime, formatDuration } from '../shared/format'
+import { formatDateTime, formatDuration } from '../shared/format'
 import {
   activeRetriesByRoot, getRecordedDurationMs, getRecordingBitrateKbps, isAutoRetry, normalizeStatus, pendingLabel, retryRootId,
   type RecordingStatusKey,
@@ -15,7 +15,7 @@ import {
 import { CancelTaskDialog, TaskRetryInfo } from '../shared/TaskRetry'
 import { useRecordingRuntime } from '../shared/useRecordingRuntime'
 import { ConflictWarning } from '../shared/ConflictWarning'
-import { ChannelProtocolBadge } from '@/components/channel-protocol-badge'
+import { ChannelProtocolBadge, getChannelProtocol } from '@/components/channel-protocol-badge'
 import ChannelLogo from '../shared/ChannelLogo'
 import TaskDetailsSheet from './TaskDetailsSheet'
 import TaskFormDialog from './TaskFormDialog'
@@ -33,19 +33,14 @@ import {
 import { getTaskFormInitialValues, type TaskFormInitialValues } from './task-form-values'
 import { canLocateRecording, canUseRecording } from './task-actions.ts'
 import { historyQuery, matchesActiveTask, rangeLabels, sourceLabels, statusLabel, tabStatuses, taskFilterChips, taskFilters } from './task-filters'
+import { formatBitrateKbps, formatPlannedDuration, formatTaskBytes, taskTimeDisplay } from './task-display'
 import { useTaskPage } from './useTaskPage'
 import TsCheckDialog from './TsCheckDialog'
 import PlayLinkMenu from '../shared/play-link-menu'
-import { tsCodecText, tsTrackText, tsVerdictClass, tsVerdictLabel } from './ts-display'
+import { tsCodecText, tsTrackText, tsVerdictLabel } from './ts-display'
 
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
 import {
   Dialog,
   DialogContent,
@@ -70,9 +65,8 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import type { TableColumnWidth } from '@/components/ui/table-column-widths'
-import { Badge } from "@/components/ui/badge"
-import { Progress } from "@/components/ui/progress"
 import { DateTimePicker } from "@/components/ui/date-time-picker"
+import { Progress } from "@/components/ui/progress"
 import { Input } from "@/components/ui/input"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import {
@@ -96,29 +90,21 @@ import {
 const canOpenTsCheck = (task: RecordingTaskDto, status: RecordingStatusKey) =>
   Boolean(task.tsCheck) || status === 'Recording'
 
-const statusVariant: Record<RecordingStatusKey, "default" | "secondary" | "destructive" | "outline"> = {
-  Pending: 'secondary', // warning -> secondary (yellowish/gray)
-  Recording: 'default', // processing -> primary (blue/black)
-  Completed: 'outline', // success -> outline (greenish via class)
-  Failed: 'destructive', // error -> destructive (red)
-  Stopped: 'secondary', // default -> secondary
-}
-
 type TaskTab = 'active' | 'completed'
 
 const PAGE_SIZE = 20
 
 const taskColumns: readonly TableColumnWidth[] = [
-  { id: 'selection', width: 36 },
-  { id: 'id', label: 'ID', width: 52 },
-  { id: 'status', label: '状态', width: 96 },
-  { id: 'displayName', label: '任务名称', width: 132, autoMin: 116, grow: true, resize: { min: 88, max: 600 } },
-  { id: 'channel', label: '频道', hideable: true, collapsePriority: 3, width: 244, autoMin: 232, grow: true, resize: { min: 120, max: 480 } },
-  { id: 'time', label: '时间', hideable: true, width: 152, autoMin: 144, resize: { min: 136, max: 320 } },
-  { id: 'duration', label: '时长 / 进度', hideable: true, width: 168, autoMin: 160, resize: { min: 156, max: 320 } },
-  { id: 'size', label: '写入速率 / 大小', hideable: true, collapsePriority: 2, width: 140, autoMin: 132, resize: { min: 120, max: 300 } },
-  { id: 'tsCheck', label: 'TS 检测', hideable: true, collapsePriority: 1, width: 156, autoMin: 144, grow: true, resize: { min: 128, max: 480 } },
-  { id: 'actions', width: 124 },
+  { id: 'selection', width: 38 },
+  { id: 'id', label: 'ID', hideable: true, defaultHidden: true, width: 48 },
+  { id: 'displayName', label: '任务名称', width: 223, autoMin: 140, grow: true, resize: { min: 88, max: 4096 } },
+  { id: 'channel', label: '频道', hideable: true, collapsePriority: 3, width: 138, autoMin: 128, resize: { min: 118, max: 480 } },
+  { id: 'status', label: '状态', width: 109 },
+  { id: 'time', label: '录制时间', hideable: true, width: 152, autoMin: 142, resize: { min: 128, max: 320 } },
+  { id: 'duration', label: '时长 / 进度', hideable: true, width: 169, autoMin: 158, resize: { min: 146, max: 320 } },
+  { id: 'size', label: '写入速率 / 大小', hideable: true, collapsePriority: 2, width: 120, autoMin: 110, resize: { min: 104, max: 300 } },
+  { id: 'tsCheck', label: 'TS 检测', hideable: true, collapsePriority: 1, width: 129, autoMin: 114, resize: { min: 104, max: 480 } },
+  { id: 'actions', width: 80 },
 ]
 
 const taskTabs: Record<TaskTab, { label: string; empty: string }> = {
@@ -150,6 +136,7 @@ type TaskDisplay = {
   recordedDuration: number | null
   progress: number
   bitrateDisplay: string
+  ratePending: boolean
   isFinished: boolean
   canEditEndTime: boolean
   canEditTaskTime: boolean
@@ -191,7 +178,8 @@ const getTaskDisplay = (task: RecordingTaskDto, nowMs: number, retries: Map<numb
       : (plannedDuration > 0 && recordedDuration != null ? Math.min(100, Math.max(0, (recordedDuration / plannedDuration) * 100)) : 0)
 
   const bitrateKbps = getRecordingBitrateKbps(task, Number.isFinite(finishedAt) ? finishedAt : nowMs)
-  const bitrateDisplay = bitrateKbps > 0 ? `${bitrateKbps.toFixed(1)} kbps` : '--'
+  const ratePending = normalizedStatus === 'Recording' && task.isHls && task.isLive && bitrateKbps <= 0
+  const bitrateDisplay = ratePending ? '测量中' : formatBitrateKbps(bitrateKbps)
 
   return {
     normalizedStatus,
@@ -202,6 +190,7 @@ const getTaskDisplay = (task: RecordingTaskDto, nowMs: number, retries: Map<numb
     recordedDuration,
     progress,
     bitrateDisplay,
+    ratePending,
     isFinished: tabStatuses.completed.includes(normalizedStatus),
     canEditEndTime: canEditTaskEndTime(normalizedStatus, task.isHls, task.isLive),
     canEditTaskTime: canEditTaskTime(normalizedStatus),
@@ -227,17 +216,37 @@ const getTaskDownloadUrl = (task: RecordingTaskDto) =>
 const getTaskPlayPath = (task: RecordingTaskDto) =>
   `/api/tasks/${task.id}/play/${encodeURIComponent(getTaskDownloadFileName(task))}`
 
-const TaskStatusBadge = ({ status, skipped }: { status: RecordingStatusKey; skipped?: boolean }) => (
-  <Badge variant={statusVariant[status]} className={cn(
-    "whitespace-nowrap",
-    status === 'Completed' && "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400 border-green-200 dark:border-green-800",
-    status === 'Failed' && "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400 border-red-200 dark:border-red-800",
-    status === 'Pending' && "bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400 border-yellow-200 dark:border-yellow-800",
-    status === 'Recording' && "animate-pulse"
-  )}>
-    {skipped ? '已跳过' : statusLabel[status]}
-  </Badge>
-)
+const TaskStatusIndicator = ({ status, skipped }: { status: RecordingStatusKey; skipped?: boolean }) => {
+  const label = skipped ? '已跳过' : statusLabel[status]
+  const dot = skipped
+    ? 'bg-muted-foreground/50'
+    : status === 'Recording'
+      ? 'bg-success'
+      : status === 'Completed'
+        ? 'bg-success'
+        : status === 'Failed'
+          ? 'bg-destructive'
+          : status === 'Stopped'
+            ? 'bg-warning'
+            : 'bg-muted-foreground/55'
+  const tone = skipped
+    ? 'text-muted-foreground'
+    : status === 'Recording'
+      ? 'font-medium text-primary'
+      : status === 'Completed'
+        ? 'text-success'
+        : status === 'Failed'
+          ? 'font-medium text-destructive'
+          : status === 'Stopped'
+            ? 'text-warning'
+            : 'text-muted-foreground'
+  return (
+    <span className={cn('inline-flex items-center gap-1.5 whitespace-nowrap text-[13px] leading-5', tone)}>
+      <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', dot)} aria-hidden="true" />
+      {label}
+    </span>
+  )
+}
 
 const TaskStatusDetail = ({ task, status, runtime, onViewFailure }: {
   task: RecordingTaskDto
@@ -248,9 +257,13 @@ const TaskStatusDetail = ({ task, status, runtime, onViewFailure }: {
   const now = useNow()
   if (status === 'Failed' && task.errorMessage) {
     return (
-      <Button variant="link" className="mt-1 h-auto px-0 py-0 text-xs" onClick={() => onViewFailure(task)}>
+      <button
+        type="button"
+        className="mt-0.5 block max-w-full truncate text-left text-xs text-destructive hover:underline"
+        onClick={() => onViewFailure(task)}
+      >
         失败详情
-      </Button>
+      </button>
     )
   }
 
@@ -258,7 +271,11 @@ const TaskStatusDetail = ({ task, status, runtime, onViewFailure }: {
   const sharedCount = runtime?.sharedTaskCounts[task.id] ?? 0
   const detail = status === 'Pending' ? pendingLabel(task, reason, now.getTime())
     : status === 'Recording' && sharedCount > 1 ? `共享收流 · ${sharedCount} 个任务` : null
-  return detail && <div className="mt-1 text-xs text-muted-foreground">{detail}</div>
+  return detail && (
+    <div className="mt-0.5 max-w-full truncate text-xs leading-4 text-muted-foreground" title={detail}>
+      {detail}
+    </div>
+  )
 }
 
 const TaskProgress = ({
@@ -266,23 +283,130 @@ const TaskProgress = ({
   plannedDuration,
   progress,
   status,
+  pending = false,
 }: {
   recordedDuration: number | null
   plannedDuration: number
   progress: number
   status: RecordingStatusKey
-}) => (
-  <div className="w-full space-y-1">
-    <div className="flex justify-between gap-2 whitespace-nowrap font-mono text-xs">
-      <span>{recordedDuration == null ? '--:--:--' : formatDuration(recordedDuration)}</span>
-      <span className="text-muted-foreground">/ {formatDuration(plannedDuration)}</span>
+  pending?: boolean
+}) => {
+  if (pending) {
+    return <span className="text-xs text-muted-foreground">计划 {formatPlannedDuration(plannedDuration)}</span>
+  }
+  return (
+    <div className="w-full space-y-1.5">
+      <div className="flex flex-wrap items-baseline gap-x-1.5 whitespace-nowrap font-mono text-[13px] leading-5 tabular-nums">
+        <span className="font-medium text-foreground">
+          {recordedDuration == null ? '--:--:--' : formatDuration(recordedDuration)}
+        </span>
+        <span className="text-xs text-muted-foreground">
+          / {plannedDuration > 0 ? formatDuration(plannedDuration) : '--:--:--'}
+        </span>
+      </div>
+      <Progress
+        value={progress}
+        className="h-1"
+        indicatorClassName={cn(
+          status === 'Failed'
+            ? 'bg-destructive'
+            : status === 'Stopped'
+              ? 'bg-warning'
+              : 'bg-success',
+        )}
+      />
     </div>
-    <Progress value={progress} className="h-1.5" indicatorClassName={cn(
-      status === 'Failed' ? 'bg-destructive' :
-      status === 'Stopped' ? 'bg-yellow-500' :
-      status === 'Completed' ? 'bg-green-500' :
-      'bg-primary'
-    )} />
+  )
+}
+
+const TsVerdictCell = ({ task, status, onOpen, className }: {
+  task: RecordingTaskDto
+  status: RecordingStatusKey
+  onOpen: () => void
+  className?: string
+}) => {
+  if (!task.tsCheck) {
+    if (status === 'Recording') {
+      return (
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          aria-label="TS 检测详情：检测中"
+          onClick={onOpen}
+          className={cn('inline-flex items-center gap-1.5 whitespace-nowrap rounded-sm text-xs text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring', className)}
+        >
+          <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+          检测中
+        </button>
+      )
+    }
+    return <span className={cn('text-xs text-muted-foreground', className)}>—</span>
+  }
+
+  const verdict = task.tsCheck.verdict
+  const warning = verdict === 'warning'
+  const error = verdict === 'error'
+  const label = verdict === 'pass'
+    ? '正常'
+    : warning
+      ? (task.tsCheck.warningCount > 0 ? `${task.tsCheck.warningCount} 警告` : '警告')
+      : error
+        ? (task.tsCheck.errorCount > 0 ? `${task.tsCheck.errorCount} 异常` : '异常')
+        : tsVerdictLabel[verdict] ?? '未知'
+  const Icon = error ? CircleAlert : warning ? TriangleAlert : verdict === 'pass' ? Check : CircleHelp
+  const tone = error
+    ? 'font-medium text-destructive'
+    : warning
+      ? 'font-medium text-warning'
+      : 'text-muted-foreground'
+
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          aria-label={`TS 检测详情：${tsVerdictLabel[verdict] ?? '未知'}，错误 ${task.tsCheck.errorCount}，警告 ${task.tsCheck.warningCount}`}
+          onClick={onOpen}
+          className={cn(
+            'inline-flex max-w-full items-center gap-1.5 whitespace-nowrap rounded-sm text-xs leading-5 outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50',
+            tone,
+            className,
+          )}
+        >
+          <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span className="truncate">{label}</span>
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="top" align="start" className="max-w-[260px] space-y-1 text-xs">
+        <div className="font-medium">
+          TS 检测：{tsVerdictLabel[verdict] ?? '未知'} · 错误 {task.tsCheck.errorCount} · 警告 {task.tsCheck.warningCount}
+        </div>
+        <div>视频：{tsTrackText(task.tsCheck.videoTracks, task.tsCheck.video)} · 音频：{tsTrackText(task.tsCheck.audioTracks, task.tsCheck.audio)}</div>
+        <div>码率 {task.tsCheck.bitrateKbps.toFixed(0)} kbps</div>
+        <div className="text-muted-foreground">点击查看完整扫描结果</div>
+      </TooltipContent>
+    </Tooltip>
+  )
+}
+
+const FilterSelect = ({ label, value, onChange, className, children }: {
+  label: string
+  value: string
+  onChange: (value: string) => void
+  className?: string
+  children: ReactNode
+}) => (
+  <div className={cn('relative min-w-0 flex-1 sm:flex-none', className)}>
+    <select
+      aria-label={label}
+      value={value}
+      onChange={event => onChange(event.target.value)}
+      className="h-9 w-full appearance-none rounded-lg border border-input bg-background px-3 pr-8 text-[13px] text-foreground outline-none transition-colors hover:border-primary/40 focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/15"
+    >
+      {children}
+    </select>
+    <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
   </div>
 )
 
@@ -376,7 +500,11 @@ const TasksPage = () => {
   const [extending, setExtending] = useState(false)
 
   const taskCounts = { active: tasks.length, completed: historyTotal }
-  const emptyRateLabel = tasks.some(task => normalizeStatus(task.status) === 'Recording') ? '测量中' : '无录制任务'
+  const showIdColumn = layout.visibleColumns.some(column => column.id === 'id')
+  const recordingCount = tasks.filter(task => normalizeStatus(task.status) === 'Recording').length
+  const totalRateLabel = totalBitrateKbps > 0
+    ? formatBitrateKbps(totalBitrateKbps)
+    : recordingCount > 0 ? '测量中' : '无录制任务'
   const runtime = useRecordingRuntime(activeTab === 'active' && !loading && tasks.length > 0)
   const visibleTasks = useMemo(() => {
     if (linkedTaskId !== null) return linkedTask ? [linkedTask] : []
@@ -425,7 +553,7 @@ const TasksPage = () => {
     const name = task.displayName || task.taskName || `#${task.id}`
     return (
       <button type="button" aria-haspopup="dialog" title={name}
-        className="block min-w-0 max-w-full flex-1 truncate rounded-sm text-left text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+        className="block min-w-0 max-w-full truncate rounded-sm text-left text-[14px] font-semibold leading-5 text-foreground underline-offset-4 transition-colors hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
         onClick={event => {
           drawerTrigger.current = event.currentTarget
           setDrawerTaskId(task.id)
@@ -747,30 +875,32 @@ const TasksPage = () => {
     const { normalizedStatus, isFinished, canEditEndTime, canEditTaskTime, canFollowAutoRec, canRetry } = display
     const hasRecording = canUseRecording(task)
     const title = task.displayName || task.taskName || `#${task.id}`
+    const actionButton = 'h-8 w-8 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground lg:h-7 lg:w-6'
     return (
-      <div className="flex shrink-0 items-center justify-end gap-1">
+      <div className="flex shrink-0 items-center justify-end gap-0">
         {canEditTaskTime && (
-          <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => openTaskTimeEditor(task)}
+          <Button variant="ghost" size="icon" className={actionButton} onClick={() => openTaskTimeEditor(task)}
             aria-label="编辑待启动任务" title="编辑时间和任务名称">
-            <Pencil />
+            <Pencil className="h-[15px] w-[15px]" />
           </Button>
         )}
         {normalizedStatus === 'Recording' && canEditEndTime && (
-          <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => openEndTimeEditor(task)}
+          <Button variant="ghost" size="icon" className={actionButton} onClick={() => openEndTimeEditor(task)}
             aria-label="修改结束时间" title="修改结束时间">
-            <CalendarClock />
+            <CalendarClock className="h-[15px] w-[15px]" />
           </Button>
         )}
         {canRetry && (
-          <Button variant="ghost" size="sm" className="h-8 gap-1 px-1.5 text-xs lg:w-8 lg:px-0" onClick={() => openRetry(task)}
+          <Button variant="ghost" size="icon" className={actionButton} onClick={() => openRetry(task)}
             aria-label="重试任务" title="重试任务">
-            <RefreshCw /><span className="lg:hidden">重试</span>
+            <RefreshCw className="h-[15px] w-[15px]" />
           </Button>
         )}
         {hasRecording && (
           <PlayLinkMenu
             path={getTaskPlayPath(task)}
             name={getTaskDownloadFileName(task)}
+            className={actionButton}
             recordingInfo={{
               fileName: getTaskDownloadFileName(task),
               fileSizeBytes: task.bytesWritten,
@@ -780,8 +910,8 @@ const TasksPage = () => {
         )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon" className="h-8 w-8" aria-label={`任务 #${task.id} 更多操作`} title="更多操作">
-              <EllipsisVertical />
+            <Button variant="ghost" size="icon" className={actionButton} aria-label={`任务 #${task.id} 更多操作`} title="更多操作">
+              <EllipsisVertical className="h-[15px] w-[15px]" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="max-w-[min(85vw,20rem)]">
@@ -835,62 +965,126 @@ const TasksPage = () => {
     )
   }
 
+  // 桌面表格和移动卡片共用同一份派生数据，避免每秒重复查找频道、规则和格式化时间。
+  const rows = showTimeline ? [] : pagedTasks.map(task => {
+    const display = getTaskDisplay(task, now.getTime(), retries)
+    const { start, displayStart, startedAt } = display
+    const channel = channels.find(item => item.id === task.channelId)
+    const rule = task.autoRecRuleId == null ? null : autoRecRules.find(item => item.id === task.autoRecRuleId)
+    const kindLabel = task.isLookback ? '回看' : task.isLive ? '直播' : '回放'
+    const sourceSummary = task.autoRecRuleId != null
+      ? `自动录制 · ${rule?.name ?? task.autoRecRuleId}${task.autoRecOverride ? ' · 已手动调整' : ''}`
+      : task.timerId != null ? '定时规则' : null
+    const end = parseTaskTime(task.endTime)
+    const startText = formatDateTime(new Date(displayStart))
+    const endText = formatDateTime(new Date(end))
+    const timeTitle = task.isLive && displayStart !== start
+      ? `${Number.isFinite(startedAt) ? '实际' : '预计'}开始 ${startText}；预约开始 ${formatDateTime(new Date(start))}；结束 ${endText}`
+      : `${startText} – ${endText}`
+    return {
+      task, display, channel, kindLabel, sourceSummary, timeTitle,
+      selected: selectedTaskIds.has(task.id),
+      timeDisplay: taskTimeDisplay(displayStart, end, now.getTime()),
+    }
+  })
+
   return (
-    <div className="space-y-2 sm:space-y-6">
-      <div className={cn('flex items-center justify-between gap-4', !totalBitrateKbps && 'hidden sm:flex')}>
-          <Button onClick={() => setCreateOpen(true)} className="hidden sm:flex">
-            <Plus className="mr-2 h-4 w-4" />
-            新建录制任务
-          </Button>
-          
-          <div className="flex items-center gap-2 text-sm bg-card p-2 px-4 rounded-full border shadow-sm">
-            <span className="text-muted-foreground">实时写入速率</span>
-            <span className={cn("font-mono font-bold", totalBitrateKbps > 0 ? "text-green-500" : "text-muted-foreground")}>
-                {totalBitrateKbps > 0 ? `${totalBitrateKbps.toFixed(1)} kbps` : emptyRateLabel}
+    <TooltipProvider delayDuration={250}>
+      <div className="min-w-0 lg:flex lg:h-full lg:min-h-0 lg:flex-col">
+        <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-2 sm:gap-x-3">
+          <h1 className="order-1 text-[24px] font-bold leading-tight tracking-tight text-foreground sm:text-[26px]">任务管理</h1>
+          <div className="order-3 flex basis-full flex-wrap items-center gap-x-2 gap-y-1 text-[13px] sm:order-2 sm:basis-auto">
+            <span className={cn(
+              'inline-flex items-center gap-1.5 font-medium',
+              recordingCount > 0 ? 'text-primary' : 'text-muted-foreground',
+            )}>
+              <span
+                className={cn('h-1.5 w-1.5 rounded-full', recordingCount > 0 ? 'bg-success' : 'bg-muted-foreground/50')}
+                aria-hidden="true"
+              />
+              {recordingCount} 项录制中
+            </span>
+            <span className="text-muted-foreground/45" aria-hidden="true">·</span>
+            <span className="text-muted-foreground">
+              总写入{' '}
+              <span className={cn(
+                'tabular-nums',
+                totalBitrateKbps > 0 ? 'font-semibold text-foreground' : 'font-normal text-muted-foreground',
+              )}>
+                {totalRateLabel}
+              </span>
             </span>
           </div>
-      </div>
+          <Button onClick={() => setCreateOpen(true)} className="order-2 ml-auto h-9 shrink-0 px-3 sm:order-3 sm:px-3.5">
+            <Plus className="h-4 w-4" />
+            <span className="hidden sm:inline">新建录制任务</span>
+            <span className="sm:hidden">新建</span>
+          </Button>
+        </div>
 
-      <Card>
-        <Tabs
-          value={activeTab}
-          onValueChange={resetFilters}
-        >
-          <CardHeader className="flex flex-row flex-nowrap items-center gap-2 space-y-0 border-b p-2 sm:flex-wrap sm:gap-3 sm:px-6 sm:py-3">
-            <CardTitle className="hidden text-lg font-medium sm:block">{showTimeline ? '录制时间轴' : '任务列表'}</CardTitle>
-            <span className="hidden text-xs tabular-nums text-muted-foreground sm:order-last sm:ml-auto sm:block">全部 {tasks.length + historyTotal} 条</span>
-            <TabsList className="grid h-auto w-full grid-cols-2 gap-1 sm:order-none sm:inline-flex sm:w-auto">
+        <Tabs value={activeTab} onValueChange={resetFilters} className="mt-4 lg:flex lg:min-h-0 lg:flex-1 lg:flex-col">
+          <div className="flex shrink-0 flex-wrap items-end justify-between gap-x-2 gap-y-2 border-b border-border sm:gap-x-3">
+            <TabsList className="h-auto gap-4 rounded-none bg-transparent p-0 text-muted-foreground sm:gap-6">
               {(Object.keys(taskTabs) as TaskTab[]).map((tab) => (
                 <TabsTrigger
                   key={tab}
                   value={tab}
-                  className="w-full justify-center gap-2 px-2 py-1.5 text-xs sm:w-auto sm:px-3 sm:text-sm"
+                  className="relative h-9 gap-2 rounded-none border-0 bg-transparent px-0 pb-2.5 pt-1 text-[13px] font-medium shadow-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 data-[state=active]:bg-transparent data-[state=active]:text-primary data-[state=active]:shadow-none"
                 >
                   {taskTabs[tab].label}
-                  <span
-                    className={cn(
-                      "min-w-[20px] rounded-full px-1.5 py-0.5 text-center font-mono text-[10px] tabular-nums",
-                      activeTab === tab
-                        ? "bg-primary/10 text-primary"
-                        : "bg-background/70 text-muted-foreground",
-                    )}
-                  >
+                  <span className={cn(
+                    'min-w-5 rounded-md px-1.5 py-0.5 text-center font-mono text-[10px] leading-4 tabular-nums',
+                    activeTab === tab ? 'bg-secondary text-primary' : 'bg-muted text-muted-foreground',
+                  )}>
                     {taskCounts[tab]}
                   </span>
+                  {activeTab === tab && (
+                    <span className="absolute inset-x-0 -bottom-px h-0.5 rounded-full bg-primary" aria-hidden="true" />
+                  )}
                 </TabsTrigger>
               ))}
             </TabsList>
-            {!showTimeline && <TableLayoutMenu layout={layout} />}
-            <Button size="icon" className="h-9 w-9 shrink-0 sm:hidden" aria-label="新建录制任务" onClick={() => setCreateOpen(true)}>
-              <Plus className="h-4 w-4" />
-            </Button>
-          </CardHeader>
-          <CardContent className="p-0">
-            <TabsContent value={activeTab} className="m-0">
-              {linkedTaskId === null && (
-                <div className="flex flex-wrap items-center gap-2 border-b p-2 sm:px-4 sm:py-3">
-                  <Input type="search" className="h-9 min-w-32 flex-1 sm:max-w-sm" placeholder="搜索任务、频道或 ID"
-                    aria-label="搜索任务、频道或 ID" value={searchDraft}
+            {activeTab === 'active' && (
+              <div className="mb-2 ml-auto flex items-center rounded-lg border border-border bg-surface p-0.5" role="group" aria-label="视图切换">
+                <button
+                  type="button"
+                  aria-pressed={!showTimeline}
+                  onClick={() => { if (showTimeline) toggleView() }}
+                  className={cn(
+                    'inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/40 sm:gap-1.5 sm:px-2.5',
+                    !showTimeline ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  <List className="h-3.5 w-3.5" aria-hidden="true" />
+                  列表
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={showTimeline}
+                  onClick={() => { if (!showTimeline) toggleView() }}
+                  className={cn(
+                    'inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/40 sm:gap-1.5 sm:px-2.5',
+                    showTimeline ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  <GanttChart className="h-3.5 w-3.5" aria-hidden="true" />
+                  时间轴
+                </button>
+              </div>
+            )}
+          </div>
+
+          <TabsContent value={activeTab} className="m-0 lg:flex lg:min-h-0 lg:flex-1 lg:flex-col">
+            {linkedTaskId === null && (
+              <div className="mt-4 flex shrink-0 flex-wrap items-center gap-2">
+                <div className="relative min-w-0 flex-1 sm:max-w-[280px]">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+                  <Input
+                    type="search"
+                    className="h-9 w-full pl-8"
+                    placeholder="搜索任务、频道或 ID"
+                    aria-label="搜索任务、频道或 ID"
+                    value={searchDraft}
                     onChange={event => {
                       const value = event.target.value
                       setSearchDraft(value)
@@ -902,489 +1096,453 @@ const TasksPage = () => {
                       const value = event.currentTarget.value
                       setSearchDraft(value)
                       updateFilter('q', value)
-                    }} />
-                  <Button size="sm" variant={filterCount ? 'secondary' : 'outline'} className="sm:hidden"
-                    aria-expanded={showFilters} onClick={() => setShowFilters(!showFilters)}>
-                    筛选{filterCount > 0 && ` (${filterCount})`}
-                  </Button>
-                  {activeTab === 'active' && (
-                    <Button size="sm" variant="outline" onClick={toggleView} className="sm:order-last sm:ml-auto">
-                      {showTimeline ? <><List />列表</> : <><GanttChart />时间轴</>}
-                    </Button>
-                  )}
-                  <div className={cn('w-full flex-wrap items-center gap-2 sm:contents', showFilters ? 'flex' : 'hidden')}>
-                    <select aria-label="任务状态" className="h-9 rounded-md border bg-card px-2 text-sm"
-                      value={filters.status ?? ''} onChange={event => updateFilter('status', event.target.value)}>
-                      <option value="">全部状态</option>
-                      {tabStatuses[activeTab].map(status => <option key={status} value={status}>{statusLabel[status]}</option>)}
-                    </select>
-                    <select aria-label="任务来源" className="h-9 rounded-md border bg-card px-2 text-sm"
-                      value={filters.source ?? ''} onChange={event => updateFilter('source', event.target.value)}>
-                      <option value="">全部来源</option>
-                      {Object.entries(sourceLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-                    </select>
-                    {!showTimeline && (
-                      <select aria-label="任务时间" className="h-9 rounded-md border bg-card px-2 text-sm"
-                        value={filters.range ?? ''} onChange={event => updateFilter('range', event.target.value)}>
-                        <option value="">全部时间</option>
-                        {[activeTab === 'active' ? 'next' : 'recent', 'today', 'yesterday', 'week', 'custom'].map(key => (
-                          <option key={key} value={key}>{rangeLabels[key]}</option>
-                        ))}
-                      </select>
-                    )}
-                    {filters.range === 'custom' && (
-                      <div className="flex w-full flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                        {activeTab === 'active' ? '计划开始' : '任务结束'}
-                        <Input type="date" className="h-9 w-36" aria-label="起始日期" max={filters.end} value={filters.start}
-                          onChange={event => updateFilter('start', event.target.value)} />
-                        至
-                        <Input type="date" className="h-9 w-36" aria-label="截止日期" min={filters.start} value={filters.end}
-                          onChange={event => updateFilter('end', event.target.value)} />
-                      </div>
-                    )}
-                  </div>
+                    }}
+                  />
                 </div>
-              )}
-              {linkedTaskId === null && hasFilters && (
-                <div className="flex flex-wrap items-center gap-1.5 border-b bg-muted/20 px-2 py-1.5 text-xs sm:px-4" aria-label="已选筛选条件" role="group">
-                  {chips.map(({ key, label }) => (
-                    <button key={key} type="button" title={label} aria-label={`移除筛选：${label}`}
-                      className="inline-flex min-h-8 min-w-0 max-w-full items-center gap-1 rounded-md border bg-background px-2 hover:bg-muted sm:min-h-7"
-                      onClick={() => updateFilter(key, '')}>
-                      <span className="truncate">{label}</span>
-                      <X aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-                    </button>
-                  ))}
-                  <Button size="sm" variant="ghost" className="h-8 px-2 text-xs sm:h-7" onClick={clearFilters}>清除全部</Button>
+                <Button
+                  size="sm"
+                  variant={filterCount ? 'secondary' : 'outline'}
+                  className="h-9 px-3 text-[13px] lg:hidden"
+                  aria-expanded={showFilters}
+                  onClick={() => setShowFilters(!showFilters)}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  筛选{filterCount > 0 && ` (${filterCount})`}
+                </Button>
+                <div className={cn('w-full flex-wrap items-center gap-2 lg:flex lg:w-auto', showFilters ? 'flex' : 'hidden')}>
+                  <FilterSelect
+                    label="任务状态"
+                    value={filters.status ?? ''}
+                    onChange={value => updateFilter('status', value)}
+                    className="lg:w-[108px]"
+                  >
+                    <option value="">全部状态</option>
+                    {tabStatuses[activeTab].map(status => <option key={status} value={status}>{statusLabel[status]}</option>)}
+                  </FilterSelect>
+                  <FilterSelect
+                    label="任务来源"
+                    value={filters.source ?? ''}
+                    onChange={value => updateFilter('source', value)}
+                    className="lg:w-[116px]"
+                  >
+                    <option value="">全部来源</option>
+                    {Object.entries(sourceLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                  </FilterSelect>
                   {!showTimeline && (
-                    <span role="status" className="ml-auto whitespace-nowrap text-muted-foreground tabular-nums">
-                      {loading ? '查询中…' : remote?.error ? '查询失败' : `匹配 ${total} / ${taskCounts[activeTab]} 条`}
-                    </span>
-                  )}
-                </div>
-              )}
-              {linkedTaskId !== null && (
-                <div className="flex flex-wrap gap-2 border-b px-4 py-2">
-                  {location.state?.fromRecordings && (
-                    <Button size="sm" variant="outline" onClick={() => navigate(-1)}><ChevronLeft />返回录像列表</Button>
-                  )}
-                  <Button size="sm" variant="outline" onClick={() => timeline ? updateFilter('task', '') : resetFilters(activeTab)}>
-                    {timeline ? '返回时间轴' : '返回全部任务'}
-                  </Button>
-                </div>
-              )}
-              {showTimeline ? (
-                <TaskTimeline tasks={visibleTasks} now={now} runtime={runtime} onDate={date => updateFilter('date', date)} />
-              ) : <>
-              <div className={cn('flex flex-wrap items-center justify-between gap-2 border-b bg-muted/20 px-4 py-2',
-                !selectedCount && (pagedTasks.length ? 'lg:hidden' : 'hidden'))}>
-                <div className="flex items-center gap-3">
-                  <label className="flex items-center gap-2 text-xs text-muted-foreground lg:hidden">
-                    <input
-                      type="checkbox"
-                      className="h-4 w-4 accent-primary"
-                      checked={allPageSelected}
-                      ref={(input) => {
-                        if (input) input.indeterminate = somePageSelected
-                      }}
-                      onChange={togglePageSelection}
-                      aria-label="全选当前页任务"
-                    />
-                    全选本页
-                  </label>
-                  {selectedCount > 0 && <span className="text-xs text-muted-foreground">已选 {selectedCount} 项</span>}
-                </div>
-                {selectedCount > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {selectedLiveRecordingIds.length > 0 && (
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button type="button" variant="outline" size="sm" className="h-8" disabled={extending}>
-                            <CalendarClock className="mr-1 h-3.5 w-3.5" />
-                            {extending ? '正在延长…' : '批量延长'}
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                          <DropdownMenuLabel>选中的 {selectedLiveRecordingIds.length} 条直播录制</DropdownMenuLabel>
-                          {[5, 15, 30].map((minutes) => (
-                            <DropdownMenuItem key={minutes} onSelect={() => void onBulkExtend(minutes)}>延长 {minutes} 分钟</DropdownMenuItem>
-                          ))}
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    )}
-                    {selectedRecordingIds.length > 0 && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="h-8"
-                        onClick={() => setBulkStopConfirmOpen(true)}
-                        title="仅停止正在录制的任务"
-                      >
-                        <StopCircle className="mr-1 h-3.5 w-3.5" />
-                        停止录制
-                      </Button>
-                    )}
-                    {selectedDeletableIds.length > 0 && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="h-8"
-                        onClick={() => setBulkDeleteConfirmOpen(true)}
-                        title="删除任务记录；等待中的任务会被取消，录像文件不会删除"
-                      >
-                        <Trash2 className="mr-1 h-3.5 w-3.5" />
-                        删除记录
-                      </Button>
-                    )}
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="h-8"
-                      onClick={clearSelection}
+                    <FilterSelect
+                      label="任务时间"
+                      value={filters.range ?? ''}
+                      onChange={value => updateFilter('range', value)}
+                      className="lg:w-[116px]"
                     >
-                      取消选择
-                    </Button>
+                      <option value="">全部时间</option>
+                      {[activeTab === 'active' ? 'next' : 'recent', 'today', 'yesterday', 'week', 'custom'].map(key => (
+                        <option key={key} value={key}>{rangeLabels[key]}</option>
+                      ))}
+                    </FilterSelect>
+                  )}
+                  {filters.range === 'custom' && (
+                    <div className="flex w-full basis-full flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                      {activeTab === 'active' ? '计划开始' : '任务结束'}
+                      <Input type="date" className="h-9 w-36" aria-label="起始日期" max={filters.end} value={filters.start}
+                        onChange={event => updateFilter('start', event.target.value)} />
+                      至
+                      <Input type="date" className="h-9 w-36" aria-label="截止日期" min={filters.start} value={filters.end}
+                        onChange={event => updateFilter('end', event.target.value)} />
+                    </div>
+                  )}
+                </div>
+                {!showTimeline && (
+                  <div className="ml-auto hidden lg:block">
+                    <TableLayoutMenu layout={layout} />
                   </div>
                 )}
               </div>
-              <div className="hidden rounded-md lg:block">
-                <ResizableTable layout={layout}>
-                  <TableHeader>
-                    <TableRow className="bg-card hover:bg-muted">
-                        <TableHead>
-                            <input
-                                type="checkbox"
-                                className="h-4 w-4 accent-primary"
-                                checked={allPageSelected}
-                                ref={(input) => {
-                                    if (input) input.indeterminate = somePageSelected
-                                }}
-                                onChange={togglePageSelection}
-                                aria-label="全选当前页任务"
-                            />
-                        </TableHead>
-                        <ResizableTableHead columnId="id" />
-                        <ResizableTableHead columnId="status" />
-                        <ResizableTableHead columnId="displayName" />
-                        <ResizableTableHead columnId="channel" />
-                        <ResizableTableHead columnId="time" />
-                        <ResizableTableHead columnId="duration" />
-                        <ResizableTableHead columnId="size" />
-                        <ResizableTableHead columnId="tsCheck" />
-                        <TableHead className="sticky right-0 z-20 bg-inherit text-right shadow-[-1px_0_hsl(var(--border))]">操作</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {pagedTasks.length === 0 ? (
-                        <TableRow>
-                            <TableCell colSpan={layout.visibleColumns.length} className="h-24 text-center">
-                                {emptyMessage}
-                            </TableCell>
-                        </TableRow>
-                    ) : (
-                        pagedTasks.map((task) => {
-                            const display = getTaskDisplay(task, now.getTime(), retries)
-                            const {
-                                normalizedStatus,
-                                start,
-                                startedAt,
-                                displayStart,
-                                plannedDuration,
-                                recordedDuration,
-                                progress,
-                                bitrateDisplay,
-                                activeRetry,
-                            } = display
-                            const channel = channels.find((item) => item.id === task.channelId)
-                            const autoRecRule = autoRecRules.find((rule) => rule.id === task.autoRecRuleId)
-                            const selected = selectedTaskIds.has(task.id)
-
-                            return (
-                                <TableRow key={task.id} className={cn('bg-card hover:bg-muted', selected && 'bg-accent')}>
-                                    <TableCell>
-                                        <input
-                                            type="checkbox"
-                                            className="h-4 w-4 accent-primary"
-                                            checked={selected}
-                                            onChange={() => toggleTaskSelection(task.id)}
-                                            aria-label={`选择任务 ${task.displayName || task.id}`}
-                                        />
-                                    </TableCell>
-                                    <TableCell className="font-mono text-xs">{task.id}</TableCell>
-                                    <TableCell>
-                                        <TaskStatusBadge status={normalizedStatus} skipped={task.isSkipped} />
-                                        <TaskStatusDetail task={task} status={normalizedStatus} runtime={runtime} onViewFailure={onViewFailure} />
-                                    </TableCell>
-                                    <TableCell>
-                                        {renderTaskName(task)}
-                                        <TaskRetryInfo task={task} linkParent activeRetry={activeRetry} />
-                                        {task.autoRecRuleId != null && (
-                                            <div className="mt-1 flex flex-wrap gap-1">
-                                                <Badge variant="outline" className="gap-1 px-1 py-0 text-[10px]">
-                                                    <Sparkles className="h-2.5 w-2.5" />
-                                                    自动{autoRecRule ? ` · ${autoRecRule.name}` : ''}
-                                                </Badge>
-                                                {task.autoRecOverride && (
-                                                    <Badge variant="secondary" className="px-1 py-0 text-[10px]">已手动调整</Badge>
-                                                )}
-                                            </div>
-                                        )}
-                                    </TableCell>
-                                    <ResizableTableCell columnId="channel">
-                                        <div className="flex min-w-0 items-center gap-2" title={`${task.channelId} - ${task.channelName}`}>
-                                            <ChannelLogo name={task.channelName} className="h-6 w-10" />
-                                            <div className="flex min-w-0 flex-col gap-0.5 text-sm text-muted-foreground">
-                                                <span className="truncate">{task.channelId} - {task.channelName}</span>
-                                                {(channel || task.isLive || task.timerId) && (
-                                                    <div className="flex flex-wrap items-center gap-1">
-                                                        {channel && <ChannelProtocolBadge url={channel.url} />}
-                                                        {task.isLive && (
-                                                            <Badge variant="outline" className="shrink-0 px-1 py-0 text-[10px]">直播</Badge>
-                                                        )}
-                                                        {task.timerId && (
-                                                            <Badge variant="outline" className="shrink-0 px-1 py-0 text-[10px]">定时</Badge>
-                                                        )}
-                                                    </div>
-                                                )}
-                                            </div>
-                                        </div>
-                                    </ResizableTableCell>
-                                    <ResizableTableCell columnId="time">
-                                        <div
-                                            className="flex flex-col text-xs text-muted-foreground"
-                                            title={task.isLive && displayStart !== start
-                                                ? Number.isFinite(startedAt)
-                                                    ? `实际开始；预约开始：${formatDateTime(new Date(start))}`
-                                                    : `预计开始；预约开始：${formatDateTime(new Date(start))}`
-                                                : undefined}
-                                        >
-                                            <span className="whitespace-nowrap">{formatDateTime(new Date(displayStart))}</span>
-                                            <span className="whitespace-nowrap">{formatDateTime(new Date(task.endTime))}</span>
-                                        </div>
-                                    </ResizableTableCell>
-                                    <ResizableTableCell columnId="duration">
-                                        <TaskProgress
-                                            recordedDuration={recordedDuration}
-                                            plannedDuration={plannedDuration}
-                                            progress={progress}
-                                            status={normalizedStatus}
-                                        />
-                                    </ResizableTableCell>
-                                    <ResizableTableCell columnId="size">
-                                        <div className="flex flex-col text-xs w-full">
-                                            <span className="font-mono whitespace-nowrap">{bitrateDisplay}</span>
-                                            <span className="text-muted-foreground whitespace-nowrap">{formatBytes(task.bytesWritten)}</span>
-                                        </div>
-                                    </ResizableTableCell>
-                                    <ResizableTableCell columnId="tsCheck">
-                                        <TooltipProvider>
-                                            <Tooltip>
-                                                <TooltipTrigger asChild>
-                                                    <div
-                                                        className={cn(
-                                                            'flex w-full flex-col gap-1 text-xs',
-                                                            canOpenTsCheck(task, normalizedStatus) ? 'cursor-pointer' : 'cursor-default',
-                                                        )}
-                                                        tabIndex={0}
-                                                        role={canOpenTsCheck(task, normalizedStatus) ? 'button' : undefined}
-                                                        aria-haspopup={canOpenTsCheck(task, normalizedStatus) ? 'dialog' : undefined}
-                                                        aria-label="TS 检测详情"
-                                                        onClick={() => {
-                                                            if (canOpenTsCheck(task, normalizedStatus)) {
-                                                                setTsDialogTaskId(task.id)
-                                                            }
-                                                        }}
-                                                        onKeyDown={(event) => {
-                                                            if (canOpenTsCheck(task, normalizedStatus) && (event.key === 'Enter' || event.key === ' ')) {
-                                                                event.preventDefault()
-                                                                setTsDialogTaskId(task.id)
-                                                            }
-                                                        }}
-                                                    >
-                                                        <div className="flex min-w-0 items-center gap-1.5">
-                                                            <Badge
-                                                                variant="outline"
-                                                                className={cn('shrink-0 text-[10px]', tsVerdictClass(task.tsCheck?.verdict))}
-                                                            >
-                                                                {task.tsCheck
-                                                                    ? tsVerdictLabel[task.tsCheck.verdict] ?? '未知'
-                                                                    : normalizedStatus === 'Recording'
-                                                                        ? '检测中'
-                                                                        : '--'}
-                                                            </Badge>
-                                                            <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted-foreground">
-                                                                {task.tsCheck
-                                                                    ? tsCodecText(task.tsCheck)
-                                                                    : normalizedStatus === 'Recording'
-                                                                        ? '等待数据'
-                                                                        : '--'}
-                                                            </span>
-                                                            {task.tsCheck && (
-                                                                <Info className="h-3 w-3 shrink-0 text-muted-foreground/60" />
-                                                            )}
-                                                        </div>
-                                                        {task.tsCheck && (
-                                                            <span className="text-[10px] text-muted-foreground">
-                                                                错误 {task.tsCheck.errorCount} · 警告 {task.tsCheck.warningCount}
-                                                            </span>
-                                                        )}
-                                                    </div>
-                                                </TooltipTrigger>
-                                                {task.tsCheck && (
-                                                    <TooltipContent side="top" align="start" className="max-w-[260px] space-y-1 text-xs">
-                                                        <div className="font-medium">
-                                                            TS 检测：{tsVerdictLabel[task.tsCheck.verdict] ?? '未知'} · 错误 {task.tsCheck.errorCount} · 警告 {task.tsCheck.warningCount}
-                                                        </div>
-                                                        <div>视频：{tsTrackText(task.tsCheck.videoTracks, task.tsCheck.video)} · 音频：{tsTrackText(task.tsCheck.audioTracks, task.tsCheck.audio)}</div>
-                                                        <div>码率 {task.tsCheck.bitrateKbps.toFixed(0)} kbps</div>
-                                                        <div className="text-muted-foreground">点击查看完整扫描结果</div>
-                                                    </TooltipContent>
-                                                )}
-                                            </Tooltip>
-                                        </TooltipProvider>
-                                    </ResizableTableCell>
-                                    <TableCell className="sticky right-0 z-10 bg-inherit text-right shadow-[-1px_0_hsl(var(--border))]">
-                                        {renderActions(task, display)}
-                                    </TableCell>
-                                </TableRow>
-                            )
-                        })
-                    )}
-                  </TableBody>
-                </ResizableTable>
-              </div>
-          <div className="lg:hidden">
-            {pagedTasks.length === 0 ? (
-              <div className="flex h-28 items-center justify-center px-4 text-center text-sm text-muted-foreground">
-                {emptyMessage}
-              </div>
-            ) : (
-              <div className="divide-y">
-                {pagedTasks.map((task) => {
-                  const display = getTaskDisplay(task, now.getTime(), retries)
-                  const normalizedStatus = display.normalizedStatus
-                  const channel = channels.find((item) => item.id === task.channelId)
-                  const autoRecRule = autoRecRules.find((rule) => rule.id === task.autoRecRuleId)
-                  const selected = selectedTaskIds.has(task.id)
-                  const start = formatDateTime(new Date(display.displayStart))
-                  const end = formatDateTime(new Date(task.endTime))
-                  const untilStart = display.start - now.getTime()
-                  const reason = runtime?.pendingReasons[task.id]
-                  const showStartCountdown = untilStart > 0 && !isAutoRetry(task) && (!reason || reason === 'scheduled')
-                  return (
-                    <div key={task.id} className={cn('space-y-1 p-3 text-xs', selected && 'bg-primary/5')}>
-                      <div className="flex items-center gap-2">
-                        <input type="checkbox" className="h-4 w-4 shrink-0 accent-primary" checked={selected}
-                          onChange={() => toggleTaskSelection(task.id)} aria-label={`选择任务 ${task.displayName || task.id}`} />
-                        <TaskStatusBadge status={normalizedStatus} skipped={task.isSkipped} />
-                        {renderTaskName(task)}
-                        <span className="text-muted-foreground">#{task.id}</span>
-                      </div>
-                      <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-                        <ChannelLogo name={task.channelName} className="h-6 w-10" />
-                        <span className="truncate">{task.channelName}</span>
-                        {channel && <ChannelProtocolBadge url={channel.url} />}
-                        {task.isLive && <span className="shrink-0">直播</span>}
-                        {task.timerId != null && <span className="shrink-0">定时</span>}
-                        {task.autoRecRuleId != null && (
-                          <span className="truncate">自动 · {autoRecRule?.name ?? task.autoRecRuleId}{task.autoRecOverride && ' · 已手动调整'}</span>
-                        )}
-                      </div>
-                      <TaskRetryInfo task={task} linkParent activeRetry={display.activeRetry} />
-                      <div className="tabular-nums text-muted-foreground" title={`${start} – ${end}`}>
-                        {start.slice(0, 16)} – {start.slice(0, 10) === end.slice(0, 10) ? end.slice(11, 16) : end.slice(0, 16)}
-                      </div>
-                      {normalizedStatus === 'Failed' && task.errorMessage && (
-                        <button className="block w-full truncate text-left text-destructive" onClick={() => onViewFailure(task)}>
-                          {task.errorMessage}
-                        </button>
-                      )}
-                      {normalizedStatus === 'Recording' && (
-                        <>
-                          <TaskStatusDetail task={task} status={normalizedStatus} runtime={runtime} onViewFailure={onViewFailure} />
-                          <TaskProgress recordedDuration={display.recordedDuration} plannedDuration={display.plannedDuration}
-                            progress={display.progress} status={normalizedStatus} />
-                        </>
-                      )}
-                      <div className="flex items-center justify-between gap-1">
-                        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 tabular-nums">
-                          {normalizedStatus === 'Pending' ? (
-                            <>
-                              <span>{showStartCountdown
-                                ? `${formatDuration(untilStart)} 后开始`
-                                : pendingLabel(task, reason ?? 'dispatch', now.getTime())}</span>
-                              <span className="text-muted-foreground">预计 {formatDuration(display.plannedDuration)}</span>
-                            </>
-                          ) : (
-                            <>
-                              {normalizedStatus === 'Recording' && <span>{display.bitrateDisplay}</span>}
-                              {display.isFinished && display.recordedDuration != null && display.recordedDuration > 0 && (
-                                <span>{formatDuration(display.recordedDuration)}</span>
-                              )}
-                              {task.bytesWritten > 0 && <span>{formatBytes(task.bytesWritten)}</span>}
-                              {canOpenTsCheck(task, normalizedStatus) && (
-                                <button className={cn('rounded border px-1.5 py-0.5', tsVerdictClass(task.tsCheck?.verdict))}
-                                  aria-haspopup="dialog" onClick={() => setTsDialogTaskId(task.id)}>
-                                  TS {task.tsCheck ? tsVerdictLabel[task.tsCheck.verdict] ?? '未知' : '检测中'}
-                                </button>
-                              )}
-                            </>
-                          )}
-                        </div>
-                        {renderActions(task, display)}
-                      </div>
-                    </div>
-                  )
-                })}
+            )}
+            {linkedTaskId === null && hasFilters && (
+              <div className="mt-3 flex shrink-0 flex-wrap items-center gap-1.5 text-xs" aria-label="已选筛选条件" role="group">
+                {chips.map(({ key, label }) => (
+                  <button key={key} type="button" title={label} aria-label={`移除筛选：${label}`}
+                    className="inline-flex min-h-7 min-w-0 max-w-full items-center gap-1 rounded-md border border-border bg-surface px-2 text-xs text-foreground transition-colors hover:bg-muted"
+                    onClick={() => updateFilter(key, '')}>
+                    <span className="truncate">{label}</span>
+                    <X aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+                  </button>
+                ))}
+                <Button size="sm" variant="ghost" className="h-7 px-2 text-xs text-muted-foreground" onClick={clearFilters}>清除全部</Button>
+                {!showTimeline && (
+                  <span role="status" className="ml-auto whitespace-nowrap text-xs text-muted-foreground tabular-nums">
+                    {loading ? '查询中…' : remote?.error ? '查询失败' : `匹配 ${total} / ${taskCounts[activeTab]} 条`}
+                  </span>
+                )}
               </div>
             )}
-          </div>
-          {!loading && !remote?.error && <div className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3 text-sm">
-            <span className="text-muted-foreground">
-              <span className="hidden sm:inline">
-                {total === 0
-                  ? '共 0 条'
-                  : `第 ${rangeStart}-${rangeEnd} 条，共 ${total} 条`}
-              </span>
-              <span className="sm:hidden">共 {total} 条</span>
-            </span>
-            <div className="ml-auto flex flex-wrap items-center gap-2">
-              <span className="hidden whitespace-nowrap text-xs text-muted-foreground sm:inline">每页 {PAGE_SIZE} 条</span>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-8"
-                onClick={() => setPage(Math.max(1, currentPage - 1))}
-                disabled={currentPage <= 1}
-              >
-                <ChevronLeft className="mr-1 h-4 w-4" />
-                上一页
-              </Button>
-              <span className="min-w-[76px] text-center text-xs text-muted-foreground">
-                第 {currentPage} / {totalPages} 页
-              </span>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-8"
-                onClick={() => setPage(Math.min(totalPages, currentPage + 1))}
-                disabled={currentPage >= totalPages}
-              >
-                下一页
-                <ChevronRight className="ml-1 h-4 w-4" />
-              </Button>
-            </div>
-          </div>}
-              </>}
-          </TabsContent>
-          </CardContent>
-        </Tabs>
-      </Card>
+            {linkedTaskId !== null && (
+              <div className="mt-3 flex shrink-0 flex-wrap gap-2">
+                {location.state?.fromRecordings && (
+                  <Button size="sm" variant="outline" className="h-8" onClick={() => navigate(-1)}><ChevronLeft className="h-3.5 w-3.5" />返回录像列表</Button>
+                )}
+                <Button size="sm" variant="outline" className="h-8" onClick={() => timeline ? updateFilter('task', '') : resetFilters(activeTab)}>
+                  {timeline ? '返回时间轴' : '返回全部任务'}
+                </Button>
+              </div>
+            )}
+              {showTimeline ? (
+                <div className="mt-4 min-h-0 overflow-hidden rounded-lg border border-border bg-card lg:flex-1 lg:overflow-y-auto">
+                  <TaskTimeline tasks={visibleTasks} now={now} runtime={runtime} onDate={date => updateFilter('date', date)} />
+                </div>
+              ) : (
+                <>
+                  <div className={cn(
+                    'mt-4 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface px-3 py-2',
+                    !selectedCount && (pagedTasks.length ? 'lg:hidden' : 'hidden'),
+                  )}>
+                    <div className="flex items-center gap-3">
+                      <label className="flex items-center gap-2 text-xs text-muted-foreground lg:hidden">
+                        <input
+                          type="checkbox"
+                          className="h-4 w-4 accent-primary"
+                          checked={allPageSelected}
+                          ref={(input) => {
+                            if (input) input.indeterminate = somePageSelected
+                          }}
+                          onChange={togglePageSelection}
+                          aria-label="全选当前页任务"
+                        />
+                        全选本页
+                      </label>
+                      {selectedCount > 0 && <span className="text-xs text-muted-foreground">已选 {selectedCount} 项</span>}
+                    </div>
+                    {selectedCount > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {selectedLiveRecordingIds.length > 0 && (
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button type="button" variant="outline" size="sm" className="h-8" disabled={extending}>
+                                <CalendarClock className="h-3.5 w-3.5" />
+                                {extending ? '正在延长…' : '批量延长'}
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                              <DropdownMenuLabel>选中的 {selectedLiveRecordingIds.length} 条直播录制</DropdownMenuLabel>
+                              {[5, 15, 30].map((minutes) => (
+                                <DropdownMenuItem key={minutes} onSelect={() => void onBulkExtend(minutes)}>延长 {minutes} 分钟</DropdownMenuItem>
+                              ))}
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        )}
+                        {selectedRecordingIds.length > 0 && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="h-8"
+                            onClick={() => setBulkStopConfirmOpen(true)}
+                            title="仅停止正在录制的任务"
+                          >
+                            <StopCircle className="h-3.5 w-3.5" />
+                            停止录制
+                          </Button>
+                        )}
+                        {selectedDeletableIds.length > 0 && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="h-8"
+                            onClick={() => setBulkDeleteConfirmOpen(true)}
+                            title="删除任务记录；等待中的任务会被取消，录像文件不会删除"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            删除记录
+                          </Button>
+                        )}
+                        <Button type="button" variant="ghost" size="sm" className="h-8" onClick={clearSelection}>
+                          取消选择
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="mt-4 hidden min-h-0 overflow-hidden rounded-lg border border-border bg-card lg:block lg:flex-1">
+                    <ResizableTable layout={layout} containerClassName="max-h-[60vh] overscroll-contain lg:max-h-none lg:h-full">
+                      <TableHeader className="[&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:border-b [&_th]:bg-surface">
+                        <TableRow className="bg-surface hover:bg-surface">
+                          <TableHead className="px-3">
+                            <input
+                              type="checkbox"
+                              className="h-4 w-4 accent-primary"
+                              checked={allPageSelected}
+                              ref={(input) => {
+                                if (input) input.indeterminate = somePageSelected
+                              }}
+                              onChange={togglePageSelection}
+                              aria-label="全选当前页任务"
+                            />
+                          </TableHead>
+                          <ResizableTableHead columnId="id" />
+                          <ResizableTableHead columnId="displayName" />
+                          <ResizableTableHead columnId="channel" />
+                          <ResizableTableHead columnId="status" />
+                          <ResizableTableHead columnId="time" />
+                          <ResizableTableHead columnId="duration" />
+                          <ResizableTableHead columnId="size" className="text-right" />
+                          <ResizableTableHead columnId="tsCheck" />
+                          <TableHead className="right-0 !z-20 bg-surface px-0.5 pr-2 text-right shadow-[-1px_0_hsl(var(--border))]">操作</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {pagedTasks.length === 0 ? (
+                          <TableRow>
+                            <TableCell colSpan={layout.visibleColumns.length} className="h-32 text-center text-[13px] text-muted-foreground">
+                              {emptyMessage}
+                            </TableCell>
+                          </TableRow>
+                        ) : (
+                          rows.map(({ task, display, channel, selected, timeDisplay, timeTitle, kindLabel, sourceSummary }) => {
+                            const { normalizedStatus, plannedDuration, recordedDuration, progress, activeRetry } = display
+                            const secondary = sourceSummary ? `${kindLabel} · ${sourceSummary}` : kindLabel
+                            const channelTitle = `频道 #${task.channelId} · ${task.channelName}${channel ? ` · ${getChannelProtocol(channel.url).label}` : ''}`
+
+                            return (
+                              <TableRow key={task.id} data-state={selected ? 'selected' : undefined} className={cn('group', layout.compact ? 'h-11' : 'h-[62px]')}>
+                                <TableCell className="px-3">
+                                  <input
+                                    type="checkbox"
+                                    className="h-4 w-4 accent-primary"
+                                    checked={selected}
+                                    onChange={() => toggleTaskSelection(task.id)}
+                                    aria-label={`选择任务 ${task.displayName || task.id}`}
+                                  />
+                                </TableCell>
+                                <ResizableTableCell columnId="id" className="font-mono text-xs text-muted-foreground">
+                                  {task.id}
+                                </ResizableTableCell>
+                                <ResizableTableCell columnId="displayName" className="min-w-0">
+                                  <div className="flex min-w-0 flex-col gap-0.5">
+                                    {renderTaskName(task)}
+                                    <div className="flex min-w-0 items-center gap-1.5 text-[11.5px] leading-4 text-muted-foreground">
+                                      {!showIdColumn && <span className="shrink-0 tabular-nums">#{task.id}</span>}
+                                      {!showIdColumn && <span aria-hidden="true">·</span>}
+                                      <span className="truncate" title={secondary}>{secondary}</span>
+                                    </div>
+                                    {(task.retryOfTaskId != null || isAutoRetry(task) || activeRetry) && (
+                                      <TaskRetryInfo task={task} linkParent activeRetry={activeRetry} />
+                                    )}
+                                  </div>
+                                </ResizableTableCell>
+                                <ResizableTableCell columnId="channel" className="min-w-0">
+                                  <div className="flex min-w-0 items-center gap-2.5" title={channelTitle}>
+                                    <ChannelLogo name={task.channelName} className="h-6 w-10" />
+                                    <span className="truncate text-[13px] text-foreground/85">{task.channelName}</span>
+                                  </div>
+                                </ResizableTableCell>
+                                <ResizableTableCell columnId="status">
+                                  <TaskStatusIndicator status={normalizedStatus} skipped={task.isSkipped} />
+                                  <TaskStatusDetail task={task} status={normalizedStatus} runtime={runtime} onViewFailure={onViewFailure} />
+                                </ResizableTableCell>
+                                <ResizableTableCell columnId="time" className="min-w-0">
+                                  <div className="flex min-w-0 flex-col gap-0.5" title={timeTitle}>
+                                    <span className="whitespace-nowrap text-[13px] font-medium leading-5 text-foreground/90 tabular-nums">
+                                      {timeDisplay.first}
+                                    </span>
+                                    <span className="text-xs leading-4 text-muted-foreground">{timeDisplay.second}</span>
+                                  </div>
+                                </ResizableTableCell>
+                                <ResizableTableCell columnId="duration">
+                                  <TaskProgress
+                                    recordedDuration={recordedDuration}
+                                    plannedDuration={plannedDuration}
+                                    progress={progress}
+                                    status={normalizedStatus}
+                                    pending={normalizedStatus === 'Pending'}
+                                  />
+                                </ResizableTableCell>
+                                <ResizableTableCell columnId="size" className="text-right">
+                                  {normalizedStatus === 'Pending' ? (
+                                    <span className="text-xs text-muted-foreground">—</span>
+                                  ) : (
+                                    <div className="flex flex-col items-end gap-0.5">
+                                      <span className={cn(
+                                        'whitespace-nowrap font-semibold leading-5 tabular-nums',
+                                        normalizedStatus === 'Recording' && display.ratePending
+                                          ? 'text-xs font-normal text-muted-foreground'
+                                          : 'text-[13px] text-foreground',
+                                      )}>
+                                        {display.bitrateDisplay}
+                                      </span>
+                                      {task.bytesWritten > 0 && (
+                                        <span className="whitespace-nowrap text-xs leading-4 text-muted-foreground">
+                                          {formatTaskBytes(task.bytesWritten)}
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
+                                </ResizableTableCell>
+                                <ResizableTableCell columnId="tsCheck">
+                                  <TsVerdictCell task={task} status={normalizedStatus} onOpen={() => setTsDialogTaskId(task.id)} />
+                                  {task.tsCheck && !layout.compact && (
+                                    <div className="truncate text-[11px] leading-4 text-muted-foreground">
+                                      {tsCodecText(task.tsCheck)}
+                                    </div>
+                                  )}
+                                </ResizableTableCell>
+                                <TableCell className="sticky right-0 z-10 bg-card group-hover:bg-muted group-data-[state=selected]:bg-secondary px-0.5 text-right shadow-[-1px_0_hsl(var(--border))]">
+                                  {renderActions(task, display)}
+                                </TableCell>
+                              </TableRow>
+                            )
+                          })
+                        )}
+                      </TableBody>
+                    </ResizableTable>
+                  </div>
+
+                  <div className="mt-3 lg:hidden">
+                    {pagedTasks.length === 0 ? (
+                      <div className="flex h-32 items-center justify-center rounded-lg border border-border bg-card px-4 text-center text-[13px] text-muted-foreground">
+                        {emptyMessage}
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-border/70 overflow-hidden rounded-lg border border-border bg-card">
+                        {rows.map(({ task, display, channel, selected, timeDisplay, timeTitle, kindLabel, sourceSummary }) => {
+                          const normalizedStatus = display.normalizedStatus
+                          const untilStart = display.start - now.getTime()
+                          const reason = runtime?.pendingReasons[task.id]
+                          const showStartCountdown = untilStart > 0 && !isAutoRetry(task) && (!reason || reason === 'scheduled')
+                          const pendingDetail = showStartCountdown
+                            ? `${formatDuration(untilStart)} 后开始`
+                            : pendingLabel(task, reason ?? 'dispatch', now.getTime())
+
+                          return (
+                            <div key={task.id} className={cn('space-y-2.5 p-3.5 transition-colors', selected && 'bg-secondary/35')}>
+                              <div className="flex items-start gap-2.5">
+                                <input
+                                  type="checkbox"
+                                  className="mt-1 h-4 w-4 shrink-0 accent-primary"
+                                  checked={selected}
+                                  onChange={() => toggleTaskSelection(task.id)}
+                                  aria-label={`选择任务 ${task.displayName || task.id}`}
+                                />
+                                <div className="min-w-0 flex-1 space-y-1.5">
+                                  <div className="flex min-w-0 items-center gap-2">
+                                    <TaskStatusIndicator status={normalizedStatus} skipped={task.isSkipped} />
+                                    <div className="min-w-0 flex-1">{renderTaskName(task)}</div>
+                                    <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">#{task.id}</span>
+                                  </div>
+                                  <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+                                    <ChannelLogo name={task.channelName} className="h-6 w-10" />
+                                    <span className="truncate text-foreground/80">{task.channelName}</span>
+                                    {channel && <ChannelProtocolBadge url={channel.url} />}
+                                    <span className="shrink-0 text-[11px]">{kindLabel}</span>
+                                    {(task.autoRecRuleId != null || task.timerId != null) && (
+                                      <span className="truncate text-[11px]" title={sourceSummary ?? undefined}>
+                                        {task.autoRecRuleId != null ? '自动' : '定时'}{task.autoRecOverride ? ' · 已调整' : ''}
+                                      </span>
+                                    )}
+                                  </div>
+                                  {(task.retryOfTaskId != null || isAutoRetry(task) || display.activeRetry) && (
+                                    <TaskRetryInfo task={task} linkParent activeRetry={display.activeRetry} />
+                                  )}
+                                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs tabular-nums" title={timeTitle}>
+                                    <span className="font-medium text-foreground/85">{timeDisplay.first}</span>
+                                    <span className="text-muted-foreground">{timeDisplay.second}</span>
+                                  </div>
+                                  {normalizedStatus === 'Failed' && task.errorMessage && (
+                                    <button className="block w-full truncate text-left text-xs text-destructive hover:underline" onClick={() => onViewFailure(task)}>
+                                      {task.errorMessage}
+                                    </button>
+                                  )}
+                                  {normalizedStatus === 'Recording' && (
+                                    <>
+                                      <TaskStatusDetail task={task} status={normalizedStatus} runtime={runtime} onViewFailure={onViewFailure} />
+                                      <TaskProgress
+                                        recordedDuration={display.recordedDuration}
+                                        plannedDuration={display.plannedDuration}
+                                        progress={display.progress}
+                                        status={normalizedStatus}
+                                      />
+                                    </>
+                                  )}
+                                  {normalizedStatus === 'Pending' && (
+                                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                                      <span className="text-muted-foreground">计划 {formatPlannedDuration(display.plannedDuration)}</span>
+                                      {pendingDetail && <span className="tabular-nums text-muted-foreground">{pendingDetail}</span>}
+                                    </div>
+                                  )}
+                                  {normalizedStatus !== 'Pending' && normalizedStatus !== 'Recording' && (
+                                    <TaskProgress
+                                      recordedDuration={display.recordedDuration}
+                                      plannedDuration={display.plannedDuration}
+                                      progress={display.progress}
+                                      status={normalizedStatus}
+                                    />
+                                  )}
+                                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                                    <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-xs tabular-nums">
+                                      {normalizedStatus === 'Recording' && (
+                                        <span className={cn(display.ratePending ? 'text-muted-foreground' : 'font-semibold text-foreground')}>{display.bitrateDisplay}</span>
+                                      )}
+                                      {task.bytesWritten > 0 && (
+                                        <span className="text-muted-foreground">{formatTaskBytes(task.bytesWritten)}</span>
+                                      )}
+                                      {canOpenTsCheck(task, normalizedStatus) && (
+                                        <TsVerdictCell task={task} status={normalizedStatus} onOpen={() => setTsDialogTaskId(task.id)} />
+                                      )}
+                                    </div>
+                                    <div className="shrink-0">{renderActions(task, display)}</div>
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {!loading && !remote?.error && (totalPages > 1 || isHistory) && (
+                    <div className="mt-4 flex shrink-0 flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
+                      <span>
+                        <span className="hidden sm:inline">
+                          {total === 0 ? '共 0 条' : `第 ${rangeStart}-${rangeEnd} 条，共 ${total} 条`}
+                        </span>
+                        <span className="sm:hidden">共 {total} 条</span>
+                      </span>
+                      <div className="ml-auto flex flex-wrap items-center gap-2">
+                        <span className="hidden whitespace-nowrap sm:inline">每页 {PAGE_SIZE} 条</span>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-8"
+                          onClick={() => setPage(Math.max(1, currentPage - 1))}
+                          disabled={currentPage <= 1}
+                        >
+                          <ChevronLeft className="h-3.5 w-3.5" />
+                          上一页
+                        </Button>
+                        <span className="min-w-[72px] text-center tabular-nums">
+                          第 {currentPage} / {totalPages} 页
+                        </span>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-8"
+                          onClick={() => setPage(Math.min(totalPages, currentPage + 1))}
+                          disabled={currentPage >= totalPages}
+                        >
+                          下一页
+                          <ChevronRight className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </TabsContent>
+          </Tabs>
 
       <TaskDetailsSheet
         taskId={drawerTaskId}
@@ -1394,13 +1552,21 @@ const TasksPage = () => {
         onTaskChange={setDrawerTaskId}
         status={drawerTask && drawerDisplay && (
           <>
-            <TaskStatusBadge status={drawerDisplay.normalizedStatus} skipped={drawerTask.isSkipped} />
+            <TaskStatusIndicator status={drawerDisplay.normalizedStatus} skipped={drawerTask.isSkipped} />
             {(drawerDisplay.normalizedStatus === 'Pending' || drawerDisplay.normalizedStatus === 'Recording') && (
               <TaskStatusDetail task={drawerTask} status={drawerDisplay.normalizedStatus} runtime={runtime} onViewFailure={onViewFailure} />
             )}
           </>
         )}
-        progress={drawerDisplay && <TaskProgress {...drawerDisplay} status={drawerDisplay.normalizedStatus} />}
+        progress={drawerDisplay && (
+          <TaskProgress
+            recordedDuration={drawerDisplay.recordedDuration}
+            plannedDuration={drawerDisplay.plannedDuration}
+            progress={drawerDisplay.progress}
+            status={drawerDisplay.normalizedStatus}
+            pending={drawerDisplay.normalizedStatus === 'Pending'}
+          />
+        )}
         bitrate={drawerDisplay?.bitrateDisplay}
         activeRetry={drawerDisplay?.activeRetry}
         onEdit={drawerDisplay?.canEditTaskTime ? openTaskTimeEditor : undefined}
@@ -1710,8 +1876,9 @@ const TasksPage = () => {
             </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
-  )
+        </div>
+      </TooltipProvider>
+    )
 }
 
 export default TasksPage

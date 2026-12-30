@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
-import { ChevronDown, ChevronLeft, ClipboardList, Copy, EllipsisVertical, FolderTree, Info, Loader2, Lock, LockOpen, RefreshCw, Trash2 } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ClipboardList, Copy, EllipsisVertical, FolderTree, Info, Loader2, Lock, LockOpen, RefreshCw, Search, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { useAppContext } from '../../app/context'
@@ -10,6 +10,7 @@ import { filterRecordings, initialFilters, type RecordingFilters, type Recording
 import { recordingRows, type RecordingGroup } from './recording-groups'
 import { useCoarseNow } from '../shared/now-context'
 import { formatBytes, formatDateTime, formatDuration } from '../shared/format'
+import PageHeader from '../shared/PageHeader'
 import PlayLinkMenu from '../shared/play-link-menu'
 
 import { Button } from "@/components/ui/button"
@@ -26,7 +27,6 @@ import {
   Card,
   CardContent,
   CardHeader,
-  CardTitle,
 } from "@/components/ui/card"
 import {
   AlertDialog,
@@ -68,24 +68,29 @@ const defaultView: RecordingView = { filters: initialFilters, order: 'newest', g
 type DeleteTarget = { records: RecordingFileInfo[]; totalBytes: number }
 
 const recordingColumns: readonly TableColumnWidth[] = [
-  { id: 'selection', width: 36 },
-  { id: 'fileName', label: '文件名', width: 220, autoMin: 176, grow: true, resize: { min: 120, max: 720 } },
+  { id: 'selection', width: 38 },
+  { id: 'fileName', label: '文件名', width: 230, autoMin: 176, grow: true, resize: { min: 120, max: 720 } },
   { id: 'fileSize', label: '大小', hideable: true, collapsePriority: 2, width: 120, resize: { min: 96, max: 240 } },
+  { id: 'duration', label: '时长', hideable: true, collapsePriority: 2, width: 110, resize: { min: 88, max: 200 } },
   { id: 'recordedAt', label: '录制时间', hideable: true, width: 180, resize: { min: 160, max: 320 } },
-  { id: 'filePath', label: '路径', hideable: true, collapsePriority: 1, width: 240, grow: true, resize: { min: 128, max: 1024 } },
-  { id: 'actions', width: 124 },
+  { id: 'filePath', label: '路径', hideable: true, collapsePriority: 1, width: 230, grow: true, resize: { min: 128, max: 1024 } },
+  { id: 'actions', width: 110 },
 ]
 
 const getRecordingPlayPath = (fileName: string) => `/api/recordings/play/${encodeURIComponent(fileName)}`
+
+const formatRecordedDuration = (seconds?: number | null) => seconds != null && seconds > 0
+  ? formatDuration(seconds * 1000)
+  : '—'
 
 const recordingPathKey = (path: string) => /^[a-z]:[/\\]|^\\\\/i.test(path)
   ? path.replaceAll('\\', '/').toLowerCase()
   : path
 
 const RecordingTaskLink = ({ taskId }: { taskId?: number }) => taskId === undefined ? null : (
-  <Button asChild variant="ghost" size="sm" className="h-8 lg:w-8 lg:px-0">
+  <Button asChild variant="ghost" size="sm" className="h-8 text-muted-foreground hover:bg-muted hover:text-foreground lg:h-7 lg:w-7 lg:px-0">
     <Link to={`/tasks?task=${taskId}`} state={{ fromRecordings: true }} title="查看任务" aria-label={`查看任务 #${taskId}`}>
-      <ClipboardList />
+      <ClipboardList className="h-[15px] w-[15px]" />
       <span className="lg:hidden">查看任务</span>
     </Link>
   </Button>
@@ -282,7 +287,7 @@ const RecordingsPage = () => {
     }
     return (
       <button type="button" aria-expanded={group.expanded} onClick={toggle}
-        className="flex w-full min-w-0 items-center gap-2 rounded-md bg-muted/60 px-3 py-2 text-left text-sm hover:bg-muted">
+        className="flex w-full min-w-0 items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2.5 text-left text-sm transition-colors hover:bg-muted/60">
         <ChevronDown className={cn('size-4 shrink-0 transition-transform', !group.expanded && '-rotate-90')} />
         <span className="flex min-w-0 flex-1 flex-col gap-1 lg:flex-row lg:items-center lg:justify-between lg:gap-4">
           <span className="truncate font-medium" title={files[0].fileName}>重试组 #{rootId} · {files[0].fileName}</span>
@@ -320,14 +325,15 @@ const RecordingsPage = () => {
 
   const renderActions = (record: RecordingFileInfo, mobile = false) => {
     const hasRecording = record.fileSizeBytes > 0 && Boolean(record.filePath.trim())
+    const actionButton = 'h-8 w-8 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground lg:h-7 lg:w-7'
     return (
-      <div className="flex items-center justify-end gap-1">
+      <div className={cn('flex items-center justify-end gap-0.5', mobile && 'flex-wrap')}>
         {hasRecording && (
           <PlayLinkMenu
             path={getRecordingPlayPath(record.fileName)}
             name={record.fileName}
             withLabel={mobile}
-            className="h-8"
+            className={mobile ? 'h-8 px-2 text-muted-foreground hover:bg-muted hover:text-foreground' : actionButton}
             recordingInfo={{
               fileName: record.fileName,
               fileSizeBytes: record.fileSizeBytes,
@@ -338,8 +344,8 @@ const RecordingsPage = () => {
         <RecordingTaskLink taskId={record.taskId ?? undefined} />
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon" className="h-8 w-8" aria-label={`录像 ${record.fileName} 更多操作`} title="更多操作">
-              <EllipsisVertical />
+            <Button variant="ghost" size="icon" className={actionButton} aria-label={`录像 ${record.fileName} 更多操作`} title="更多操作">
+              <EllipsisVertical className="h-[15px] w-[15px]" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="max-w-[min(85vw,20rem)]">
@@ -369,51 +375,58 @@ const RecordingsPage = () => {
     )
   }
 
+  const selectClass = 'h-9 rounded-lg border border-input bg-background px-3 text-[13px] text-foreground outline-none transition-colors hover:border-primary/40 focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/15'
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div className="flex flex-wrap items-center gap-2">
-          {location.state?.fromTasks && (
-            <Button variant="outline" onClick={() => navigate(-1)}><ChevronLeft />返回任务</Button>
-          )}
-          <Button variant={grouped ? 'secondary' : 'outline'} aria-pressed={grouped} onClick={toggleGrouping}>
-            <FolderTree />按重试分组
-          </Button>
-          <Button onClick={reloadRecordings} variant="outline">
-            <RefreshCw className="mr-2 h-4 w-4" />
-            刷新列表
-          </Button>
-        </div>
-        <div className="text-sm text-muted-foreground bg-muted/50 px-3 py-1 rounded-md">
-          显示 <span className="font-mono font-medium text-foreground">{visibleRecordings.length} / {availableRecordings.length}</span> 个文件 · 共 {formatBytes(totalBytes)}
-        </div>
-      </div>
+    <div className="space-y-5 lg:flex lg:h-full lg:min-h-0 lg:flex-col">
+      <PageHeader
+        className="shrink-0"
+        title="录像管理"
+        description="管理已完成的录制文件，按日期、大小和关联任务筛选，并安全清理磁盘空间。"
+        meta={(
+          <span className="text-[13px] text-muted-foreground">
+            显示 <span className="font-medium tabular-nums text-foreground">{visibleRecordings.length} / {availableRecordings.length}</span> 个文件 · 共 {formatBytes(totalBytes)}
+          </span>
+        )}
+        actions={(
+          <>
+            {location.state?.fromTasks && (
+              <Button variant="outline" onClick={() => navigate(-1)}><ChevronLeft className="h-4 w-4" />返回任务</Button>
+            )}
+            <Button variant={grouped ? 'secondary' : 'outline'} aria-pressed={grouped} onClick={toggleGrouping}>
+              <FolderTree className="h-4 w-4" />按重试分组
+            </Button>
+            <Button onClick={reloadRecordings} variant="outline">
+              <RefreshCw className="h-4 w-4" />
+              刷新列表
+            </Button>
+          </>
+        )}
+      />
 
-      <Card>
-        <CardHeader className="gap-3 pb-3">
-          <div className="flex items-center justify-between gap-2">
-            <CardTitle className="text-lg font-medium">录制文件 · 清理助手</CardTitle>
-            <TableLayoutMenu layout={layout} />
-          </div>
+      <Card className="overflow-hidden lg:flex lg:min-h-0 lg:flex-1 lg:flex-col">
+        <CardHeader className="shrink-0 gap-3 border-b border-border bg-surface px-4 py-3 sm:px-5">
           <div className="flex flex-wrap items-center gap-2">
-            <Input
-              type="search" aria-label="搜索录像文件名" placeholder="搜索文件名"
-              value={searchDraft}
-              onChange={event => {
-                const value = event.target.value
-                setSearchDraft(value)
-                if (!composingSearch.current) updateFilters({ query: value })
-              }}
-              onCompositionStart={() => { composingSearch.current = true }}
-              onCompositionEnd={event => {
-                composingSearch.current = false
-                const value = event.currentTarget.value
-                setSearchDraft(value)
-                updateFilters({ query: value })
-              }}
-              className="h-9 w-full sm:w-52"
-            />
-            <select aria-label="录制日期筛选" className="h-9 rounded-md border bg-card px-2 text-sm"
+            <div className="relative min-w-0 basis-full sm:min-w-[200px] sm:max-w-[260px] sm:flex-1 sm:basis-auto">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+              <Input
+                type="search" aria-label="搜索录像文件名" placeholder="搜索文件名"
+                value={searchDraft}
+                onChange={event => {
+                  const value = event.target.value
+                  setSearchDraft(value)
+                  if (!composingSearch.current) updateFilters({ query: value })
+                }}
+                onCompositionStart={() => { composingSearch.current = true }}
+                onCompositionEnd={event => {
+                  composingSearch.current = false
+                  const value = event.currentTarget.value
+                  setSearchDraft(value)
+                  updateFilters({ query: value })
+                }}
+                className="h-9 w-full pl-8"
+              />
+            </div>
+            <select aria-label="录制日期筛选" className={selectClass}
               value={filters.dateMode} onChange={event => updateFilters({
                 dateMode: event.target.value as RecordingFilters['dateMode'], start: '', end: '',
               })}>
@@ -428,24 +441,24 @@ const RecordingsPage = () => {
                 onChange={event => updateFilters({ start: event.target.value })} />
             )}
             {filters.dateMode === 'range' && (
-              <label className="flex items-center gap-2 text-sm text-muted-foreground">
+              <label className="flex items-center gap-2 text-[13px] text-muted-foreground">
                 至
                 <Input type="date" className="h-9 w-40 min-w-0" value={filters.end} aria-label="结束日期"
                   onChange={event => updateFilters({ end: event.target.value })} />
               </label>
             )}
-            <select aria-label="文件大小筛选" className="h-9 max-w-full rounded-md border bg-card px-2 text-sm"
+            <select aria-label="文件大小筛选" className={cn(selectClass, 'max-w-full')}
               value={filters.size} onChange={event => updateFilters({ size: event.target.value as RecordingFilters['size'] })}>
               <option value="all">全部大小</option>
               <option value="zero">零字节</option>
               <option value="small">小文件（非空且小于 10 MB）</option>
             </select>
-            <label className="flex items-center gap-2 text-sm">
+            <label className="flex items-center gap-2 text-[13px]">
               <input type="checkbox" className="h-4 w-4 accent-primary" checked={filters.unlinked}
                 onChange={event => updateFilters({ unlinked: event.target.checked })} />
               未关联任务
             </label>
-            <select aria-label="录像排序" className="h-9 rounded-md border bg-card px-2 text-sm"
+            <select aria-label="录像排序" className={selectClass}
               value={order} onChange={event => updateView({ order: event.target.value as RecordingOrder })}>
               <option value="newest">时间从新到旧</option>
               <option value="oldest">时间从旧到新</option>
@@ -455,6 +468,9 @@ const RecordingsPage = () => {
             {hasFilters && (
               <Button variant="ghost" size="sm" onClick={() => updateFilters(initialFilters)}>清除筛选</Button>
             )}
+            <div className="ml-auto">
+              <TableLayoutMenu layout={layout} />
+            </div>
           </div>
           {taskId !== null && (
             <div role="status" className="flex flex-wrap items-center gap-2 text-sm">
@@ -468,42 +484,46 @@ const RecordingsPage = () => {
           {grouped && <p className="text-xs text-muted-foreground">按当前筛选结果统计。全选仅包含已展开和单独显示的未保护文件。</p>}
           {invalidRange && <p role="alert" className="text-sm text-destructive">开始日期不能晚于结束日期</p>}
         </CardHeader>
-        <CardContent className="p-0">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/20 px-4 py-2">
+        <CardContent className="p-0 lg:flex lg:min-h-0 lg:flex-1 lg:flex-col">
+          <div className="flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-background px-4 py-1.5 sm:px-5">
             <span className="text-xs text-muted-foreground">
-              已选 <span className="font-medium text-foreground">{selectedRecordings.length}</span> 项 · 预计释放 {formatBytes(totalSelectedBytes)}
+              {selectedRecordings.length > 0
+                ? <>已选 <span className="font-medium text-foreground">{selectedRecordings.length}</span> 项 · 预计释放 {formatBytes(totalSelectedBytes)}</>
+                : '勾选未保护的录像后可批量删除'}
             </span>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                variant="destructive"
-                size="sm"
-                className="h-8"
-                disabled={selectedRecordings.length === 0 || deleting || changingProtection}
-                onClick={() =>
-                  setDeleteTarget({
-                    records: selectedRecordings,
-                    totalBytes: totalSelectedBytes,
-                  })
-                }
-              >
-                <Trash2 className="mr-1.5 h-4 w-4" />
-                删除选中
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-8"
-                onClick={() => setSelectedPaths(new Set())}
-                disabled={selectedRecordings.length === 0 || deleting}
-              >
-                取消选择
-              </Button>
-            </div>
+            {selectedRecordings.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  className="h-8"
+                  disabled={deleting || changingProtection}
+                  onClick={() =>
+                    setDeleteTarget({
+                      records: selectedRecordings,
+                      totalBytes: totalSelectedBytes,
+                    })
+                  }
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  删除选中
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-8"
+                  onClick={() => setSelectedPaths(new Set())}
+                  disabled={deleting}
+                >
+                  取消选择
+                </Button>
+              </div>
+            )}
           </div>
-          <div className="hidden lg:block rounded-md">
-            <ResizableTable layout={layout}>
-              <TableHeader>
-                <TableRow className="bg-card hover:bg-muted">
+          <div className="hidden min-h-0 lg:block lg:flex-1">
+            <ResizableTable layout={layout} containerClassName="max-h-[60vh] overscroll-contain lg:max-h-none lg:h-full">
+              <TableHeader className="[&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:border-b [&_th]:bg-surface">
+                <TableRow className="bg-surface hover:bg-surface">
                   <TableHead>
                     <input
                       type="checkbox"
@@ -519,9 +539,10 @@ const RecordingsPage = () => {
                   </TableHead>
                   <ResizableTableHead columnId="fileName" />
                   <ResizableTableHead columnId="fileSize" />
+                  <ResizableTableHead columnId="duration" />
                   <ResizableTableHead columnId="recordedAt" />
                   <ResizableTableHead columnId="filePath" />
-                  <TableHead className="sticky right-0 z-20 bg-inherit text-right shadow-[-1px_0_hsl(var(--border))]">操作</TableHead>
+                  <TableHead className="right-0 !z-20 bg-surface text-right shadow-[-1px_0_hsl(var(--border))]">操作</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -538,19 +559,28 @@ const RecordingsPage = () => {
                     </TableRow>
                   ) : (
                     <TableRow key={record.filePath} data-located-recording={isTarget(record) || undefined}
-                      className={cn('bg-card hover:bg-muted', isTarget(record) && 'bg-accent ring-2 ring-inset ring-primary')}>
+                      data-state={!record.isProtected && selectedPaths.has(record.filePath) ? 'selected' : undefined}
+                      className={cn('group/row', isTarget(record) && 'bg-secondary/50 ring-2 ring-inset ring-primary')}>
                       <TableCell>{renderSelection(record)}</TableCell>
                       <TableCell>{renderName(record)}</TableCell>
-                      <ResizableTableCell columnId="fileSize" className="text-sm text-muted-foreground">
+                      <ResizableTableCell columnId="fileSize" className="text-[13px] tabular-nums text-muted-foreground">
                         {formatBytes(record.fileSizeBytes)}
                       </ResizableTableCell>
-                      <ResizableTableCell columnId="recordedAt" className="text-sm">
+                      <ResizableTableCell columnId="duration" className="text-[13px] tabular-nums text-muted-foreground">
+                        {formatRecordedDuration(record.recordedDurationSeconds)}
+                      </ResizableTableCell>
+                      <ResizableTableCell columnId="recordedAt" className="text-[13px] tabular-nums">
                         {formatDateTime(new Date(record.recordedAt))}
                       </ResizableTableCell>
-                      <ResizableTableCell columnId="filePath" className="text-xs text-muted-foreground truncate" title={record.filePath}>
+                      <ResizableTableCell columnId="filePath" className="truncate text-xs text-muted-foreground" title={record.filePath}>
                         {record.filePath}
                       </ResizableTableCell>
-                      <TableCell className="sticky right-0 z-10 bg-inherit text-right shadow-[-1px_0_hsl(var(--border))]">
+                      <TableCell className={cn(
+                        'sticky right-0 z-10 px-2 text-right shadow-[-1px_0_hsl(var(--border))]',
+                        (!record.isProtected && selectedPaths.has(record.filePath)) || isTarget(record)
+                          ? 'bg-secondary'
+                          : 'bg-card group-hover/row:bg-muted',
+                      )}>
                         {renderActions(record)}
                       </TableCell>
                     </TableRow>
@@ -577,28 +607,28 @@ const RecordingsPage = () => {
                 全选未保护的录像
               </label>
             )}
-            <div className="space-y-2 p-3">
+            <div className="divide-y divide-border/70">
               {visibleRecordings.length === 0 ? (
-                <div className="py-8 text-center text-sm text-muted-foreground">{emptyMessage}</div>
+                <div className="py-10 text-center text-[13px] text-muted-foreground">{emptyMessage}</div>
               ) : (
                 rows.map(record => 'files' in record ? (
-                  <div key={`group-${record.rootId}`}>{renderGroup(record)}</div>
+                  <div key={`group-${record.rootId}`} className="p-3">{renderGroup(record)}</div>
                 ) : (
                   <div
                     key={record.filePath}
                     data-located-recording={isTarget(record) || undefined}
                     className={cn(
-                      isTarget(record) && 'bg-accent ring-2 ring-inset ring-primary',
-                      'space-y-2 rounded-lg border p-3',
-                      !record.isProtected && selectedPaths.has(record.filePath) && 'border-primary/40 bg-primary/5',
+                      'space-y-2 p-3.5 transition-colors',
+                      isTarget(record) && 'bg-secondary/50 ring-2 ring-inset ring-primary',
+                      !record.isProtected && selectedPaths.has(record.filePath) && 'bg-secondary/35',
                     )}
                   >
-                    <div className="flex items-start gap-2">
+                    <div className="flex items-start gap-2.5">
                       {renderSelection(record)}
                       <div className="min-w-0 flex-1">
                         {renderName(record)}
-                        <div className="text-xs text-muted-foreground">
-                          {formatBytes(record.fileSizeBytes)} · {formatDateTime(new Date(record.recordedAt))}
+                        <div className="mt-1 text-xs tabular-nums text-muted-foreground">
+                          {formatBytes(record.fileSizeBytes)} · {formatRecordedDuration(record.recordedDurationSeconds)} · {formatDateTime(new Date(record.recordedAt))}
                         </div>
                       </div>
                     </div>

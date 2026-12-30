@@ -2,6 +2,8 @@ export type TableColumnWidth = {
   id: string
   label?: string
   hideable?: boolean
+  // 默认隐藏的可选列，在用户于列设置中手动勾选后显示。
+  defaultHidden?: boolean
   width: number
   grow?: boolean
   resize?: { min: number; max: number }
@@ -76,7 +78,11 @@ export function resolveTableLayout(
   overrides: TableColumnWidthOverrides,
   horizontalScroll = false,
 ) {
-  const enabled = columns.filter(column => !column.hideable || !preferences.hidden.includes(column.id))
+  const enabled = columns.filter(column => {
+    if (!column.hideable) return true
+    if (preferences.hidden.includes(column.id)) return false
+    return !column.defaultHidden || preferences.shown.includes(column.id)
+  })
   const autoHidden = new Set<string>()
   let minimum = enabled.reduce((sum, column) => sum + minimumWidth(column, overrides), 0)
 

@@ -6,6 +6,7 @@ import { AlertTriangle, Lightbulb } from 'lucide-react'
 import { useAppContext } from '../../app/context'
 import type { AppConfig } from '../../types'
 import Loading from '../shared/Loading'
+import PageHeader from '../shared/PageHeader'
 import McpSettingsCard from './McpSettingsCard'
 
 import { Badge } from '@/components/ui/badge'
@@ -215,16 +216,26 @@ const SettingsForm = ({ appConfig }: { appConfig: AppConfig }) => {
   }
 
   return (
-    <div className="space-y-6 max-w-4xl">
+    <div className="max-w-5xl space-y-5">
+      <PageHeader
+        title="应用配置"
+        description="站点信息、访问认证、HTTPS、录制与节目表等全局设置；除标注「需重启」的项外，保存后立即生效。"
+        actions={(
+          <Button type="submit" form="settings-form" disabled={form.formState.isSubmitting} className="w-full sm:w-auto">
+            {form.formState.isSubmitting ? '保存中…' : '保存配置'}
+          </Button>
+        )}
+      />
+
       {restartFields.length > 0 && (
         <div
           role="alert"
-          className="flex items-start gap-3 rounded-lg border border-amber-500/50 bg-amber-500/10 p-4"
+          className="flex items-start gap-3 rounded-lg border border-warning/40 bg-warning/10 p-4"
         >
-          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" />
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-warning" />
           <div className="space-y-1">
-            <div className="font-semibold text-amber-800 dark:text-amber-300">需要重启服务才能生效</div>
-            <p className="text-sm text-amber-800/90 dark:text-amber-200/90">
+            <div className="font-semibold text-warning">需要重启服务才能生效</div>
+            <p className="text-sm text-foreground/80">
               已保存的修改（{restartFields.map((field) => restartLabels[field] ?? field).join('、')}
               ）仅在重启服务后生效，重启后本提示会自动消失。
             </p>
@@ -233,7 +244,7 @@ const SettingsForm = ({ appConfig }: { appConfig: AppConfig }) => {
       )}
 
       <Form {...form}>
-        <form onSubmit={form.handleSubmit(onSave)} inert={form.formState.isSubmitting} className="space-y-6">
+        <form id="settings-form" onSubmit={form.handleSubmit(onSave)} inert={form.formState.isSubmitting} className="space-y-5">
           <Card>
             <CardHeader>
               <CardTitle>站点信息</CardTitle>
@@ -708,12 +719,9 @@ const SettingsForm = ({ appConfig }: { appConfig: AppConfig }) => {
 
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <Lightbulb className="h-3.5 w-3.5 text-yellow-500" />
+              <Lightbulb className="h-3.5 w-3.5 text-warning" />
               除标注「需重启」的项外，其余修改保存后立即生效。
             </p>
-            <Button type="submit" className="w-full sm:w-auto">
-              保存配置
-            </Button>
           </div>
         </form>
       </Form>

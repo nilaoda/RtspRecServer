@@ -731,7 +731,8 @@ export default function EpgCurrentPage() {
               type="button"
               aria-label="向左翻页"
               onClick={() => page(-1)}
-              className="absolute left-0 top-1/2 z-40 hidden h-16 w-9 -translate-y-1/2 items-center justify-center rounded-r-lg border border-border bg-background/80 text-lg text-foreground backdrop-blur-sm sm:flex"
+              style={{ left: channelWidth }}
+              className="absolute top-1/2 z-40 hidden h-16 w-9 -translate-y-1/2 items-center justify-center rounded-r-lg border border-l-0 border-border bg-background/80 text-lg text-foreground backdrop-blur-sm sm:flex"
             >
               ‹
             </button>

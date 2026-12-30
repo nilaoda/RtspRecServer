@@ -12,6 +12,7 @@ import { bulkEditChannels, createTasks, deleteChannels, startChannelScan, stopCh
 import type { ChannelBulkEditItem, ChannelConfig, ChannelProbeResult, CreateTaskPayload } from '../../types'
 import { formatDateTime } from '../shared/format'
 import ChannelLogo from '../shared/ChannelLogo'
+import PageHeader from '../shared/PageHeader'
 import {
   formatProbeAudioBitrate,
   formatProbeBitrate,
@@ -33,7 +34,6 @@ import {
   Card,
   CardContent,
   CardHeader,
-  CardTitle,
 } from "@/components/ui/card"
 import {
   Dialog,
@@ -71,7 +71,6 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-  AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
 import {
   Tooltip,
@@ -95,6 +94,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
@@ -226,6 +226,7 @@ const ChannelsPage = () => {
   const [drafts, setDrafts] = useState<Record<number, ChannelDraft>>({})
   const [detailChannelId, setDetailChannelId] = useState<number | null>(null)
   const [simulationChannelId, setSimulationChannelId] = useState<number | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<ChannelConfig | null>(null)
   const [batchChannels, setBatchChannels] = useState<ChannelConfig[]>([])
   const [batchErrors, setBatchErrors] = useState<Map<number, string>>(new Map())
   const [recordingChannelId, setRecordingChannelId] = useState<number | null>(null)
@@ -786,7 +787,28 @@ const ChannelsPage = () => {
   )
 
   const renderProbeStatus = (probe: ChannelProbeResult | undefined, checking: boolean, layout: 'card' | 'table' = 'card') => {
+    const verdictBadge = probe ? (
+      <Badge
+        variant="outline"
+        className={cn('shrink-0 px-1.5 py-0 text-[10px]',
+          probe.accessible
+            ? 'border-success/30 bg-success/10 text-success'
+            : 'border-destructive/30 bg-destructive/10 text-destructive')}
+      >
+        {probe.accessible ? <CheckCircle2 className="mr-1 h-3 w-3" /> : <AlertCircle className="mr-1 h-3 w-3" />}
+        {probe.accessible ? '可访问' : '不可访问'}
+      </Badge>
+    ) : null
+
     if (checking) {
+      if (layout === 'table') {
+        return (
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs text-muted-foreground">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
+            检测中…
+          </span>
+        )
+      }
       return (
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
           <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
@@ -797,23 +819,45 @@ const ChannelsPage = () => {
         </div>
       )
     }
+
     if (probe) {
-      const trackLabelClassName = cn(
-        'truncate font-mono text-[10px] text-muted-foreground',
-        layout === 'table' ? 'min-w-0 max-w-full' : 'max-w-[110px]',
-      )
+      if (layout === 'table') {
+        const summary = probe.accessible
+          ? [trackLabels(probe.videoTracks), trackLabels(probe.audioTracks)].filter(Boolean).join(' + ')
+          : (probe.errorMessage ?? '未收到有效数据')
+        const fullDetail = probe.accessible
+          ? [probe.resolution, formatProbeBitrateSummary(probe) ?? '码率未识别'].filter(Boolean).join(' · ')
+          : ''
+        const compactBitrate = probe.videoBitrateKbps
+          ? formatProbeVideoBitrate(probe.videoBitrateKbps)
+          : probe.audioBitrateKbps
+            ? formatProbeAudioBitrate(probe.audioBitrateKbps)
+            : formatProbeBitrate(probe.bitrateKbps)
+        const detail = probe.accessible
+          ? [probe.resolution, compactBitrate].filter(Boolean).join(' · ')
+          : ''
+        const title = probe.accessible
+          ? `${fullDetail} · ${formatDateTime(new Date(probe.checkedAt))} · ${probe.elapsedSeconds.toFixed(1)}s`
+          : `${summary} · ${formatDateTime(new Date(probe.checkedAt))} · ${probe.elapsedSeconds.toFixed(1)}s`
+        return (
+          <div className="flex min-w-0 flex-col gap-0.5" title={title}>
+            <div className="flex min-w-0 items-center gap-1.5">
+              {verdictBadge}
+              <span className={cn('truncate text-[11px]', probe.accessible ? 'text-muted-foreground' : 'text-destructive')}>
+                {summary || '未识别轨道'}
+              </span>
+            </div>
+            {probe.accessible && detail && (
+              <span className="truncate text-[11px] tabular-nums text-muted-foreground">{detail}</span>
+            )}
+          </div>
+        )
+      }
+      const trackLabelClassName = 'max-w-[110px] truncate font-mono text-[10px] text-muted-foreground'
       return (
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-1.5">
-            <Badge
-              variant="outline"
-              className={probe.accessible
-                ? 'border-green-500/30 bg-green-500/10 text-green-600 dark:text-green-400'
-                : 'border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400'}
-            >
-              {probe.accessible ? <CheckCircle2 className="mr-1 h-3 w-3" /> : <AlertCircle className="mr-1 h-3 w-3" />}
-              {probe.accessible ? '可访问' : '不可访问'}
-            </Badge>
+            {verdictBadge}
             {probe.accessible && probe.videoTracks.length > 0 && (
               <span className={trackLabelClassName} title={trackLabels(probe.videoTracks)}>
                 {trackLabels(probe.videoTracks)}
@@ -830,7 +874,7 @@ const ChannelsPage = () => {
               {probe.resolution && `${probe.resolution} · `}{formatProbeBitrateSummary(probe) ?? '码率未识别'}
             </div>
           ) : (
-            <div className={cn('text-[11px] text-red-600 dark:text-red-400', layout === 'table' && 'break-words')}>
+            <div className="break-words text-[11px] text-destructive">
               {probe.errorMessage ?? '未收到有效数据'}
             </div>
           )}
@@ -846,11 +890,13 @@ const ChannelsPage = () => {
 
   const renderChannelActions = (
     channel: ChannelConfig,
-    options: { hasChanged: boolean; checking: boolean; simulationActive: boolean; simulationStopping: boolean; wrap?: boolean },
+    options: { hasChanged: boolean; checking: boolean; simulationActive: boolean; simulationStopping: boolean; wrap?: boolean; showUnsaved?: boolean },
   ) => {
-    const { hasChanged, checking, simulationActive, simulationStopping, wrap } = options
+    const { hasChanged, checking, simulationActive, simulationStopping, wrap, showUnsaved = true } = options
+    const recordingSourceAvailable = Boolean(getRecordingSourceMode(channel.url))
     return (
       <div className={cn('flex items-center gap-1 lg:gap-0.5', wrap && 'flex-wrap')}>
+        {hasChanged && showUnsaved && <span className="shrink-0 text-[11px] font-medium text-warning">未保存</span>}
         {simulationActive && (
           <Button variant="ghost" size="sm" className="h-8 shrink-0 px-2 text-xs text-primary" onClick={() => setSimulationChannelId(channel.id)}>
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -881,51 +927,15 @@ const ChannelsPage = () => {
             <TooltipTrigger asChild>
               <Button
                 size="icon"
-                variant="ghost"
-                className="h-8 w-8"
-                disabled={!probes[channel.id] || checking}
-                onClick={() => setDetailChannelId(channel.id)}
-              >
-                <Info className="h-4 w-4" />
-                <span className="sr-only">检测详情</span>
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>
-              <p>检测详情</p>
-            </TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
-        <TooltipProvider>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                size="icon"
-                variant="ghost"
-                className="h-8 w-8"
-                disabled={hasChanged}
-                onClick={() => setSimulationChannelId(channel.id)}
-              >
-                <FlaskConical className="h-4 w-4" />
-                <span className="sr-only">模拟录制</span>
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>
-              <p>{hasChanged ? '请先保存频道修改' : '模拟录制'}</p>
-            </TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
-        <TooltipProvider>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                size="icon"
-                variant="ghost"
-                className="h-8 w-8 text-primary hover:text-primary hover:bg-primary/10"
+                variant={hasChanged ? 'default' : 'ghost'}
+                className={cn('h-8 w-8', hasChanged ? 'text-primary-foreground' : 'text-muted-foreground hover:text-foreground')}
                 disabled={!hasChanged}
                 onClick={() => onSave(channel.id)}
+                title="保存修改"
+                aria-label="保存修改"
               >
                 <Save className="h-4 w-4" />
-                <span className="sr-only">Save</span>
+                <span className="sr-only">保存修改</span>
               </Button>
             </TooltipTrigger>
             <TooltipContent>
@@ -933,50 +943,6 @@ const ChannelsPage = () => {
             </TooltipContent>
           </Tooltip>
         </TooltipProvider>
-        <TooltipProvider>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <AlertDialog>
-                <AlertDialogTrigger asChild>
-                  <Button size="icon" variant="ghost" className="h-8 w-8 text-destructive hover:text-destructive hover:bg-destructive/10">
-                    <Trash2 className="h-4 w-4" />
-                    <span className="sr-only">Delete</span>
-                  </Button>
-                </AlertDialogTrigger>
-                <AlertDialogContent>
-                  <AlertDialogHeader>
-                    <AlertDialogTitle>确认删除该频道？</AlertDialogTitle>
-                    <AlertDialogDescription>
-                      此操作将删除频道配置，可能会影响正在进行的任务。
-                    </AlertDialogDescription>
-                  </AlertDialogHeader>
-                  <AlertDialogFooter>
-                    <AlertDialogCancel>取消</AlertDialogCancel>
-                    <AlertDialogAction onClick={() => deleteChannel(channel.id)} className="bg-destructive hover:bg-destructive/90">
-                      删除
-                    </AlertDialogAction>
-                  </AlertDialogFooter>
-                </AlertDialogContent>
-              </AlertDialog>
-            </TooltipTrigger>
-            <TooltipContent>
-              <p>删除频道</p>
-            </TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
-        {getRecordingSourceMode(channel.url) && (
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-8 w-8"
-            aria-label={`录制 ${channel.name}`}
-            title={hasChanged ? '请先保存频道修改' : '新建录制任务'}
-            disabled={hasChanged}
-            onClick={() => setRecordingChannelId(channel.id)}
-          >
-            <CircleDot className="h-4 w-4" />
-          </Button>
-        )}
         {canPlayChannel(channel) && (
           <PlayLinkMenu
             path={channelPlayPath(channel.id)}
@@ -984,26 +950,84 @@ const ChannelsPage = () => {
             disabled={hasChanged}
           />
         )}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button size="icon" variant="ghost" className="h-8 w-8" aria-label={`更多操作 ${channel.name}`} title="更多操作">
+              <MoreHorizontal className="h-4 w-4" />
+              <span className="sr-only">更多操作</span>
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-44">
+            <DropdownMenuItem
+              disabled={!probes[channel.id] || checking}
+              onSelect={() => setDetailChannelId(channel.id)}
+            >
+              <Info className="mr-2 h-4 w-4" />
+              检测详情
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={hasChanged}
+              onSelect={() => setSimulationChannelId(channel.id)}
+            >
+              <FlaskConical className="mr-2 h-4 w-4" />
+              模拟录制
+            </DropdownMenuItem>
+            {recordingSourceAvailable && (
+              <DropdownMenuItem
+                disabled={hasChanged}
+                onSelect={() => setRecordingChannelId(channel.id)}
+              >
+                <CircleDot className="mr-2 h-4 w-4" />
+                新建录制任务
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              className="text-destructive focus:text-destructive"
+              onSelect={() => setDeleteTarget(channel)}
+            >
+              <Trash2 className="mr-2 h-4 w-4" />
+              删除频道
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
     )
   }
 
   return (
-    <div className="flex min-h-0 flex-col gap-6 lg:h-full">
-      <Card className="flex flex-col lg:min-h-0 lg:flex-1">
-        <CardHeader className="shrink-0 space-y-3 p-4">
+    <div className="flex min-h-0 flex-col gap-4 sm:gap-5 lg:h-[calc(100dvh-6.5rem)]">
+      <PageHeader
+        title="频道配置"
+        description="维护频道名称、分组与地址，检测可访问性与编码信息，并可直接预览或新建录制任务。"
+        actions={(
+          <>
+            <Button variant="outline" asChild className="flex-1 sm:flex-none">
+              <Link to="/channels/import">
+                <FileUp className="h-4 w-4" />
+                导入 M3U
+              </Link>
+            </Button>
+            <Button onClick={() => setAddOpen(true)} className="flex-1 sm:flex-none">
+              <Plus className="h-4 w-4" />
+              添加频道
+            </Button>
+          </>
+        )}
+      />
+      <Card className="flex flex-col overflow-hidden lg:min-h-0 lg:flex-1">
+        <CardHeader className="shrink-0 space-y-3 border-b border-border bg-surface p-3 sm:p-4">
             <div className="flex flex-wrap items-center gap-2">
-                <CardTitle className="mr-2 text-lg font-medium">频道列表</CardTitle>
                 <div className="flex flex-wrap items-center gap-1 text-xs">
                     {snapshot && (Object.keys(probeLabels) as ProbeFilter[]).map(status => {
                       if (status === 'checking' && !scanning && probeFilter !== status) return null
                       return (
                         <button key={status} type="button" aria-pressed={probeFilter === status}
                           onClick={() => setProbeFilter(status)}
-                          className={cn('rounded-md px-2 py-1.5 tabular-nums hover:bg-muted',
-                            probeFilter === status && 'bg-muted font-semibold ring-1 ring-inset ring-border',
-                            status === 'accessible' && 'text-green-600 dark:text-green-400',
-                            status === 'offline' && 'text-red-600 dark:text-red-400')}>
+                          className={cn('rounded-md px-2.5 py-1.5 tabular-nums transition-colors hover:bg-muted',
+                            probeFilter === status && 'bg-background font-semibold shadow-sm ring-1 ring-inset ring-border',
+                            status === 'accessible' && 'text-success',
+                            status === 'offline' && 'text-destructive')}>
                           {probeLabels[status]} {probeSummary[status]}
                         </button>
                       )
@@ -1024,26 +1048,19 @@ const ChannelsPage = () => {
                   <Button size="sm" variant="outline" className="h-8 text-xs" disabled={scanUnavailable}
                     onClick={() => probeChannels(uncheckedChannels)}>检测未测项 ({uncheckedChannels.length})</Button>
                 )}
+                <div className="ml-auto">
+                  <TableLayoutMenu layout={layout} />
+                </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
                 <Input
                     type="search"
                     aria-label="搜索频道"
                     placeholder="搜索频道名称或地址"
-                    className="h-8 w-full sm:w-44"
+                    className="h-9 w-full sm:w-56"
                     value={channelSearch}
                     onChange={(event) => setChannelSearch(event.target.value)}
                 />
-                <Button size="sm" variant="outline" onClick={() => setAddOpen(true)}>
-                    <Plus className="mr-2 h-4 w-4" />
-                    添加频道
-                </Button>
-                <Button asChild variant="outline" size="sm">
-                    <Link to="/channels/import">
-                        <FileUp className="mr-2 h-4 w-4" />
-                        导入 M3U
-                    </Link>
-                </Button>
                 <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                         <Button size="sm" variant="outline" className="sm:hidden">
@@ -1258,8 +1275,8 @@ const ChannelsPage = () => {
         </CardHeader>
         <CardContent className="flex flex-col p-0 lg:min-h-0 lg:flex-1">
             <div className={cn(
-                'shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-muted/30 px-4 py-2',
-                selectedCount === 0 ? 'hidden lg:flex' : 'flex',
+                'shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-surface px-4 py-2',
+                selectedCount === 0 ? 'hidden' : 'flex',
             )}>
                 <div className="flex items-center gap-3">
                     <label className="flex items-center gap-2 text-xs text-muted-foreground lg:hidden">
@@ -1324,7 +1341,6 @@ const ChannelsPage = () => {
                     >
                         取消选择
                     </Button>
-                    <TableLayoutMenu layout={layout} />
                 </div>
             </div>
             {selectedCount === 0 && filteredChannels.length > 0 && (
@@ -1351,7 +1367,7 @@ const ChannelsPage = () => {
                     layout={layout}
                     containerClassName="max-h-[60vh] overscroll-contain lg:max-h-none lg:h-full"
                 >
-                    <TableHeader className="[&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:border-b [&_th]:bg-background">
+                    <TableHeader className="[&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:border-b [&_th]:bg-surface">
                         <TableRow>
                             <TableHead>
                                 <input
@@ -1405,7 +1421,13 @@ const ChannelsPage = () => {
                                 const selected = selectedChannelIds.has(channel.id)
                                 
                                 return (
-                                    <TableRow key={channel.id} data-index={virtualItem.index} ref={tableVirtualizer.measureElement} className={cn('bg-card hover:bg-muted', selected && 'bg-accent')}>
+                                    <TableRow
+                                        key={channel.id}
+                                        data-index={virtualItem.index}
+                                        ref={tableVirtualizer.measureElement}
+                                        data-state={selected ? 'selected' : undefined}
+                                        className="group"
+                                    >
                                         <TableCell className="py-2">
                                             <input
                                                 type="checkbox"
@@ -1415,17 +1437,18 @@ const ChannelsPage = () => {
                                                 aria-label={`选择频道 ${channel.name}`}
                                             />
                                         </TableCell>
-                                        <TableCell className="font-mono text-xs py-2">{channel.id}</TableCell>
+                                        <TableCell className="py-2 font-mono text-xs text-muted-foreground">{channel.id}</TableCell>
                                         <TableCell className="py-2">
                                             <div className="flex min-w-0 items-center gap-2">
                                                 <ChannelLogo name={draft.name || channel.name} className="h-8 w-14" />
                                                 <Input
                                                     value={draft.name}
+                                                    aria-label={`频道名称 ${channel.name}`}
                                                     onChange={(e) => setDrafts(prev => ({
                                                         ...prev,
                                                         [channel.id]: { ...draft, name: e.target.value }
                                                     }))}
-                                                    className="h-8 min-w-0 flex-1"
+                                                    className="h-8 min-w-0 flex-1 !border-transparent !bg-transparent px-2 text-[13px] font-medium hover:!border-input focus-visible:!border-primary focus-visible:!bg-background"
                                                 />
                                             </div>
                                         </TableCell>
@@ -1446,7 +1469,7 @@ const ChannelsPage = () => {
                                                 }}
                                             >
                                                 <SelectTrigger
-                                                    className="h-8 w-full text-xs [&>span]:min-w-0 [&>span]:truncate [&>svg]:shrink-0"
+                                                    className="h-8 w-full !border-transparent !bg-transparent px-2 text-xs hover:!border-input data-[state=open]:!border-primary data-[state=open]:!bg-background [&>span]:min-w-0 [&>span]:truncate [&>svg]:shrink-0"
                                                     aria-label={`设置分组 ${channel.name}`}
                                                 >
                                                     <SelectValue placeholder="未分组" />
@@ -1464,13 +1487,14 @@ const ChannelsPage = () => {
                                             <ChannelProtocolBadge url={draft.url} />
                                         </ResizableTableCell>
                                         <ResizableTableCell columnId="url" className="py-2">
-                                            <Input 
-                                                value={draft.url} 
+                                            <Input
+                                                value={draft.url}
+                                                aria-label={`频道地址 ${channel.name}`}
                                                 onChange={(e) => setDrafts(prev => ({
                                                     ...prev,
                                                     [channel.id]: { ...draft, url: e.target.value }
                                                 }))}
-                                                className="h-8 font-mono text-xs"
+                                                className="h-8 font-mono text-xs !border-transparent !bg-transparent px-2 text-foreground/80 hover:!border-input focus-visible:!border-primary focus-visible:!bg-background"
                                             />
                                         </ResizableTableCell>
                                         <ResizableTableCell columnId="probe" className="py-2">
@@ -1541,6 +1565,7 @@ const ChannelsPage = () => {
                                         <div className="flex flex-wrap items-center gap-2">
                                             <span className="font-mono text-[11px] text-muted-foreground">#{channel.id}</span>
                                             <ChannelProtocolBadge url={draft.url} />
+                                            {hasChanged && <span className="rounded bg-warning/10 px-1.5 py-0.5 text-[10px] font-medium text-warning">未保存</span>}
                                             {selected && <span className="text-[11px] text-primary">已选择</span>}
                                         </div>
                                         <div className="flex items-center gap-2">
@@ -1598,6 +1623,7 @@ const ChannelsPage = () => {
                                                 simulationActive,
                                                 simulationStopping: simulation?.status === 'stopping',
                                                 wrap: true,
+                                                showUnsaved: false,
                                             })}
                                         </div>
                                     </div>
@@ -2044,6 +2070,30 @@ const ChannelsPage = () => {
               className="bg-destructive hover:bg-destructive/90"
             >
               删除频道
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <AlertDialog open={deleteTarget !== null} onOpenChange={(open) => { if (!open) setDeleteTarget(null) }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>确认删除该频道？</AlertDialogTitle>
+            <AlertDialogDescription>
+              {deleteTarget ? (
+                <>将删除频道「<span className="font-medium text-foreground">{deleteTarget.name}</span>」（ID: {deleteTarget.id}）及其配置，可能会影响正在进行的任务。</>
+              ) : '此操作将删除频道配置，可能会影响正在进行的任务。'}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                if (deleteTarget) void deleteChannel(deleteTarget.id)
+                setDeleteTarget(null)
+              }}
+              className="bg-destructive hover:bg-destructive/90"
+            >
+              删除
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

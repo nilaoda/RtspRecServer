@@ -1,8 +1,6 @@
-import { Loader2, Wifi, WifiOff } from "lucide-react"
-
 import { resolveConnectionStatus, useAppContext } from "@/app/context"
 import { useNow } from "@/features/shared/now-context"
-import { Button } from "@/components/ui/button"
+import { cn } from "@/lib/utils"
 import {
   Tooltip,
   TooltipContent,
@@ -17,26 +15,35 @@ export function ServerConnectionIndicator() {
     useNow().getTime(),
   )
 
-  const { label, Icon, className } = (() => {
+  const { label, dotClass, textClass } = (() => {
     if (connectionStatus === "connected") {
-      return { label: "已连接", Icon: Wifi, className: "text-green-600 dark:text-green-500" }
+      return { label: "服务在线", dotClass: "bg-success", textClass: "text-primary" }
     }
     if (connectionStatus === "connecting") {
-      return { label: "连接中", Icon: Loader2, className: "text-muted-foreground animate-spin" }
+      return { label: "连接中", dotClass: "bg-muted-foreground/70 animate-pulse", textClass: "text-muted-foreground" }
     }
     if (connectionStatus === "reconnecting") {
-      return { label: "重连中", Icon: Loader2, className: "text-yellow-600 dark:text-yellow-500 animate-spin" }
+      return { label: "重连中", dotClass: "bg-warning animate-pulse", textClass: "text-warning" }
     }
-    return { label: "已断开", Icon: WifiOff, className: "text-destructive" }
+    return { label: "已断开", dotClass: "bg-destructive", textClass: "text-destructive" }
   })()
 
   return (
-    <TooltipProvider>
+    <TooltipProvider delayDuration={150}>
       <Tooltip>
         <TooltipTrigger asChild>
-          <Button variant="outline" size="icon" aria-label={`服务器连接：${label}`}>
-            <Icon className={className} />
-          </Button>
+          <span
+            tabIndex={0}
+            role="status"
+            aria-label={`服务器连接：${label}`}
+            className={cn(
+              "inline-flex cursor-default items-center gap-1.5 whitespace-nowrap rounded-md text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+              textClass,
+            )}
+          >
+            <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", dotClass)} aria-hidden="true" />
+            {label}
+          </span>
         </TooltipTrigger>
         <TooltipContent>
           <p>服务器连接：{label}</p>
@@ -45,4 +52,3 @@ export function ServerConnectionIndicator() {
     </TooltipProvider>
   )
 }
-

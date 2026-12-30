@@ -258,10 +258,10 @@ export default function PlayerPage() {
   const recordingPlayPath = selectedRecording ? getRecordingPlayPath(selectedRecording.fileName) : ''
 
   return (
-    <div className="flex h-[calc(100dvh-5.5rem)] min-h-[24rem] flex-col gap-3 lg:h-[calc(100dvh-6.5rem)] lg:flex-row">
-      <aside className="flex h-64 min-h-0 shrink-0 flex-col overflow-hidden rounded-xl border border-border/70 bg-card lg:h-auto lg:w-72 xl:w-80">
-        <div className="shrink-0 space-y-2 border-b p-3">
-          <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1 text-xs">
+    <div className="flex h-[calc(100dvh-5.5rem)] min-h-0 flex-col gap-3 lg:h-[calc(100dvh-6.5rem)] lg:flex-row max-lg:landscape:flex-row">
+      <aside className="flex h-[38dvh] max-h-80 min-h-64 shrink-0 flex-col overflow-hidden rounded-xl border border-border bg-card lg:h-auto lg:max-h-none lg:w-72 xl:w-80 max-lg:landscape:h-auto max-lg:landscape:max-h-none max-lg:landscape:min-h-0 max-lg:landscape:w-72">
+        <div className="shrink-0 space-y-2.5 border-b border-border bg-surface p-3">
+          <div className="grid grid-cols-2 gap-1 rounded-lg border border-border bg-background p-0.5 text-xs">
             <button
               type="button"
               onClick={() => switchMode('channels')}
@@ -269,7 +269,7 @@ export default function PlayerPage() {
               className={cn(
                 'inline-flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 font-medium transition-colors',
                 mode === 'channels'
-                  ? 'bg-background text-foreground shadow-sm'
+                  ? 'bg-secondary font-medium text-primary shadow-sm'
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >
@@ -283,7 +283,7 @@ export default function PlayerPage() {
               className={cn(
                 'inline-flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 font-medium transition-colors',
                 mode === 'recordings'
-                  ? 'bg-background text-foreground shadow-sm'
+                  ? 'bg-secondary font-medium text-primary shadow-sm'
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >
@@ -325,13 +325,13 @@ export default function PlayerPage() {
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder={mode === 'channels' ? '搜索频道或节目' : '搜索录像'}
-              className="h-8 pl-8 text-xs"
+              className="h-9 pl-8"
               aria-label={mode === 'channels' ? '搜索频道或节目' : '搜索录像'}
             />
           </div>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-1.5 py-1.5">
+        <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
           {mode === 'recordings' ? (
             filteredRecordings.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center gap-2 px-4 py-6 text-center text-xs text-muted-foreground">
@@ -357,22 +357,17 @@ export default function PlayerPage() {
                       onClick={() => selectRecording(record)}
                       title={record.fileName}
                       className={cn(
-                        'flex w-full items-center gap-2 rounded-md px-2 py-1 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                        'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
                         active
-                          ? 'bg-primary/10 text-foreground ring-1 ring-inset ring-primary/20'
-                          : 'hover:bg-accent/70',
+                          ? 'bg-secondary text-foreground ring-1 ring-inset ring-primary/20'
+                          : 'hover:bg-accent',
                       )}
                     >
                       <span className="inline-flex h-8 w-10 shrink-0 items-center justify-center rounded-md border border-border/70 bg-muted/50 text-muted-foreground">
                         <Film className="h-4 w-4" />
                       </span>
                       <span className="min-w-0 flex-1">
-                        <span className="flex items-center gap-1.5">
-                          <span className="truncate text-sm font-medium leading-4">{record.fileName}</span>
-                          {active && playbackStarted && (
-                            <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-emerald-500" />
-                          )}
-                        </span>
+                        <span className="block truncate text-sm font-medium leading-4">{record.fileName}</span>
                         <span className="block truncate text-[10px] leading-[14px] text-muted-foreground">
                           {formatBytes(record.fileSizeBytes)}
                           {' · '}
@@ -414,10 +409,10 @@ export default function PlayerPage() {
                         onClick={() => selectChannel(channel)}
                         title={channel.name}
                         className={cn(
-                          'flex w-full items-center gap-2 rounded-md px-2 py-0.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                          'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
                           active
-                            ? 'bg-primary/10 text-foreground ring-1 ring-inset ring-primary/20'
-                            : 'hover:bg-accent/70',
+                            ? 'bg-secondary text-foreground ring-1 ring-inset ring-primary/20'
+                            : 'hover:bg-accent',
                         )}
                       >
                         <ChannelLogo
@@ -426,12 +421,7 @@ export default function PlayerPage() {
                           fallbackClassName="text-[10px]"
                         />
                         <span className="min-w-0 flex-1">
-                          <span className="flex items-center gap-1.5">
-                            <span className="truncate text-sm font-medium leading-4">{channel.name}</span>
-                            {active && playbackStarted && (
-                              <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-emerald-500" />
-                            )}
-                          </span>
+                          <span className="block truncate text-sm font-medium leading-4">{channel.name}</span>
                           {program ? (
                             <span className="block truncate text-[11px] leading-4 text-foreground/65">
                               {program.program.title}
@@ -453,11 +443,7 @@ export default function PlayerPage() {
                                 </span>
                               )}
                             </>
-                          ) : (
-                            <span className="block truncate text-[11px] leading-4 text-muted-foreground">
-                              暂无节目与检测信息
-                            </span>
-                          )}
+                          ) : null}
                         </span>
                       </button>
                     )
@@ -501,7 +487,7 @@ export default function PlayerPage() {
           onStart={() => setPlaybackStarted(true)}
         />
       ) : (
-        <section className="flex min-h-0 flex-1 items-center justify-center rounded-xl border border-dashed bg-muted/20 p-6">
+        <section className="flex min-h-0 flex-1 items-center justify-center rounded-xl border border-dashed border-border bg-card p-6">
           <div className="max-w-sm text-center text-sm text-muted-foreground">
             <MonitorPlay className="mx-auto mb-3 h-10 w-10 opacity-50" />
             <p className="font-medium text-foreground/80">
