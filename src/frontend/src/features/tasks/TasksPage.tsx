@@ -467,8 +467,8 @@ const TasksPage = () => {
   const remote = useTaskPage(query, linkedActive ? null : linkedTaskId, taskRevision)
   const linkedTask = linkedTaskId !== null ? linkedActive ?? remote?.items[0] : undefined
   const activeTab = linkedTask ? getTaskTab(normalizeStatus(linkedTask.status)) : filters.tab
-  const filterCount = [filters.status, filters.source, filters.range].filter(Boolean).length
   const chips = taskFilterChips(filters)
+  const filterCount = chips.length
   const hasFilters = chips.length > 0
   const [showFilters, setShowFilters] = useState(false)
   const loading = (isHistory || linkedTaskId !== null) && !linkedActive && !remote
@@ -1125,11 +1125,31 @@ const TasksPage = () => {
               </span>
             </span>
           </div>
-          <Button onClick={() => setCreateOpen(true)} className="order-2 ml-auto h-9 shrink-0 px-3 sm:order-3 sm:px-3.5">
-            <Plus className="h-4 w-4" />
-            <span className="hidden sm:inline">新建录制任务</span>
-            <span className="sm:hidden">新建</span>
-          </Button>
+          <div className="order-2 ml-auto flex shrink-0 items-center gap-2 sm:order-3">
+            {linkedTaskId === null && (
+              <>
+                <Button
+                  type="button"
+                  variant={filterCount ? 'secondary' : 'outline'}
+                  size="sm"
+                  className="h-9 px-2.5 text-[13px]"
+                  aria-expanded={showFilters}
+                  aria-label="筛选任务"
+                  onClick={() => setShowFilters((value) => !value)}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">筛选{filterCount > 0 ? ` (${filterCount})` : ''}</span>
+                  {filterCount > 0 && <span className="text-[11px] tabular-nums sm:hidden">{filterCount}</span>}
+                </Button>
+                {!showTimeline && <TableLayoutMenu layout={layout} />}
+              </>
+            )}
+            <Button onClick={() => setCreateOpen(true)} className="h-9 shrink-0 px-3 sm:px-3.5">
+              <Plus className="h-4 w-4" />
+              <span className="hidden sm:inline">新建录制任务</span>
+              <span className="sm:hidden">新建</span>
+            </Button>
+          </div>
         </div>
 
         <Tabs value={activeTab} onValueChange={resetFilters} className="mt-4 lg:flex lg:min-h-0 lg:flex-1 lg:flex-col">
@@ -1192,8 +1212,8 @@ const TasksPage = () => {
           </div>
 
           <TabsContent value={activeTab} className="m-0 lg:flex lg:min-h-0 lg:flex-1 lg:flex-col">
-            {linkedTaskId === null && (
-              <div className="mt-4 flex shrink-0 flex-wrap items-center gap-2">
+            {linkedTaskId === null && showFilters && (
+              <div className="mt-3 flex shrink-0 flex-wrap items-center gap-2">
                 <div className="relative min-w-0 flex-1 sm:max-w-[280px]">
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
                   <Input
@@ -1216,17 +1236,7 @@ const TasksPage = () => {
                     }}
                   />
                 </div>
-                <Button
-                  size="sm"
-                  variant={filterCount ? 'secondary' : 'outline'}
-                  className="h-9 px-3 text-[13px] lg:hidden"
-                  aria-expanded={showFilters}
-                  onClick={() => setShowFilters(!showFilters)}
-                >
-                  <SlidersHorizontal className="h-3.5 w-3.5" />
-                  筛选{filterCount > 0 && ` (${filterCount})`}
-                </Button>
-                <div className={cn('w-full flex-wrap items-center gap-2 lg:flex lg:w-auto', showFilters ? 'flex' : 'hidden')}>
+                <div className="flex w-full flex-wrap items-center gap-2 lg:w-auto">
                   <FilterSelect
                     label="任务状态"
                     value={filters.status ?? ''}
@@ -1271,11 +1281,6 @@ const TasksPage = () => {
                     </div>
                   )}
                 </div>
-                {!showTimeline && (
-                  <div className="ml-auto hidden lg:block">
-                    <TableLayoutMenu layout={layout} />
-                  </div>
-                )}
               </div>
             )}
             {linkedTaskId === null && hasFilters && (
