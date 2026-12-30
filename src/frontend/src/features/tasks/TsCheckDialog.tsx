@@ -11,12 +11,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { Separator } from '@/components/ui/separator'
 import { cn } from '@/lib/utils'
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-md border bg-muted/30 px-2 py-1.5">
+    <div className="rounded-md border bg-muted/30 px-2 py-0.5">
       <div className="text-[10px] text-muted-foreground">{label}</div>
       <div className="truncate font-mono text-xs tabular-nums">{value}</div>
     </div>
@@ -31,7 +30,7 @@ function QualityCount({ label, count, unit, recovered = false, unavailable = '�
   unavailable?: string
 }) {
   return (
-    <div className="space-y-1 px-2">
+    <div className="space-y-0.5 px-2">
       <dt className="text-xs text-muted-foreground">{label}</dt>
       <dd className={cn('break-words text-sm font-medium tabular-nums',
         count == null && 'text-xs font-normal text-muted-foreground',
@@ -44,10 +43,10 @@ function QualityCount({ label, count, unit, recovered = false, unavailable = '�
 
 function TrackList({ title, tracks, fallback }: { title: string; tracks?: TsStreamTrack[]; fallback?: string }) {
   return (
-    <div className="space-y-1">
-      <div className="text-xs text-muted-foreground">{title}</div>
+    <div className="flex min-w-0 flex-wrap items-start gap-x-1.5 gap-y-1">
+      <div className="shrink-0 pt-0.5 text-xs leading-4 text-muted-foreground">{title}</div>
       {tracks && tracks.length > 0 ? (
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex min-w-0 flex-wrap gap-1.5">
           {tracks.map((track) => (
             <span
               key={`${track.pid}-${track.label}`}
@@ -61,7 +60,7 @@ function TrackList({ title, tracks, fallback }: { title: string; tracks?: TsStre
           ))}
         </div>
       ) : (
-        <div className="text-xs">{fallback || tsTrackText(tracks) || '未识别'}</div>
+        <div className="text-xs leading-4">{fallback || tsTrackText(tracks) || '未识别'}</div>
       )}
     </div>
   )
@@ -105,7 +104,7 @@ export function TsCheckDetails({ tsCheck, startedAt }: { tsCheck: TsCheckSummary
   const lastEventOccurredAt = lastEvent ? formatOccurredAt(lastEvent) : null
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-2.5">
       <div className="flex items-center gap-2">
         <Badge variant="outline" className={cn('text-xs', tsVerdictClass(tsCheck.verdict))}>
           {tsVerdictLabel[tsCheck.verdict] ?? '未知'}
@@ -129,12 +128,12 @@ export function TsCheckDetails({ tsCheck, startedAt }: { tsCheck: TsCheckSummary
       )}
 
       <div className="divide-y rounded-md border">
-        <dl className="grid grid-cols-2 divide-x py-2">
+        <dl className="grid grid-cols-2 divide-x py-1.5">
           <QualityCount label="TEI 传输错误" count={tsCheck.transportErrors} unit="包" />
           <QualityCount label="CC 连续计数缺口" count={tsCheck.continuityErrors} unit="次" />
         </dl>
         {reception && (
-          <dl className="flex divide-x py-2 [&>div]:min-w-0 [&>div]:flex-1">
+          <dl className="flex divide-x py-1.5 [&>div]:min-w-0 [&>div]:flex-1">
             {reception.rtpMissingPackets != null && (
               <>
                 <QualityCount label="RTP 丢包" count={reception.rtpMissingPackets} unit="包" />
@@ -145,7 +144,7 @@ export function TsCheckDetails({ tsCheck, startedAt }: { tsCheck: TsCheckSummary
           </dl>
         )}
         {reception?.rtpMissingPackets != null && (
-          <p className="px-2 py-1.5 text-[11px] leading-4 text-muted-foreground">
+          <p className="px-2 py-1 text-[11px] leading-4 text-muted-foreground">
             RTP 丢包仅统计重排和纠错后仍缺失的包。{reception.kernelDrops != null && '内核丢包仅统计媒体端口。'}
           </p>
         )}
@@ -158,29 +157,25 @@ export function TsCheckDetails({ tsCheck, startedAt }: { tsCheck: TsCheckSummary
         <Stat label="PID 数" value={String(tsCheck.pidCount)} />
       </div>
 
-      <Separator />
-
-      <div className="space-y-2">
+      <div className="flex flex-wrap items-start gap-x-4 gap-y-1.5">
         <TrackList title="视频" tracks={tsCheck.videoTracks} fallback={tsCheck.video} />
         <TrackList title="音频" tracks={tsCheck.audioTracks} fallback={tsCheck.audio} />
       </div>
 
-      <Separator />
-
-      <div className="space-y-1.5">
+      <div className="space-y-1">
         <div className="text-xs text-muted-foreground">
           {hasAbsoluteTime
             ? '异常时刻（发生时间 / 相对录制开始，* 为估算时刻）'
             : '异常时刻（相对录制开始，* 为估算时刻）'}
         </div>
         {anomalyEvents.length > 0 ? (
-          <div className="max-h-40 overflow-y-auto rounded-md border bg-muted/30 p-2">
+          <div className="max-h-32 overflow-y-auto rounded-md border bg-muted/30 p-1.5">
             {anomalyEvents.map((event, index) => {
               const occurredAt = formatOccurredAt(event)
               return (
                 <div
                   key={index}
-                  className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 font-mono text-[11px] leading-5"
+                  className="flex flex-wrap items-baseline gap-x-2 gap-y-0 font-mono text-[11px] leading-4"
                 >
                   {occurredAt && <span className="shrink-0 text-muted-foreground">{occurredAt}</span>}
                   <span className="break-all">{event.text}</span>
@@ -194,14 +189,12 @@ export function TsCheckDetails({ tsCheck, startedAt }: { tsCheck: TsCheckSummary
       </div>
 
       {lastEvent && (
-        <div className="space-y-1">
-          <div className="text-xs text-muted-foreground">最近事件</div>
-          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded-md border bg-muted/30 p-2 font-mono text-[11px]">
-            {lastEventOccurredAt && (
-              <span className="shrink-0 text-muted-foreground">{lastEventOccurredAt}</span>
-            )}
-            <span className="break-all">{lastEvent.text}</span>
-          </div>
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0 rounded-md border bg-muted/30 px-1.5 py-1 font-mono text-[11px] leading-4">
+          <span className="shrink-0 font-sans text-muted-foreground">最近事件</span>
+          {lastEventOccurredAt && (
+            <span className="shrink-0 text-muted-foreground">{lastEventOccurredAt}</span>
+          )}
+          <span className="break-all">{lastEvent.text}</span>
         </div>
       )}
     </div>
@@ -220,18 +213,20 @@ export default function TsCheckDialog({
 
   return (
     <Dialog open={task != null} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[calc(100dvh-2rem)] max-w-[calc(100vw-2rem)] flex-col overflow-hidden p-4 sm:max-w-[480px] sm:p-6">
-        <DialogHeader className="shrink-0 pr-6">
-          <DialogTitle>TS 检测详情</DialogTitle>
-          <DialogDescription className="space-y-0.5">
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] max-w-[calc(100vw-2rem)] flex-col gap-2 overflow-hidden p-4 sm:max-w-[560px]">
+        <DialogHeader className="shrink-0 space-y-0.5 pr-6">
+          <DialogTitle className="text-base">TS 检测详情</DialogTitle>
+          <DialogDescription className="space-y-0">
             <span className="block truncate">{task?.displayName || task?.taskName || '--'}</span>
-            <span className="block truncate text-xs">{task?.channelName}</span>
-            {isRecording && (
-              <span className="mt-1 inline-flex items-center gap-1 text-xs text-primary">
-                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-primary" />
-                检测中 · 数据实时更新
-              </span>
-            )}
+            <span className="flex min-w-0 items-center gap-2 text-xs">
+              <span className="truncate">{task?.channelName}</span>
+              {isRecording && (
+                <span className="inline-flex shrink-0 items-center gap-1 text-primary">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-primary" />
+                  检测中 · 数据实时更新
+                </span>
+              )}
+            </span>
           </DialogDescription>
         </DialogHeader>
 
