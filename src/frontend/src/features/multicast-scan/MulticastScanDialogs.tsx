@@ -74,17 +74,20 @@ export function ScanPreviewDialog({
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
-      <DialogContent className="max-h-[calc(100dvh-1.5rem)] max-w-[calc(100vw-1.5rem)] gap-3 overflow-y-auto p-3 sm:max-w-[min(1180px,calc(100vw-2rem))] sm:p-5">
-        <DialogHeader className="pr-6">
+      <DialogContent
+        data-player-preview-dialog
+        className="grid-cols-1 max-h-[calc(100dvh-1.5rem)] max-w-[calc(100vw-1.5rem)] gap-3 overflow-y-auto overflow-x-hidden p-3 sm:max-w-[min(1180px,calc(100vw-2rem))] sm:p-5"
+      >
+        <DialogHeader className="min-w-0 pr-6">
           <DialogTitle className="flex items-center gap-2 text-base">
             <MonitorPlay className="h-4 w-4" />
             内置播放器预览
           </DialogTitle>
-          <DialogDescription className="truncate">
+          <DialogDescription className="min-w-0 truncate">
             {resultDisplayName(result)} · {result.groupAddress}:{result.port}
           </DialogDescription>
         </DialogHeader>
-        <div className="flex aspect-video max-h-[calc(100dvh-9rem)] w-full">
+        <div data-player-preview-body className="flex aspect-video max-h-[calc(100dvh-9rem)] w-full min-w-0">
           <ChannelPlayer
             key={`${scanId}:${result.id}`}
             channel={{

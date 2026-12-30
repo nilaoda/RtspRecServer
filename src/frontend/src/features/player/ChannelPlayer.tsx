@@ -155,6 +155,7 @@ export default function ChannelPlayer({
   const [mediaInfo, setMediaInfo] = useState<RuntimeMediaInfo>()
   const [streamInfo, setStreamInfo] = useState<RuntimeMediaInfo>()
   const [isFullscreen, setIsFullscreen] = useState(false)
+  const [isPseudoFullscreen, setIsPseudoFullscreen] = useState(false)
   const [overlayVisible, setOverlayVisible] = useState(false)
   const [volume, setVolume] = useState(1)
   const [muted, setMuted] = useState(false)
@@ -643,11 +644,29 @@ export default function ChannelPlayer({
     setOverlayVisible(false)
   }, [clearOverlayHideTimer])
 
+  const fullscreenActive = isFullscreen || isPseudoFullscreen
+
   useEffect(() => {
-    if (isFullscreen) {
+    if (!isPseudoFullscreen) return
+    const root = document.documentElement
+    root.classList.add('player-pseudo-fullscreen')
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsPseudoFullscreen(false)
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => {
+      root.classList.remove('player-pseudo-fullscreen')
+      window.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [isPseudoFullscreen])
+
+  useEffect(() => {
+    if (fullscreenActive) {
       scheduleOverlayHide()
     }
-  }, [isFullscreen, scheduleOverlayHide])
+  }, [fullscreenActive, scheduleOverlayHide])
 
   useEffect(() => () => clearOverlayHideTimer(), [clearOverlayHideTimer])
 
@@ -655,6 +674,14 @@ export default function ChannelPlayer({
     const doc = document as FullscreenDocument
     const stage = stageRef.current as FullscreenElement | null
     const video = videoRef.current as FullscreenVideoElement | null
+    if (isPseudoFullscreen) {
+      setIsPseudoFullscreen(false)
+      return
+    }
+    const enterPseudoFullscreen = () => {
+      setIsPseudoFullscreen(true)
+      showOverlay()
+    }
     try {
       if (doc.fullscreenElement ?? doc.webkitFullscreenElement) {
         if (document.exitFullscreen) {
@@ -667,17 +694,30 @@ export default function ChannelPlayer({
 
       if (stage?.requestFullscreen) {
         await stage.requestFullscreen()
-      } else if (stage?.webkitRequestFullscreen) {
-        await stage.webkitRequestFullscreen()
-      } else if (video?.webkitEnterFullscreen) {
-        video.webkitEnterFullscreen()
-      } else {
-        toast.error('当前浏览器不支持全屏播放')
+        return
       }
+      if (stage?.webkitRequestFullscreen) {
+        await stage.webkitRequestFullscreen()
+        return
+      }
+      // iOS Safari 不支持普通元素全屏；WASM 画面在 canvas 上，底层 video 处于空闲状态，改为视口全屏。
+      if (!wasmRef.current && video?.webkitEnterFullscreen) {
+        video.webkitEnterFullscreen()
+        return
+      }
+      enterPseudoFullscreen()
     } catch {
-      toast.error('无法进入全屏')
+      if (!wasmRef.current && video?.webkitEnterFullscreen) {
+        try {
+          video.webkitEnterFullscreen()
+          return
+        } catch {
+          // 继续回退到视口全屏
+        }
+      }
+      enterPseudoFullscreen()
     }
-  }, [])
+  }, [isPseudoFullscreen, showOverlay])
 
   const handlePlay = useCallback(() => {
     const video = videoRef.current
@@ -936,8 +976,8 @@ export default function ChannelPlayer({
         ref={stageRef}
         className={cn(
           'relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black',
-          isFullscreen ? 'h-full w-full' : 'rounded-xl border border-border/70 shadow-sm',
-          isFullscreen && !controlsVisible && 'cursor-none',
+          fullscreenActive ? 'h-full w-full' : 'rounded-xl border border-border/70 shadow-sm',
+          fullscreenActive && !controlsVisible && 'cursor-none',
         )}
         onMouseEnter={showOverlay}
         onMouseMove={showOverlay}
@@ -983,6 +1023,7 @@ export default function ChannelPlayer({
         />
 
         <div
+          data-player-controls
           className={cn(
             'pointer-events-none absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black/90 via-black/55 to-transparent px-3 pb-5 pt-12 text-white transition-[opacity,transform] duration-200 ease-out sm:px-4 sm:pb-6',
             showPanel ? 'translate-y-0 opacity-100' : 'translate-y-3 opacity-0',
@@ -1184,7 +1225,7 @@ export default function ChannelPlayer({
                         value={volume}
                         onChange={(event) => handleVolumeChange(Number(event.target.value))}
                         disabled={audioUnavailable}
-                        className="h-1 w-16 cursor-pointer accent-white disabled:cursor-not-allowed disabled:opacity-40 sm:w-24"
+                        className="h-1 w-16 cursor-pointer accent-white max-[379px]:hidden disabled:cursor-not-allowed disabled:opacity-40 sm:w-24"
                         aria-label="音量"
                         title={`音量 ${Math.round(volume * 100)}%`}
                       />
@@ -1230,10 +1271,10 @@ export default function ChannelPlayer({
                       type="button"
                       onClick={() => void toggleFullscreen()}
                       className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-white/10 bg-black/40 text-white/85 backdrop-blur-sm transition-colors hover:bg-black/65 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
-                      title={isFullscreen ? '退出全屏' : '全屏'}
-                      aria-label={isFullscreen ? '退出全屏' : '全屏'}
+                      title={fullscreenActive ? '退出全屏' : '全屏'}
+                      aria-label={fullscreenActive ? '退出全屏' : '全屏'}
                     >
-                      {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+                      {fullscreenActive ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
                     </button>
                   </div>
                 </div>

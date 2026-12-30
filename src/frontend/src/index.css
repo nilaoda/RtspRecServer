@@ -162,3 +162,41 @@
     font-size: 16px;
   }
 }
+
+/* iOS Safari 不支持对普通元素调用 Fullscreen API；WASM 播放使用视口全屏作为回退。 */
+html.player-pseudo-fullscreen [data-player-preview-dialog] {
+  position: fixed !important;
+  inset: 0 !important;
+  left: 0 !important;
+  top: 0 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  height: 100dvh !important;
+  max-width: none !important;
+  max-height: none !important;
+  transform: none !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  padding: 0 !important;
+  gap: 0 !important;
+  background: #000 !important;
+  display: block !important;
+  overflow: hidden !important;
+  z-index: 100 !important;
+}
+
+html.player-pseudo-fullscreen [data-player-preview-dialog] > :not([data-player-preview-body]) {
+  display: none !important;
+}
+
+html.player-pseudo-fullscreen [data-player-preview-dialog] [data-player-preview-body] {
+  width: 100% !important;
+  height: 100% !important;
+  max-height: none !important;
+  aspect-ratio: auto !important;
+  min-width: 0 !important;
+}
+
+html.player-pseudo-fullscreen [data-player-preview-dialog] [data-player-controls] {
+  padding-bottom: calc(1.25rem + env(safe-area-inset-bottom, 0px)) !important;
+}
