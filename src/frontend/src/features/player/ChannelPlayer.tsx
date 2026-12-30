@@ -164,6 +164,8 @@ export default function ChannelPlayer({
   const [recordingOffset, setRecordingOffset] = useState(0)
   const [seekStartSeconds, setSeekStartSeconds] = useState(0)
   const [recordingTime, setRecordingTime] = useState(0)
+  const seekStartRef = useRef(0)
+  const seekDraftRef = useRef<{ seconds: number | null; offset: number | null } | null>(null)
   const [seekDraftSeconds, setSeekDraftSeconds] = useState<number | null>(null)
   const [seekDraftOffset, setSeekDraftOffset] = useState<number | null>(null)
   const [isSeeking, setIsSeeking] = useState(false)
@@ -238,7 +240,7 @@ export default function ChannelPlayer({
     const syncTime = () => {
       if (wasmRef.current) return
       const current = Number.isFinite(video.currentTime) ? video.currentTime : 0
-      setRecordingTime(seekStartSeconds + current)
+      setRecordingTime(seekStartRef.current + current)
     }
     syncTime()
     video.addEventListener('timeupdate', syncTime)
@@ -416,7 +418,7 @@ export default function ChannelPlayer({
                 const output = hdrMode ? `${hdrMode} · HDR 画布` : hdrRequested ? 'SDR 画布' : ''
                 setRenderInfo(output ? `${backend} · ${output}` : backend)
               }
-              if (!live && wasm && !seekingRef.current) setRecordingTime(wasm.currentTime)
+              if (!live && wasm && !seekingRef.current) setRecordingTime(seekStartRef.current + wasm.currentTime)
             },
             onWarning({ code, threads }) {
               if (signal.aborted) return
@@ -437,6 +439,8 @@ export default function ChannelPlayer({
           }
           const resume = resumeAfterSettings.current
           if (resume && !live && resume.seconds > 0) {
+            seekStartRef.current = resume.seconds
+            setSeekStartSeconds(resume.seconds)
             await seekWasmRecording(wasm, resume.seconds, resume.offset)
           } else if (recordingStartOffset > 0) {
             await wasm.seekBytes(recordingStartOffset)
@@ -699,6 +703,7 @@ export default function ChannelPlayer({
     setNeedsPlay(false)
     pauseAfterSeek.current = false
     resumeAfterSettings.current = null
+    seekDraftRef.current = null
     setMediaInfo(undefined)
     setEngine('')
     setFallback('auto')
@@ -753,7 +758,7 @@ export default function ChannelPlayer({
   const applyWasmSettings = (settings: WasmSettings) => {
     const player = wasmRef.current
     if (!player) return
-    const seconds = player.currentTime
+    const seconds = seekStartRef.current + player.currentTime
     const offset = seekDuration > 0
       ? recordingOffsetForTime(seconds, seekDuration, recordingFileSize)
       : recordingOffset
@@ -772,14 +777,17 @@ export default function ChannelPlayer({
     const startSeconds = seekDuration > 0 && recordingFileSize > 0
       ? (aligned / recordingFileSize) * seekDuration
       : 0
+    seekStartRef.current = startSeconds
+    seekDraftRef.current = null
+    setSeekStartSeconds(startSeconds)
+    setSeekDraftSeconds(null)
+    setSeekDraftOffset(null)
 
     const wasm = wasmRef.current
     if (wasm) {
       const generation = ++seekGeneration.current
       seekingRef.current = true
       setIsSeeking(true)
-      setSeekDraftSeconds(null)
-      setSeekDraftOffset(null)
       setRecordingTime(startSeconds)
       setRecordingOffset(aligned)
       void seekWasmRecording(wasm, startSeconds, aligned).catch(() => {
@@ -788,7 +796,7 @@ export default function ChannelPlayer({
         if (wasmRef.current !== wasm || generation !== seekGeneration.current) return
         seekingRef.current = false
         setIsSeeking(false)
-        setRecordingTime(wasm.currentTime)
+        setRecordingTime(startSeconds + wasm.currentTime)
       })
       return
     }
@@ -814,11 +822,8 @@ export default function ChannelPlayer({
 
     seekingRef.current = true
     setIsSeeking(true)
-    setSeekDraftSeconds(null)
-    setSeekDraftOffset(null)
     setRecordingStartOffset(aligned)
     setRecordingOffset(aligned)
-    setSeekStartSeconds(startSeconds)
     setRecordingTime(startSeconds)
     setErrorMessage('')
     setNeedsPlay(false)
@@ -841,23 +846,42 @@ export default function ChannelPlayer({
   }, [recordingFileName, restartRecordingAt])
 
   const commitRecordingSeek = useCallback(() => {
-    if (seekDraftSeconds != null) {
-      seekRecordingToTime(seekDraftSeconds)
-    } else if (seekDraftOffset != null) {
-      seekRecordingToOffset(seekDraftOffset)
+    const draft = seekDraftRef.current
+    if (!draft) return
+    if (draft.seconds != null) {
+      seekRecordingToTime(draft.seconds)
+    } else if (draft.offset != null) {
+      seekRecordingToOffset(draft.offset)
     }
-  }, [seekDraftOffset, seekDraftSeconds, seekRecordingToOffset, seekRecordingToTime])
+  }, [seekRecordingToOffset, seekRecordingToTime])
 
   const handleRecordingSeekChange = useCallback((value: number) => {
     if (!Number.isFinite(value)) {
       return
     }
     if (seekDuration > 0) {
+      seekDraftRef.current = { seconds: value, offset: null }
       setSeekDraftSeconds(value)
+      setSeekDraftOffset(null)
     } else {
+      seekDraftRef.current = { seconds: null, offset: value }
       setSeekDraftOffset(value)
+      setSeekDraftSeconds(null)
     }
   }, [seekDuration])
+
+  useEffect(() => {
+    if (!isRecording || status !== 'playing' || seekDuration <= 0) return
+    const timer = window.setInterval(() => {
+      if (seekingRef.current || seekDraftRef.current) return
+      const wasm = wasmRef.current
+      const elapsed = wasm ? wasm.currentTime : videoRef.current?.currentTime
+      if (elapsed == null || !Number.isFinite(elapsed)) return
+      const next = Math.min(seekDuration, Math.max(0, seekStartRef.current + elapsed))
+      setRecordingTime(previous => Math.abs(next - previous) < 0.04 ? previous : next)
+    }, 100)
+    return () => window.clearInterval(timer)
+  }, [isRecording, seekDuration, status])
 
   const meta = useMemo(() => getPlayerCodecMeta(probe, mediaInfo, streamInfo), [probe, mediaInfo, streamInfo])
   const bitrateItems = meta.videoBitrate || meta.audioBitrate
@@ -1117,12 +1141,14 @@ export default function ChannelPlayer({
                       aria-valuetext={seekLabel}
                       title={seekDuration > 0 ? '拖动跳转到指定时间' : '拖动按文件字节偏移跳转'}
                     />
-                    {isSeeking && (
-                      <span className="inline-flex shrink-0 items-center gap-1 text-[10px] text-white/60" role="status">
-                        <Loader2 className="h-3 w-3 animate-spin" />
-                        跳转中
-                      </span>
-                    )}
+                    <span className="inline-flex w-12 shrink-0 items-center gap-1 text-[10px] text-white/60" role="status" aria-live="polite">
+                      {isSeeking && (
+                        <>
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                          跳转中
+                        </>
+                      )}
+                    </span>
                     <span className="shrink-0 font-mono text-[10px] tabular-nums text-white/75">{seekLabel}</span>
                   </div>
                 )}
