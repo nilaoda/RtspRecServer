@@ -63,6 +63,36 @@ export type WasmSettings = {
 
 const wasmStorageKey = 'rtsp_player_avs2'
 
+type GpuNavigator = {
+  gpu?: {
+    requestAdapter?: () => Promise<unknown | null>
+  }
+}
+
+const getWebGpu = () => {
+  if (typeof window === 'undefined' || !window.isSecureContext || typeof navigator === 'undefined') {
+    return undefined
+  }
+  const gpu = (navigator as unknown as GpuNavigator).gpu
+  return typeof gpu?.requestAdapter === 'function' ? gpu : undefined
+}
+
+export function hasWebGpuApi() {
+  return getWebGpu() !== undefined
+}
+
+export async function detectWebGpuSupport(): Promise<boolean> {
+  const gpu = getWebGpu()
+  const requestAdapter = gpu?.requestAdapter
+  if (!gpu || !requestAdapter) return false
+  try {
+    const adapter = await requestAdapter.call(gpu)
+    return adapter != null
+  } catch {
+    return false
+  }
+}
+
 export function supportsAvs2Threads() {
   return location.protocol === 'https:' && window.isSecureContext &&
     window.crossOriginIsolated && typeof SharedArrayBuffer !== 'undefined'

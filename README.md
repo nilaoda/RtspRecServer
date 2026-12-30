@@ -154,8 +154,8 @@ RTSP 默认使用回放录制。「优先直接录制 RTSP 直播」和「允许
 
 播放器底部统一悬浮控制面板默认隐藏，鼠标移入或触摸画面时淡入显示，静止约 2 秒或鼠标移出后淡出隐藏（鼠标停留在悬浮面板上时不隐藏；全屏隐藏时同步隐藏光标）；面板采用紧凑布局，左侧显示台标与频道/录像信息，右侧显示当前节目、下一节目和弱化的节目进度，下方控制区集中承载编码、分辨率、逐行/隔行、视频码率、音频码率、帧率，以及播放/暂停、音量滑块、静音、重新连接和全屏按钮，不使用原生视频进度条。录像播放时面板额外显示播放进度条。录制管理和历史任务的播放菜单也提供「内置播放器播放」入口。开启访问认证时同样自动使用带签名的播放链接。
 
-- H.264 和 HEVC 优先走 [mpegts.js](https://github.com/xqq/mpegts.js) 与浏览器 MSE。HEVC 需要浏览器和系统支持。浏览器无法播放 AC-3/E-AC-3 时，播放器在本地将音频转为立体声 AAC，保留原视频。
-- AVS+、AVS2、MPEG-2 以及 MSE 无法播放的 H.264 使用 [decoder_wasm](https://github.com/nilaoda/decoder_wasm) 软解。可在「软解播放设置」中选择 WebGPU 优先或 WebGL2。默认优先使用 WebGPU，片源和环境支持时自动启用 HDR 画布，WebGPU 初始化失败时回退到 WebGL2。解码模块按需加载，支持 AC-3、E-AC-3、AAC 和 MPEG 音频。悬浮面板显示当前播放引擎和 AVS2 实际线程模式。
+- H.264 和 HEVC 优先走 [mpegts.js](https://github.com/xqq/mpegts.js) 与浏览器 MSE。HEVC 需要浏览器和系统支持。浏览器无法播放 AC-3/E-AC-3 时，由 [decoder_wasm](https://github.com/nilaoda/decoder_wasm) 内置 AAC 编码器在本地将音频转为立体声 AAC，保留原视频。
+- AVS+、AVS2、MPEG-2 以及 MSE 无法播放的 H.264 使用 [decoder_wasm](https://github.com/nilaoda/decoder_wasm) 软解。环境支持 WebGPU 时可在「软解播放设置」中选择 WebGPU 优先或 WebGL2；默认优先使用 WebGPU，片源和环境支持时自动启用 HDR 画布，WebGPU 初始化失败时回退到 WebGL2。环境不支持 WebGPU 时不显示该选项，直接使用 WebGL2 渲染。解码模块按需加载，支持 AC-3、E-AC-3、AAC 和 MPEG 音频。悬浮面板显示当前播放引擎和 AVS2 实际线程模式。
 - 播放 AVS2 时，点击控制栏的软解播放设置按钮可选择自动或 1–8 线程，并设置跳帧策略。默认多线程完整解码，单线程自动判断。选择「自动跳帧」后，画面达到 600 万像素且帧率达到 45 fps 时会跳过非参考帧。应用后重新加载当前视频，设置保存在本机浏览器中。
 - HTTP 下 AVS2 自动使用单线程。HTTPS 下需要跨源隔离和 SharedArrayBuffer 才能启用多线程。服务端已为页面和 SDK 设置 COOP/COEP 响应头，反向代理应保留这些头。环境不满足或多线程初始化失败时自动回退单线程。
 

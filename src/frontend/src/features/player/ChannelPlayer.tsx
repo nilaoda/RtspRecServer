@@ -18,9 +18,9 @@ import { getRecordingDuration } from '../../services/api'
 import { channelPlaybackPath, getPlayerCodecMeta, type RecordingPlaybackInfo, type RuntimeMediaInfo } from './lib.ts'
 import { alignRecordingOffset, createRecordingRangeLoader, recordingOffsetForTime } from './recording-loader.ts'
 import {
-  codecLabel, loadDecoder, needsSoftwareVideo, recordingSource, supportsDolby,
-  readWasmSettings, saveWasmSettings, seekWasmRecording, supportsAvs2Threads,
-  type WasmSettings, type WasmPlayer,
+  codecLabel, detectWebGpuSupport, loadDecoder, needsSoftwareVideo,
+  recordingSource, supportsDolby, readWasmSettings, saveWasmSettings, seekWasmRecording,
+  supportsAvs2Threads, type WasmSettings, type WasmPlayer,
 } from './decoder.ts'
 
 type MpegtsPlayer = ReturnType<typeof mpegts.createPlayer>
@@ -357,11 +357,16 @@ export default function ChannelPlayer({
           if (!canvas) return
           setEngine('WASM')
           setRenderInfo('')
+          const renderBackend = wasmSettings.renderBackend === 'webgpu' && await detectWebGpuSupport()
+            ? 'webgpu'
+            : 'webgl2'
+          signal.throwIfAborted()
           wasm = await sdk.createWasmPlayer({
             source,
             canvas,
             signal,
             ...wasmSettings,
+            renderBackend,
             singleThread: !supportsAvs2Threads(),
             onStateChange(state) {
               if (signal.aborted || state.status === 'loading') return
