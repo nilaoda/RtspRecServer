@@ -334,7 +334,7 @@ export default function MulticastScanPage() {
             支持第三、第四段地址范围，例如 239.1.{'{1-254}'}.1 或 239.1.1.{'{1-254}'}；端口支持逗号列表和范围。
           </CardDescription>
         </CardHeader>
-        <CardContent className="space-y-4">
+        <CardContent className="space-y-4 p-4 sm:px-5">
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <div className="space-y-1.5 sm:col-span-2">
               <label htmlFor="scan-local-address" className="text-xs font-medium text-muted-foreground">

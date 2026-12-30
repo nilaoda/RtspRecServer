@@ -1044,34 +1044,41 @@ const TasksPage = () => {
                 </TabsTrigger>
               ))}
             </TabsList>
-            {activeTab === 'active' && (
-              <div className="mb-2 ml-auto flex items-center rounded-lg border border-border bg-surface p-0.5" role="group" aria-label="视图切换">
-                <button
-                  type="button"
-                  aria-pressed={!showTimeline}
-                  onClick={() => { if (showTimeline) toggleView() }}
-                  className={cn(
-                    'inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/40 sm:gap-1.5 sm:px-2.5',
-                    !showTimeline ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  <List className="h-3.5 w-3.5" aria-hidden="true" />
-                  列表
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={showTimeline}
-                  onClick={() => { if (!showTimeline) toggleView() }}
-                  className={cn(
-                    'inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/40 sm:gap-1.5 sm:px-2.5',
-                    showTimeline ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  <GanttChart className="h-3.5 w-3.5" aria-hidden="true" />
-                  时间轴
-                </button>
-              </div>
-            )}
+            <div
+              className={cn(
+                'mb-2 ml-auto flex items-center rounded-lg border border-border bg-surface p-0.5',
+                activeTab !== 'active' && 'invisible',
+              )}
+              role="group"
+              aria-label="视图切换"
+              aria-hidden={activeTab !== 'active'}
+              inert={activeTab !== 'active'}
+            >
+              <button
+                type="button"
+                aria-pressed={!showTimeline}
+                onClick={() => { if (showTimeline) toggleView() }}
+                className={cn(
+                  'inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/40 sm:gap-1.5 sm:px-2.5',
+                  !showTimeline ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
+                )}
+              >
+                <List className="h-3.5 w-3.5" aria-hidden="true" />
+                列表
+              </button>
+              <button
+                type="button"
+                aria-pressed={showTimeline}
+                onClick={() => { if (!showTimeline) toggleView() }}
+                className={cn(
+                  'inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/40 sm:gap-1.5 sm:px-2.5',
+                  showTimeline ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
+                )}
+              >
+                <GanttChart className="h-3.5 w-3.5" aria-hidden="true" />
+                时间轴
+              </button>
+            </div>
           </div>
 
           <TabsContent value={activeTab} className="m-0 lg:flex lg:min-h-0 lg:flex-1 lg:flex-col">
