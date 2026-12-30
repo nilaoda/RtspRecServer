@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import { ChannelProtocolBadge } from '@/components/channel-protocol-badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -10,6 +10,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Progress } from '@/components/ui/progress'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { startChannelRecordingSimulation, stopChannelRecordingSimulation } from '../../services/api'
 import type { ChannelConfig, ChannelRecordingSimulationUpdate } from '../../types'
 import { formatBytes } from '../shared/format'
@@ -31,7 +32,6 @@ export default function ChannelRecordingSimulationDialog({ channel, update, hasC
   onRefresh: () => Promise<void>
   onClose: () => void
 }) {
-  const durationId = useId()
   const [duration, setDuration] = useState(60)
   const [pending, setPending] = useState(false)
   const active = update?.status === 'running' || update?.status === 'stopping'
@@ -63,19 +63,22 @@ export default function ChannelRecordingSimulationDialog({ channel, update, hasC
         <div className="min-h-0 space-y-4 overflow-y-auto overscroll-contain">
           {!active && (
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <label htmlFor={durationId} className="text-sm font-medium">测试时长</label>
-              <select
-                id={durationId}
-                className="h-9 rounded-md border border-input bg-background px-2 text-base disabled:opacity-50 sm:text-sm"
-                value={duration}
+              <span className="text-sm font-medium">测试时长</span>
+              <Select
+                value={String(duration)}
+                onValueChange={value => setDuration(Number(value))}
                 disabled={pending}
-                onChange={(event) => setDuration(Number(event.target.value))}
               >
-                <option value={30}>30 秒</option>
-                <option value={60}>1 分钟</option>
-                <option value={120}>2 分钟</option>
-                <option value={300}>5 分钟</option>
-              </select>
+                <SelectTrigger aria-label="测试时长" className="h-9 w-28">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="30">30 秒</SelectItem>
+                  <SelectItem value="60">1 分钟</SelectItem>
+                  <SelectItem value="120">2 分钟</SelectItem>
+                  <SelectItem value="300">5 分钟</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
           )}
 

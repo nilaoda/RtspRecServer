@@ -16,6 +16,13 @@ import PlayLinkMenu from '../shared/play-link-menu'
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -375,7 +382,6 @@ const RecordingsPage = () => {
     )
   }
 
-  const selectClass = 'h-9 rounded-lg border border-input bg-background px-3 text-[13px] text-foreground outline-none transition-colors hover:border-primary/40 focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/15'
   return (
     <div className="space-y-5 lg:flex lg:h-full lg:min-h-0 lg:flex-col">
       <PageHeader
@@ -426,15 +432,22 @@ const RecordingsPage = () => {
                 className="h-9 w-full pl-8"
               />
             </div>
-            <select aria-label="录制日期筛选" className={selectClass}
-              value={filters.dateMode} onChange={event => updateFilters({
-                dateMode: event.target.value as RecordingFilters['dateMode'], start: '', end: '',
-              })}>
-              <option value="single">单日</option>
-              <option value="range">日期范围</option>
-              <option value="7">7 天以前</option>
-              <option value="30">30 天以前</option>
-            </select>
+            <Select
+              value={filters.dateMode}
+              onValueChange={value => updateFilters({
+                dateMode: value as RecordingFilters['dateMode'], start: '', end: '',
+              })}
+            >
+              <SelectTrigger aria-label="录制日期筛选" className="h-9 w-[112px] shrink-0">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="single">单日</SelectItem>
+                <SelectItem value="range">日期范围</SelectItem>
+                <SelectItem value="7">7 天以前</SelectItem>
+                <SelectItem value="30">30 天以前</SelectItem>
+              </SelectContent>
+            </Select>
             {(filters.dateMode === 'single' || filters.dateMode === 'range') && (
               <Input type="date" className="h-9 w-40 min-w-0" value={filters.start}
                 aria-label={filters.dateMode === 'single' ? '录制日期' : '开始日期'}
@@ -447,24 +460,38 @@ const RecordingsPage = () => {
                   onChange={event => updateFilters({ end: event.target.value })} />
               </label>
             )}
-            <select aria-label="文件大小筛选" className={cn(selectClass, 'max-w-full')}
-              value={filters.size} onChange={event => updateFilters({ size: event.target.value as RecordingFilters['size'] })}>
-              <option value="all">全部大小</option>
-              <option value="zero">零字节</option>
-              <option value="small">小文件（非空且小于 10 MB）</option>
-            </select>
+            <Select
+              value={filters.size}
+              onValueChange={value => updateFilters({ size: value as RecordingFilters['size'] })}
+            >
+              <SelectTrigger aria-label="文件大小筛选" className="h-9 w-[200px] shrink-0">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">全部大小</SelectItem>
+                <SelectItem value="zero">零字节</SelectItem>
+                <SelectItem value="small">小文件（非空且小于 10 MB）</SelectItem>
+              </SelectContent>
+            </Select>
             <label className="flex items-center gap-2 text-[13px]">
               <input type="checkbox" className="h-4 w-4 accent-primary" checked={filters.unlinked}
                 onChange={event => updateFilters({ unlinked: event.target.checked })} />
               未关联任务
             </label>
-            <select aria-label="录像排序" className={selectClass}
-              value={order} onChange={event => updateView({ order: event.target.value as RecordingOrder })}>
-              <option value="newest">时间从新到旧</option>
-              <option value="oldest">时间从旧到新</option>
-              <option value="largest">大小从大到小</option>
-              <option value="smallest">大小从小到大</option>
-            </select>
+            <Select
+              value={order}
+              onValueChange={value => updateView({ order: value as RecordingOrder })}
+            >
+              <SelectTrigger aria-label="录像排序" className="h-9 w-[136px] shrink-0">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="newest">时间从新到旧</SelectItem>
+                <SelectItem value="oldest">时间从旧到新</SelectItem>
+                <SelectItem value="largest">大小从大到小</SelectItem>
+                <SelectItem value="smallest">大小从小到大</SelectItem>
+              </SelectContent>
+            </Select>
             {hasFilters && (
               <Button variant="ghost" size="sm" onClick={() => updateFilters(initialFilters)}>清除筛选</Button>
             )}

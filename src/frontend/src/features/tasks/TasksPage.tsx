@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
-import { Loader2, Plus, EllipsisVertical, Copy, Info, Download, Trash2, StopCircle, Ban, RefreshCw, CalendarClock, ChevronLeft, ChevronRight, ChevronDown, FileText, FolderSearch, Pencil, GanttChart, List, X, Search, SlidersHorizontal, Check, CircleHelp, TriangleAlert, CircleAlert } from 'lucide-react'
+import { Loader2, Plus, EllipsisVertical, Copy, Info, Download, Trash2, StopCircle, Ban, RefreshCw, CalendarClock, ChevronLeft, ChevronRight, FileText, FolderSearch, Pencil, GanttChart, List, X, Search, SlidersHorizontal, Check, CircleHelp, TriangleAlert, CircleAlert } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { useAppContext } from '../../app/context'
@@ -68,6 +68,13 @@ import type { TableColumnWidth } from '@/components/ui/table-column-widths'
 import { DateTimePicker } from "@/components/ui/date-time-picker"
 import { Progress } from "@/components/ui/progress"
 import { Input } from "@/components/ui/input"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import {
   Tabs,
@@ -390,23 +397,31 @@ const TsVerdictCell = ({ task, status, onOpen, className }: {
   )
 }
 
-const FilterSelect = ({ label, value, onChange, className, children }: {
+const ALL_FILTER_VALUE = '__all__'
+
+const FilterSelect = ({ label, value, onChange, className, options }: {
   label: string
   value: string
   onChange: (value: string) => void
   className?: string
-  children: ReactNode
+  options: readonly { value: string; label: string }[]
 }) => (
-  <div className={cn('relative min-w-0 flex-1 sm:flex-none', className)}>
-    <select
-      aria-label={label}
-      value={value}
-      onChange={event => onChange(event.target.value)}
-      className="h-9 w-full appearance-none rounded-lg border border-input bg-background px-3 pr-8 text-[13px] text-foreground outline-none transition-colors hover:border-primary/40 focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/15"
+  <div className={cn('min-w-0 flex-1 sm:flex-none', className)}>
+    <Select
+      value={value || ALL_FILTER_VALUE}
+      onValueChange={next => onChange(next === ALL_FILTER_VALUE ? '' : next)}
     >
-      {children}
-    </select>
-    <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+      <SelectTrigger aria-label={label} className="h-9 w-full">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {options.map(option => (
+          <SelectItem key={option.value || ALL_FILTER_VALUE} value={option.value || ALL_FILTER_VALUE}>
+            {option.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   </div>
 )
 
@@ -1121,32 +1136,34 @@ const TasksPage = () => {
                     label="任务状态"
                     value={filters.status ?? ''}
                     onChange={value => updateFilter('status', value)}
-                    className="lg:w-[108px]"
-                  >
-                    <option value="">全部状态</option>
-                    {tabStatuses[activeTab].map(status => <option key={status} value={status}>{statusLabel[status]}</option>)}
-                  </FilterSelect>
+                    className="lg:w-[116px]"
+                    options={[
+                      { value: '', label: '全部状态' },
+                      ...tabStatuses[activeTab].map(status => ({ value: status, label: statusLabel[status] })),
+                    ]}
+                  />
                   <FilterSelect
                     label="任务来源"
                     value={filters.source ?? ''}
                     onChange={value => updateFilter('source', value)}
-                    className="lg:w-[116px]"
-                  >
-                    <option value="">全部来源</option>
-                    {Object.entries(sourceLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-                  </FilterSelect>
+                    className="lg:w-[124px]"
+                    options={[
+                      { value: '', label: '全部来源' },
+                      ...Object.entries(sourceLabels).map(([key, label]) => ({ value: key, label })),
+                    ]}
+                  />
                   {!showTimeline && (
                     <FilterSelect
                       label="任务时间"
                       value={filters.range ?? ''}
                       onChange={value => updateFilter('range', value)}
-                      className="lg:w-[116px]"
-                    >
-                      <option value="">全部时间</option>
-                      {[activeTab === 'active' ? 'next' : 'recent', 'today', 'yesterday', 'week', 'custom'].map(key => (
-                        <option key={key} value={key}>{rangeLabels[key]}</option>
-                      ))}
-                    </FilterSelect>
+                      className="lg:w-[124px]"
+                      options={[
+                        { value: '', label: '全部时间' },
+                        ...[activeTab === 'active' ? 'next' : 'recent', 'today', 'yesterday', 'week', 'custom']
+                          .map(key => ({ value: key, label: rangeLabels[key] })),
+                      ]}
+                    />
                   )}
                   {filters.range === 'custom' && (
                     <div className="flex w-full basis-full flex-wrap items-center gap-2 text-xs text-muted-foreground">

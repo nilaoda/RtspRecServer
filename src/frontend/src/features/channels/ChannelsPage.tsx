@@ -104,6 +104,7 @@ import {
 const PROBE_CONCURRENCY_KEY = 'rtsp_probe_concurrency'
 const PROBE_RETRIES_KEY = 'rtsp_probe_retries'
 const ALL_GROUPS = '__all_groups__'
+const ALL_FILTER_VALUE = '__all_filter__'
 const UNGROUPED = '__ungrouped__'
 const NEW_GROUP_VALUE = '__new_group__'
 
@@ -1176,15 +1177,23 @@ const ChannelsPage = () => {
                       { label: '视频编码', options: filterOptions.codecs, value: codec, set: setCodec },
                       { label: '分辨率', options: filterOptions.resolutions, value: resolution, set: setResolution },
                     ].map(({ label, options, value, set }) => (
-                      <label key={label} className="flex items-center justify-between gap-2 text-sm">
-                        {label}
-                        <select className="h-8 w-36 rounded-md border bg-card px-2 text-xs" value={value}
-                          disabled={!value && !options.length} onChange={event => set(event.target.value)}>
-                          <option value="">{options.length || value ? '全部' : '暂无检测数据'}</option>
-                          {value && !options.includes(value) && <option value={value}>{value}</option>}
-                          {options.map(option => <option key={option} value={option}>{option}</option>)}
-                        </select>
-                      </label>
+                      <div key={label} className="flex items-center justify-between gap-2 text-sm">
+                        <span>{label}</span>
+                        <Select
+                          value={value || ALL_FILTER_VALUE}
+                          onValueChange={next => set(next === ALL_FILTER_VALUE ? '' : next)}
+                          disabled={!value && !options.length}
+                        >
+                          <SelectTrigger aria-label={label} className="h-8 w-36 text-xs">
+                            <SelectValue placeholder="全部" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value={ALL_FILTER_VALUE}>{options.length || value ? '全部' : '暂无检测数据'}</SelectItem>
+                            {value && !options.includes(value) && <SelectItem value={value}>{value}</SelectItem>}
+                            {options.map(option => <SelectItem key={option} value={option}>{option}</SelectItem>)}
+                          </SelectContent>
+                        </Select>
+                      </div>
                     ))}
                     {!filterOptions.resolutions.length && (
                       <p className="text-xs text-muted-foreground">当前检测结果未提供分辨率。</p>
