@@ -153,3 +153,12 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* iOS Safari 会在聚焦字号小于 16px 的输入控件时自动放大页面；移动端/触摸设备统一提升到 16px，桌面端仍沿用紧凑字号。 */
+@media (max-width: 767px), (pointer: coarse) {
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not([type='color']),
+  textarea,
+  select {
+    font-size: 16px;
+  }
+}
