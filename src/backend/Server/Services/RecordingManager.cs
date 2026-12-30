@@ -1496,6 +1496,7 @@ public sealed partial class RecordingManager
         {
             var lastUpdate = DateTimeOffset.UtcNow;
             var lastBytes = 0L;
+            double? lastReportedRate = null;
             var recordingLog = RecordingLogWriter.Create(outputPath, config.WriteRecordingLog, timeZone);
             try
             {
@@ -1507,7 +1508,7 @@ public sealed partial class RecordingManager
                 var result = await _recordingService.RecordAsync(started, outputPath, duration, config.RecordingTransport, (progress) =>
                 {
                     session.BytesWritten = progress.BytesWritten;
-                    session.UpdateBitrate(progress.BytesWritten); // 更新实时码率
+                    session.UpdateBitrate(progress);
                     session.UpdatePcrElapsedSeconds(progress.PcrElapsedSeconds); // 更新PCR时长
                     if (session.StopByPlaybackDuration && progress.PcrElapsedSeconds.HasValue)
                     {
@@ -1523,8 +1524,11 @@ public sealed partial class RecordingManager
                     }
                     recordingLog?.WriteProgress(progress);
 
-                    if (DateTimeOffset.UtcNow - lastUpdate > TimeSpan.FromSeconds(1) && progress.BytesWritten != lastBytes)
+                    // 分片尾部可能刚上报过相同的字节数，完整周期的速率仍需推送。
+                    var rateChanged = progress.CurrentBitrateKbps is > 0 && progress.CurrentBitrateKbps != lastReportedRate;
+                    if (rateChanged || (DateTimeOffset.UtcNow - lastUpdate > TimeSpan.FromSeconds(1) && progress.BytesWritten != lastBytes))
                     {
+                        lastReportedRate = progress.CurrentBitrateKbps;
                         lastUpdate = DateTimeOffset.UtcNow;
                         lastBytes = progress.BytesWritten;
                         var currentBitrate = session.GetCurrentBitrateKbps();
@@ -2214,10 +2218,17 @@ public sealed partial class RecordingManager
             }
         }
         
-        public void UpdateBitrate(long currentBytes)
+        public void UpdateBitrate(RecordingProgress progress)
         {
             lock (_bitrateLock)
             {
+                if (progress.CurrentBitrateKbps is { } rate)
+                {
+                    _currentBitrateKbps = rate;
+                    return;
+                }
+
+                var currentBytes = progress.BytesWritten;
                 var now = DateTimeOffset.UtcNow;
                 var timeDiff = (now - _lastBitrateUpdate).TotalSeconds;
                 

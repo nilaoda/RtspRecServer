@@ -58,6 +58,23 @@ public class HlsRecordingServiceTests
     }
 
     [Fact]
+    public async Task RecordAsync_LiveRateIncludesPlaylistWaitAndExcludesInitialBacklog()
+    {
+        var fixture = new PsiStreamFixture();
+        var first = fixture.NextSegment(stalePrefix: false).Bytes;
+        var second = fixture.NextSegment(stalePrefix: false).Bytes;
+        var samples = new List<RecordingProgress>();
+
+        var (result, _) = await RecordSegmentsAsync([first, second],
+            refreshedDiscontinuitySequence: 5, onProgress: samples.Add);
+
+        Assert.True(result.Success);
+        Assert.Equal(0d, samples[0].CurrentBitrateKbps);
+        // The fixture waits one second before fetching the second playlist.
+        Assert.InRange(samples[^1].CurrentBitrateKbps!.Value, double.Epsilon, second.Length * 8.0 / 990);
+    }
+
+    [Fact]
     public async Task RecordAsync_RetriesAndReportsStalledPlaylistBody()
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);

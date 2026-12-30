@@ -54,6 +54,9 @@ export const getRecordedDurationMs = (task: RecordingTaskDto, now: number, start
 export const getRecordingBitrateKbps = (task: RecordingTaskDto, now: number) => {
   if (task.currentBitrateKbps && task.currentBitrateKbps > 0) return task.currentBitrateKbps
 
+  // HLS 直播首批可能是积压分片，等后端测得完整写入周期再显示速率。
+  if (task.isHls && task.isLive && normalizeStatus(task.status) === 'Recording') return 0
+
   const startedAt = Date.parse(task.startedAt ?? '')
   if (!Number.isFinite(startedAt) || task.bytesWritten === 0) return 0
 

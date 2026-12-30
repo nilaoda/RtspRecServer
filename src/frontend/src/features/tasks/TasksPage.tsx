@@ -9,7 +9,7 @@ import { extendLiveTasks, getTaskLog, retryTask } from '../../services/api'
 import type { RecordingTaskDto, RecordingTaskRuntimeSnapshot } from '../../types'
 import { formatBytes, formatDateTime, formatDuration } from '../shared/format'
 import {
-  activeRetriesByRoot, getRecordedDurationMs, isAutoRetry, normalizeStatus, pendingLabel, retryRootId,
+  activeRetriesByRoot, getRecordedDurationMs, getRecordingBitrateKbps, isAutoRetry, normalizeStatus, pendingLabel, retryRootId,
   type RecordingStatusKey,
 } from '../shared/recording-task'
 import { CancelTaskDialog, TaskRetryInfo } from '../shared/TaskRetry'
@@ -190,15 +190,8 @@ const getTaskDisplay = (task: RecordingTaskDto, nowMs: number, retries: Map<numb
       ? 100
       : (plannedDuration > 0 && recordedDuration != null ? Math.min(100, Math.max(0, (recordedDuration / plannedDuration) * 100)) : 0)
 
-  let bitrateDisplay = '--'
-  if (task.currentBitrateKbps !== undefined && task.currentBitrateKbps > 0) {
-    bitrateDisplay = `${task.currentBitrateKbps.toFixed(1)} kbps`
-  } else if (Number.isFinite(startedAt) && task.bytesWritten > 0) {
-    const endTime = Number.isFinite(finishedAt) ? finishedAt : nowMs
-    const durationSeconds = Math.max(1, (endTime - startedAt) / 1000)
-    const bitrateKbps = (task.bytesWritten * 8) / (durationSeconds * 1000)
-    bitrateDisplay = `${bitrateKbps.toFixed(1)} kbps`
-  }
+  const bitrateKbps = getRecordingBitrateKbps(task, Number.isFinite(finishedAt) ? finishedAt : nowMs)
+  const bitrateDisplay = bitrateKbps > 0 ? `${bitrateKbps.toFixed(1)} kbps` : '--'
 
   return {
     normalizedStatus,
@@ -383,6 +376,7 @@ const TasksPage = () => {
   const [extending, setExtending] = useState(false)
 
   const taskCounts = { active: tasks.length, completed: historyTotal }
+  const emptyRateLabel = tasks.some(task => normalizeStatus(task.status) === 'Recording') ? '测量中' : '无录制任务'
   const runtime = useRecordingRuntime(activeTab === 'active' && !loading && tasks.length > 0)
   const visibleTasks = useMemo(() => {
     if (linkedTaskId !== null) return linkedTask ? [linkedTask] : []
@@ -852,7 +846,7 @@ const TasksPage = () => {
           <div className="flex items-center gap-2 text-sm bg-card p-2 px-4 rounded-full border shadow-sm">
             <span className="text-muted-foreground">实时写入速率</span>
             <span className={cn("font-mono font-bold", totalBitrateKbps > 0 ? "text-green-500" : "text-muted-foreground")}>
-                {totalBitrateKbps > 0 ? `${totalBitrateKbps.toFixed(1)} kbps` : '无录制任务'}
+                {totalBitrateKbps > 0 ? `${totalBitrateKbps.toFixed(1)} kbps` : emptyRateLabel}
             </span>
           </div>
       </div>

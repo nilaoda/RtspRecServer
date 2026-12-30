@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO.Pipelines;
 using System.Net;
@@ -63,6 +64,8 @@ public sealed class HlsRecordingService : IRecordingService
         Stream? sink = output;
         FileStream? ownedFile = null;
         var lastProgress = DateTimeOffset.MinValue;
+        var liveSamples = task.IsLive ? new Queue<(long Timestamp, long Bytes)>() : null;
+        double? liveRateKbps = task.IsLive ? 0 : null;
 
         RecordingResult Finish(bool success, string? error, bool retryableSourceFailure = false)
         {
@@ -97,6 +100,7 @@ public sealed class HlsRecordingService : IRecordingService
             {
                 BytesWritten = bytesWritten,
                 PcrElapsedSeconds = pcrClock.ElapsedSeconds,
+                CurrentBitrateKbps = liveRateKbps,
                 TsCheck = analysis?.GetSummary()
             });
         }
@@ -180,6 +184,21 @@ public sealed class HlsRecordingService : IRecordingService
                     lastCopiedDiscontinuitySequence = segment.DiscontinuitySequence;
                     nextSequence = segment.Sequence + 1;
                     ReportProgress();
+                }
+
+                // 首批可能包含开播前积压的分片，只用作基线。按最近四个完整批次
+                // 的实际耗时统计写入速率，包含空轮询、等待下一片和下载的时间。
+                if (liveSamples is not null && segments.Length > 0)
+                {
+                    var now = Stopwatch.GetTimestamp();
+                    if (liveSamples.TryPeek(out var oldest))
+                    {
+                        var elapsed = Stopwatch.GetElapsedTime(oldest.Timestamp, now);
+                        liveRateKbps = (bytesWritten - oldest.Bytes) * 8.0 / elapsed.TotalMilliseconds;
+                        if (!playlist.EndList) ReportProgress(force: true);
+                    }
+                    if (liveSamples.Count == 4) liveSamples.Dequeue();
+                    liveSamples.Enqueue((now, bytesWritten));
                 }
 
                 if (playlist.EndList)
