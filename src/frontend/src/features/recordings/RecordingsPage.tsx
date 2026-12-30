@@ -512,40 +512,38 @@ const RecordingsPage = () => {
           {invalidRange && <p role="alert" className="text-sm text-destructive">开始日期不能晚于结束日期</p>}
         </CardHeader>
         <CardContent className="p-0 lg:flex lg:min-h-0 lg:flex-1 lg:flex-col">
-          <div className="flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-background px-4 py-1.5 sm:px-5">
-            <span className="text-xs text-muted-foreground">
+          <div className="flex h-10 shrink-0 flex-nowrap items-center justify-between gap-2 border-b border-border bg-background px-4 sm:px-5">
+            <span className="min-w-0 truncate text-xs text-muted-foreground">
               {selectedRecordings.length > 0
                 ? <>已选 <span className="font-medium text-foreground">{selectedRecordings.length}</span> 项 · 预计释放 {formatBytes(totalSelectedBytes)}</>
                 : '勾选未保护的录像后可批量删除'}
             </span>
-            {selectedRecordings.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Button
-                  variant="destructive"
-                  size="sm"
-                  className="h-8"
-                  disabled={deleting || changingProtection}
-                  onClick={() =>
-                    setDeleteTarget({
-                      records: selectedRecordings,
-                      totalBytes: totalSelectedBytes,
-                    })
-                  }
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  删除选中
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-8"
-                  onClick={() => setSelectedPaths(new Set())}
-                  disabled={deleting}
-                >
-                  取消选择
-                </Button>
-              </div>
-            )}
+            <div className="flex shrink-0 items-center gap-1.5">
+              <Button
+                variant="destructive"
+                size="sm"
+                className="h-8 shrink-0"
+                disabled={selectedRecordings.length === 0 || deleting || changingProtection}
+                onClick={() =>
+                  setDeleteTarget({
+                    records: selectedRecordings,
+                    totalBytes: totalSelectedBytes,
+                  })
+                }
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                删除选中
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-8 shrink-0"
+                onClick={() => setSelectedPaths(new Set())}
+                disabled={selectedRecordings.length === 0 || deleting}
+              >
+                取消选择
+              </Button>
+            </div>
           </div>
           <div className="hidden min-h-0 lg:block lg:flex-1">
             <ResizableTable layout={layout} containerClassName="max-h-[60vh] overscroll-contain lg:max-h-none lg:h-full">

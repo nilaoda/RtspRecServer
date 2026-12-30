@@ -1284,11 +1284,11 @@ const ChannelsPage = () => {
         </CardHeader>
         <CardContent className="flex flex-col p-0 lg:min-h-0 lg:flex-1">
             <div className={cn(
-                'shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-surface px-4 py-2',
-                selectedCount === 0 ? 'hidden' : 'flex',
+                'flex h-10 shrink-0 flex-nowrap items-center justify-between gap-2 border-b border-border bg-surface px-4',
+                filteredChannels.length === 0 && 'hidden',
             )}>
-                <div className="flex items-center gap-3">
-                    <label className="flex items-center gap-2 text-xs text-muted-foreground lg:hidden">
+                <div className="flex min-w-0 items-center gap-3">
+                    <label className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground lg:hidden">
                         <input
                             type="checkbox"
                             className="h-4 w-4 accent-primary"
@@ -1301,11 +1301,13 @@ const ChannelsPage = () => {
                         />
                         全选
                     </label>
-                    <span className="text-xs text-muted-foreground">
-                        已选 <span className="font-medium text-foreground">{selectedCount}</span> 个频道
+                    <span className="truncate text-xs text-muted-foreground">
+                        {selectedCount > 0
+                            ? <>已选 <span className="font-medium text-foreground">{selectedCount}</span> 个频道</>
+                            : '勾选频道后可批量操作'}
                     </span>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="ml-auto flex min-w-0 items-center gap-1.5 overflow-x-auto scrollbar-hide [&>button]:h-8 [&>button]:shrink-0">
                     <Button size="sm" onClick={openBatchRecording} disabled={selectedCount === 0}>
                         <CircleDot className="mr-2 h-4 w-4" />
                         批量添加任务
@@ -1352,24 +1354,6 @@ const ChannelsPage = () => {
                     </Button>
                 </div>
             </div>
-            {selectedCount === 0 && filteredChannels.length > 0 && (
-                <div className="flex items-center justify-between border-b bg-muted/20 px-4 py-2 lg:hidden">
-                    <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                        <input
-                            type="checkbox"
-                            className="h-4 w-4 accent-primary"
-                            checked={allSelected}
-                            ref={(input) => {
-                                if (input) input.indeterminate = someSelected
-                            }}
-                            onChange={toggleAllChannels}
-                            aria-label="全选当前列表频道"
-                        />
-                        全选当前列表
-                    </label>
-                    <span className="text-xs text-muted-foreground">共 {filteredChannels.length} 个</span>
-                </div>
-            )}
             <div className="hidden min-h-0 rounded-md lg:block lg:flex-1">
                 <ResizableTable
                     ref={tableRef}

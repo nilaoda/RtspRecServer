@@ -1218,11 +1218,11 @@ const TasksPage = () => {
               ) : (
                 <>
                   <div className={cn(
-                    'mt-4 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface px-3 py-2',
-                    !selectedCount && (pagedTasks.length ? 'lg:hidden' : 'hidden'),
+                    'mt-4 flex h-10 shrink-0 flex-nowrap items-center justify-between gap-2 rounded-lg border border-border bg-surface px-3',
+                    pagedTasks.length === 0 && 'hidden',
                   )}>
-                    <div className="flex items-center gap-3">
-                      <label className="flex items-center gap-2 text-xs text-muted-foreground lg:hidden">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <label className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground lg:hidden">
                         <input
                           type="checkbox"
                           className="h-4 w-4 accent-primary"
@@ -1235,14 +1235,18 @@ const TasksPage = () => {
                         />
                         全选本页
                       </label>
-                      {selectedCount > 0 && <span className="text-xs text-muted-foreground">已选 {selectedCount} 项</span>}
+                      <span className="truncate text-xs text-muted-foreground">
+                        {selectedCount > 0
+                          ? <>已选 <span className="font-medium text-foreground">{selectedCount}</span> 项</>
+                          : '勾选任务后可批量操作'}
+                      </span>
                     </div>
                     {selectedCount > 0 && (
-                      <div className="flex flex-wrap items-center gap-1.5">
+                      <div className="ml-auto flex min-w-0 items-center gap-1.5 overflow-x-auto scrollbar-hide">
                         {selectedLiveRecordingIds.length > 0 && (
                           <DropdownMenu>
                             <DropdownMenuTrigger asChild>
-                              <Button type="button" variant="outline" size="sm" className="h-8" disabled={extending}>
+                              <Button type="button" variant="outline" size="sm" className="h-8 shrink-0" disabled={extending}>
                                 <CalendarClock className="h-3.5 w-3.5" />
                                 {extending ? '正在延长…' : '批量延长'}
                               </Button>
@@ -1260,7 +1264,7 @@ const TasksPage = () => {
                             type="button"
                             variant="outline"
                             size="sm"
-                            className="h-8"
+                            className="h-8 shrink-0"
                             onClick={() => setBulkStopConfirmOpen(true)}
                             title="仅停止正在录制的任务"
                           >
@@ -1273,7 +1277,7 @@ const TasksPage = () => {
                             type="button"
                             variant="outline"
                             size="sm"
-                            className="h-8"
+                            className="h-8 shrink-0"
                             onClick={() => setBulkDeleteConfirmOpen(true)}
                             title="删除任务记录；等待中的任务会被取消，录像文件不会删除"
                           >
@@ -1281,7 +1285,7 @@ const TasksPage = () => {
                             删除记录
                           </Button>
                         )}
-                        <Button type="button" variant="ghost" size="sm" className="h-8" onClick={clearSelection}>
+                        <Button type="button" variant="ghost" size="sm" className="h-8 shrink-0" onClick={clearSelection}>
                           取消选择
                         </Button>
                       </div>
