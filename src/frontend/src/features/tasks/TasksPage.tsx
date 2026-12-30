@@ -105,7 +105,7 @@ const taskColumns: readonly TableColumnWidth[] = [
   { id: 'selection', width: 38 },
   { id: 'id', label: 'ID', hideable: true, defaultHidden: true, width: 48 },
   { id: 'displayName', label: '任务名称', width: 223, autoMin: 140, grow: true, resize: { min: 88, max: 4096 } },
-  { id: 'channel', label: '频道', hideable: true, collapsePriority: 3, width: 138, autoMin: 128, resize: { min: 118, max: 480 } },
+  { id: 'channel', label: '频道', hideable: true, collapsePriority: 3, width: 138, autoMin: 128, grow: true, resize: { min: 118, max: 480 } },
   { id: 'status', label: '状态', width: 109 },
   { id: 'time', label: '录制时间', hideable: true, width: 152, autoMin: 142, resize: { min: 128, max: 320 } },
   { id: 'duration', label: '时长 / 进度', hideable: true, width: 169, autoMin: 158, resize: { min: 146, max: 320 } },

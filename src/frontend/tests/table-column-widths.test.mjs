@@ -92,6 +92,21 @@ test('manual visibility and saved widths override folding, but manual hiding win
   assert.deepEqual([...resolveTableLayout(columns, 220, defaults, {}).autoHidden], ['url'])
 })
 
+test('fills remaining width when grow columns are manually sized', () => {
+  const columnsWithActions = [
+    { id: 'select', width: 40 },
+    { id: 'name', width: 200, grow: true, resize: { min: 100, max: 600 } },
+    { id: 'channel', width: 140, grow: true, resize: { min: 100, max: 480 } },
+    { id: 'actions', width: 80 },
+  ]
+  const defaults = resolveColumnWidths(columnsWithActions, 800, {})
+  assert.deepEqual(defaults, { select: 40, name: 400, channel: 280, actions: 80 })
+  const fixedName = resolveColumnWidths(columnsWithActions, 800, { name: 200 })
+  assert.deepEqual(fixedName, { select: 40, name: 200, channel: 480, actions: 80 })
+  const fixedBoth = resolveColumnWidths(columnsWithActions, 800, { name: 200, channel: 200 })
+  assert.deepEqual(fixedBoth, { select: 40, name: 200, channel: 200, actions: 360 })
+})
+
 test('reset removes only the requested override or all overrides for this table', () => {
   const overrides = { name: 260, url: 350 }
   assert.deepEqual(clearColumnWidthOverrides(overrides, 'name'), { url: 350 })

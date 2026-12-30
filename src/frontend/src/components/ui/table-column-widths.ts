@@ -137,6 +137,20 @@ export function resolveColumnWidths(
     remaining -= change
     totalWeight -= weight
   }
+  if (remaining > 0) {
+    // 可伸展列已被手动固定或达到上限时，把剩余宽度交给最后一个仍可调整的列，
+    // 避免表格比容器窄、最后一列与卡片右边框之间出现空白。
+    const fallback = [...columns].reverse().find(column =>
+      column.resize && overrides[column.id] === undefined)
+    if (fallback) {
+      const extra = Math.min(remaining, fallback.resize!.max - widths[fallback.id])
+      widths[fallback.id] += extra
+      remaining -= extra
+    }
+    if (remaining > 0 && columns.length > 0) {
+      widths[columns[columns.length - 1].id] += remaining
+    }
+  }
   return widths
 }
 
