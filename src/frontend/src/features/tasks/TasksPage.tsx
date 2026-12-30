@@ -1005,7 +1005,7 @@ const TasksPage = () => {
 
   return (
     <TooltipProvider delayDuration={250}>
-      <div className="min-w-0 lg:flex lg:h-full lg:min-h-0 lg:flex-col">
+      <div className="min-w-0 pb-16 lg:flex lg:h-full lg:min-h-0 lg:flex-col lg:pb-0">
         <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-2 sm:gap-x-3">
           <h1 className="order-1 text-[24px] font-bold leading-tight tracking-tight text-foreground sm:text-[26px]">任务管理</h1>
           <div className="order-3 flex basis-full flex-wrap items-center gap-x-2 gap-y-1 text-[13px] sm:order-2 sm:basis-auto">
@@ -1212,7 +1212,7 @@ const TasksPage = () => {
               </div>
             )}
               {showTimeline ? (
-                <div className="mt-4 min-h-0 overflow-hidden rounded-lg border border-border bg-card lg:flex-1 lg:overflow-y-auto">
+                <div className="mt-4 min-h-0 overflow-hidden rounded-lg border border-border bg-card lg:flex-1 lg:overflow-y-auto lg:pb-14">
                   <TaskTimeline tasks={visibleTasks} now={now} runtime={runtime} onDate={date => updateFilter('date', date)} />
                 </div>
               ) : (
@@ -1293,7 +1293,7 @@ const TasksPage = () => {
                   </div>
 
                   <div className="mt-4 hidden min-h-0 overflow-hidden rounded-lg border border-border bg-card lg:block lg:flex-1">
-                    <ResizableTable layout={layout} containerClassName="max-h-[60vh] overscroll-contain lg:max-h-none lg:h-full">
+                    <ResizableTable layout={layout} containerClassName="max-h-[60vh] overscroll-contain pb-14 lg:max-h-none lg:h-full">
                       <TableHeader className="[&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:border-b [&_th]:bg-surface">
                         <TableRow className="bg-surface hover:bg-surface">
                           <TableHead className="px-3">
