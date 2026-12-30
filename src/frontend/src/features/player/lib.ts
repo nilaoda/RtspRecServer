@@ -20,6 +20,7 @@ export type RuntimeMediaInfo = {
   profile?: string
   videoCodec?: string
   audioCodec?: string
+  scan?: 'p' | 'i' | null
 }
 
 export type PlayerCodecMeta = {
@@ -57,20 +58,27 @@ const runtimeCodecName = (codec?: string) => {
 export const getPlayerCodecMeta = (
   probe?: ChannelProbeResult,
   runtime?: RuntimeMediaInfo,
+  streamInfo?: RuntimeMediaInfo,
 ): PlayerCodecMeta => {
   const video = uniqueTrackLabels(probe?.videoTracks).join(' / ')
   const audio = uniqueTrackLabels(probe?.audioTracks).join(' / ')
-  const codec = [
+  const streamCodec = [streamInfo?.videoCodec, streamInfo?.audioCodec]
+    .map(value => value?.trim())
+    .filter(Boolean)
+    .join(' / ')
+  const codec = streamCodec || [
     video || runtimeCodecName(runtime?.videoCodec),
     audio || runtimeCodecName(runtime?.audioCodec),
   ].filter(Boolean).join(' / ') || undefined
 
+  const streamResolution =
+    streamInfo?.width && streamInfo?.height ? `${streamInfo.width}×${streamInfo.height}` : undefined
   const runtimeResolution =
     runtime?.width && runtime?.height ? `${runtime.width}×${runtime.height}` : undefined
   const probeResolution = probe?.resolution?.trim()
   const resolutionMatch = /^(\d+×\d+)([pi])$/i.exec(probeResolution ?? '')
-  const resolution = resolutionMatch ? resolutionMatch[1] : (probeResolution || runtimeResolution)
-  const scanCode = resolutionMatch?.[2]?.toLowerCase()
+  const resolution = streamResolution ?? (resolutionMatch ? resolutionMatch[1] : (probeResolution || runtimeResolution))
+  const scanCode = streamInfo?.scan ?? resolutionMatch?.[2]?.toLowerCase() ?? runtime?.scan ?? undefined
   const scan = scanCode === 'i'
     ? '隔行 (i)'
     : scanCode === 'p'

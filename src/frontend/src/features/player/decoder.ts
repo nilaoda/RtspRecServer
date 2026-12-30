@@ -9,9 +9,9 @@ export const loadDecoder = async (): Promise<SDK> => {
   return import(/* @vite-ignore */ url.href)
 }
 
-export const needsSoftwareVideo = (codec: string | undefined, mse: boolean) =>
+export const needsSoftwareVideo = (codec: string | undefined, mse: boolean, interlaced = false) =>
   ['avs+', 'avsplus', 'avs2', 'mpeg2video', 'mpeg2'].includes(codec ?? '') ||
-  (codec === 'h264' && !mse)
+  (codec === 'h264' && (!mse || interlaced))
 
 export const supportsDolby = (codec: string) => {
   const mime = codec === 'eac3' ? 'audio/mp4; codecs="ec-3"' : 'audio/mp4; codecs="ac-3"'
@@ -21,10 +21,12 @@ export const supportsDolby = (codec: string) => {
 
 export const codecLabel = (codec?: string | null) => {
   const labels: Record<string, string> = {
-    avsplus: 'AVS+', avs2: 'AVS2', mpeg2: 'MPEG-2', h264: 'H.264',
-    ac3: 'AC-3', eac3: 'E-AC-3', 'mpeg-audio': 'MPEG Audio',
+    'avs+': 'AVS+', avsplus: 'AVS+', avs2: 'AVS2', avs3: 'AVS3',
+    mpeg1: 'MPEG-1', mpeg1video: 'MPEG-1', mpeg2: 'MPEG-2', mpeg2video: 'MPEG-2',
+    h264: 'H.264', avc: 'H.264', hevc: 'HEVC', h265: 'HEVC',
+    aac: 'AAC', 'aac-latm': 'AAC', ac3: 'AC-3', eac3: 'E-AC-3', 'mpeg-audio': 'MP2',
   }
-  return codec ? labels[codec] ?? codec.toUpperCase() : undefined
+  return codec ? labels[codec.toLowerCase()] ?? codec.toUpperCase() : undefined
 }
 
 // 使用列表中的长度作为此次播放的快照，正在录制的文件总长度可持续增长。

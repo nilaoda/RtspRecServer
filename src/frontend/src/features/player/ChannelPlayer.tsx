@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 
 import { Popover, PopoverTrigger } from '@/components/ui/popover'
 import WasmSettingsPanel from './WasmSettingsPanel'
+import { probeStreamVideoInfo } from './stream-probe.ts'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import type { ChannelConfig, ChannelProbeResult } from '../../types'
@@ -152,6 +153,7 @@ export default function ChannelPlayer({
   const [errorMessage, setErrorMessage] = useState('')
   const [needsPlay, setNeedsPlay] = useState(false)
   const [mediaInfo, setMediaInfo] = useState<RuntimeMediaInfo>()
+  const [streamInfo, setStreamInfo] = useState<RuntimeMediaInfo>()
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [overlayVisible, setOverlayVisible] = useState(false)
   const [volume, setVolume] = useState(1)
@@ -324,6 +326,8 @@ export default function ChannelPlayer({
     video.addEventListener('ended', handleEnded)
 
     const start = async () => {
+      setMediaInfo(undefined)
+      setStreamInfo(undefined)
       try {
         const urls = await playbackUrls([playPath ?? channelPlaybackPath(channel.id)], signingEnabled)
         if (signal.aborted) {
@@ -350,7 +354,19 @@ export default function ChannelPlayer({
         const sound = sounds.find(track => sdk.audioCodecs.some(codec => codec === track.codec)) ?? sounds[0]
         const features = mpegts.getFeatureList()
         const hevc = picture?.codec === 'hevc'
-        const software = fallback === 'wasm' || needsSoftwareVideo(picture?.codec, features.mseLivePlayback)
+        const streamMeta = picture && typeof picture.pid === 'number'
+          ? await probeStreamVideoInfo(url, { videoPid: picture.pid, videoCodec: picture.codec, live, signal })
+          : null
+        signal.throwIfAborted()
+        setStreamInfo({
+          videoCodec: codecLabel(picture?.codec),
+          audioCodec: codecLabel(sound?.codec),
+          width: streamMeta?.width,
+          height: streamMeta?.height,
+          scan: streamMeta?.scan ?? null,
+        })
+        const software = fallback === 'wasm' ||
+          needsSoftwareVideo(picture?.codec, features.mseLivePlayback, streamMeta?.interlaced === true)
         setAudioUnavailable(fallback === 'muted')
         if (software) {
           const canvas = canvasRef.current
@@ -368,6 +384,7 @@ export default function ChannelPlayer({
             ...wasmSettings,
             renderBackend,
             singleThread: !supportsAvs2Threads(),
+            deinterlace: 'auto',
             onStateChange(state) {
               if (signal.aborted || state.status === 'loading') return
               window.clearTimeout(startupTimer)
@@ -383,13 +400,14 @@ export default function ChannelPlayer({
             },
             onMediaInfo(info) {
               if (signal.aborted) return
-              setMediaInfo({
+              setMediaInfo(prev => ({
                 width: info.width,
                 height: info.height,
-                fps: info.sourceFps ?? undefined,
+                fps: info.sourceFps ?? prev?.fps,
                 videoCodec: codecLabel(info.videoCodec ?? picture?.codec),
                 audioCodec: codecLabel(info.audioCodec),
-              })
+                scan: info.interlaced == null ? prev?.scan : info.interlaced ? 'i' : 'p',
+              }))
             },
             onStats({ renderBackend, hdrMode, hdrRequested }) {
               if (signal.aborted) return
@@ -841,7 +859,7 @@ export default function ChannelPlayer({
     }
   }, [seekDuration])
 
-  const meta = useMemo(() => getPlayerCodecMeta(probe, mediaInfo), [probe, mediaInfo])
+  const meta = useMemo(() => getPlayerCodecMeta(probe, mediaInfo, streamInfo), [probe, mediaInfo, streamInfo])
   const bitrateItems = meta.videoBitrate || meta.audioBitrate
     ? [
         { label: '视频码率', value: meta.videoBitrate },
