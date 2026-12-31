@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { receptionNotice, rtpLossAfterStartup } from '../src/features/tasks/ts-display.ts'
 
 import {
   formatBitrateKbps,
@@ -7,6 +8,19 @@ import {
   formatTaskBytes,
   taskTimeDisplay,
 } from '../src/features/tasks/task-display.ts'
+
+test('distinguishes startup loss, later loss and historical totals without timing', () => {
+  const check = { verdict: 'pass', startupContinuityGaps: 16, udpReception: { rtpMissingPackets: 21 } }
+  assert.equal(receptionNotice(check), null)
+  assert.equal(rtpLossAfterStartup(check.udpReception), null)
+  check.udpReception.startupRtpMissingPackets = 21
+  assert.equal(receptionNotice(check), null)
+  assert.equal(rtpLossAfterStartup(check.udpReception), 0)
+  check.udpReception.rtpMissingPackets++
+  assert.equal(rtpLossAfterStartup(check.udpReception), 1)
+  assert.equal(receptionNotice(check), 'RTP 丢包')
+  assert.equal(receptionNotice({ verdict: 'pass', udpReception: { fecRecoveredPackets: 1 } }), null)
+})
 
 test('formats bitrate with decimal Mbps threshold', () => {
   assert.equal(formatBitrateKbps(0), '--')

@@ -106,6 +106,42 @@ internal sealed class SharedLiveRecordingService(
         }
     }
 
+    // 预热只建立上游和 RTP/FEC 历史。预约到点才创建写入订阅，沿用正常的调度和文件创建流程。
+    internal void SyncWarmups(Dictionary<LiveRecordingSourceKey, RecordingTask> upcoming,
+        HashSet<LiveRecordingSourceKey> active)
+    {
+        lock (_sync)
+        {
+            foreach (var (key, source) in _sources)
+            {
+                if (!upcoming.ContainsKey(key) && !active.Contains(key)) source.CancelWarmup();
+            }
+
+            var delayMs = 0;
+            foreach (var (key, task) in upcoming)
+            {
+                if (_sources.ContainsKey(key)) continue;
+                var source = new SourceSession(new UdpReceptionStats(warming: true));
+                _sources.Add(key, source);
+                // 临近开录时缩短错峰时间，避免预约到点仍在等待加组。
+                var remainingMs = Math.Max(0, (task.StartTime - DateTimeOffset.UtcNow).TotalMilliseconds - 250);
+                var delay = TimeSpan.FromMilliseconds(Math.Min(delayMs, remainingMs));
+                var ready = source.WaitForWarmupAsync(delay);
+                _ = Task.Run(() => ReceiveAsync(key, task, source, ready));
+                delayMs += 150;
+            }
+        }
+    }
+
+    internal Task StopWarmupsAsync()
+    {
+        lock (_sync)
+        {
+            return Task.WhenAll(_sources.Values.Where(source => source.CancelWarmup())
+                .Select(source => source.Completion.Task));
+        }
+    }
+
     public Dictionary<long, int> GetSharedTaskCounts()
     {
         var counts = new Dictionary<long, int>();
@@ -119,14 +155,14 @@ internal sealed class SharedLiveRecordingService(
         return counts;
     }
 
-    private async Task ReceiveAsync(LiveRecordingSourceKey key, RecordingTask task, SourceSession source, Task previous)
+    private async Task ReceiveAsync(LiveRecordingSourceKey key, RecordingTask task, SourceSession source, Task ready)
     {
         string? error = null;
         var retryableSourceFailure = false;
         try
         {
-            // 上一批订阅刚退出时，等原连接关闭后再拉同一来源。
-            await previous;
+            // 等待上一批订阅关闭，或等待预热错峰时间。
+            await ready;
             var token = source.Cancellation.Token;
             token.ThrowIfCancellationRequested();
             var result = key.HttpUrl is { } url
@@ -171,6 +207,7 @@ internal sealed class SharedLiveRecordingService(
     {
         private readonly List<Subscription> _subscriptions = [];
         private bool _closed;
+        private TaskCompletionSource? _warmup;
 
         public SourceSession(UdpReceptionStats? reception)
         {
@@ -184,6 +221,23 @@ internal sealed class SharedLiveRecordingService(
         public CancellationTokenSource Cancellation { get; } = new();
         public TaskCompletionSource Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Task StopCompletion { get; private set; } = Task.CompletedTask;
+
+        public Task WaitForWarmupAsync(TimeSpan delay)
+        {
+            // 临时任务提前订阅同一个源时，立即结束错峰等待。
+            _warmup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            return Task.WhenAny(_warmup.Task, Task.Delay(delay, Cancellation.Token));
+        }
+
+        public bool CancelWarmup()
+        {
+            lock (Output.SyncRoot)
+            {
+                if (_warmup is null) return false;
+                RequestStop();
+                return true;
+            }
+        }
 
         public Subscription? TrySubscribe(long taskId)
         {
@@ -203,6 +257,8 @@ internal sealed class SharedLiveRecordingService(
 
                 var subscription = new Subscription(this, taskId);
                 _subscriptions.Add(subscription);
+                _warmup?.TrySetResult();
+                _warmup = null;
                 return subscription;
             }
         }
@@ -278,7 +334,7 @@ internal sealed class SharedLiveRecordingService(
 
         private void StopIfUnused()
         {
-            if (_subscriptions.Count == 0)
+            if (_warmup is null && _subscriptions.Count == 0)
             {
                 RequestStop();
             }
@@ -297,12 +353,12 @@ internal sealed class SharedLiveRecordingService(
     private sealed class Subscription(SourceSession source, long taskId) : IAsyncDisposable
     {
         // 共享源的累计值只取当前任务订阅期间的增量，排空写入队列时不继续累加。
-        private readonly UdpReceptionSummary? _baseline = source.Reception?.Snapshot();
+        private readonly UdpReceptionStats.Window? _window = source.Reception?.Subscribe();
         private UdpReceptionSummary? _finalReception;
 
         public UdpReceptionSummary? ReadReception()
         {
-            var current = source.Reception?.Snapshot(_baseline);
+            var current = source.Reception?.Snapshot(_window);
             return Volatile.Read(ref _finalReception) ?? current;
         }
 
@@ -315,7 +371,7 @@ internal sealed class SharedLiveRecordingService(
 
         public void Complete(string? error, bool retryableSourceFailure = false)
         {
-            Volatile.Write(ref _finalReception, source.Reception?.Snapshot(_baseline));
+            Volatile.Write(ref _finalReception, source.Reception?.Snapshot(_window, unsubscribe: true));
             ErrorMessage = error;
             RetryableSourceFailure = retryableSourceFailure;
             Queue.Writer.TryComplete();

@@ -9,6 +9,7 @@ internal sealed class RecordingServiceRouter : IRecordingService
     private readonly HttpLiveRecordingService _httpLiveRecordingService;
     private readonly UdpLiveRecordingService _udpLiveRecordingService;
     private readonly SharedLiveRecordingService _sharedLiveRecordingService;
+    internal SharedLiveRecordingService SharedSources => _sharedLiveRecordingService;
 
     public RecordingServiceRouter(
         RtspRecordingService rtspRecordingService,

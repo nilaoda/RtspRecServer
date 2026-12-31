@@ -1817,6 +1817,29 @@ public sealed partial class RecordingManager
         return RecordingUrlBuilder.IsOpenEnded(task.Url) && task.EndTime > now;
     }
 
+    internal void SyncRtpWarmups(RecordingTask[] pending, DateTimeOffset now, AppConfig config)
+    {
+        if (_recordingService is not RecordingServiceRouter router) return;
+        lock (_taskTransitionLock)
+        {
+            if (_shutdownCompletion is not null) return;
+            var capacity = GetRecordingCapacity(config);
+            var slots = Math.Min(capacity.SourceLimit - capacity.SourceCount, capacity.WriterLimit - capacity.WriterCount);
+            var cutoff = now.AddSeconds(3);
+            var upcoming = new Dictionary<LiveRecordingSourceKey, RecordingTask>();
+            foreach (var task in pending)
+            {
+                if (upcoming.Count >= slots || task.StartTime > cutoff) break;
+                if (task.StartTime <= now || task.AutoRetryAttempt > 0 || task.IsHls || _taskStore.GetById(task.Id) != task ||
+                    LiveRecordingSourceKey.FromTask(task) is not { UdpSource.IsRtp: true } key ||
+                    !UdpEndpointReceiver.IsMulticast(key.UdpSource.GroupAddress) || capacity.SharedSources.Contains(key))
+                    continue;
+                upcoming.TryAdd(key, task);
+            }
+            router.SharedSources.SyncWarmups(upcoming, capacity.SharedSources);
+        }
+    }
+
     private RecordingCapacity GetRecordingCapacity(AppConfig config)
     {
         var activeSessions = _activeSessions.Values;
@@ -1971,7 +1994,9 @@ public sealed partial class RecordingManager
 
             // 与启动共用锁，关闭后不再接收新会话。已在停止中的会话也必须等待收尾。
             var sessions = _activeSessions.Values;
-            _shutdownCompletion = Task.WhenAll(sessions.Select(session => session.Completion));
+            var warmups = _recordingService is RecordingServiceRouter router
+                ? router.SharedSources.StopWarmupsAsync() : Task.CompletedTask;
+            _shutdownCompletion = Task.WhenAll(sessions.Select(session => session.Completion).Append(warmups));
             foreach (var session in sessions)
             {
                 if (!session.ScheduledStopRequested)

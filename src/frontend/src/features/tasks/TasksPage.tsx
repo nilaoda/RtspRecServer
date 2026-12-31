@@ -37,7 +37,7 @@ import { formatBitrateKbps, formatPlannedDuration, formatTaskBytes, taskTimeDisp
 import { useTaskPage } from './useTaskPage'
 import TsCheckDialog from './TsCheckDialog'
 import PlayLinkMenu from '../shared/play-link-menu'
-import { tsCodecText, tsTrackText, tsVerdictLabel } from './ts-display'
+import { receptionNotice, tsCodecText, tsTrackText, tsVerdictLabel } from './ts-display'
 
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
@@ -351,10 +351,11 @@ const TsVerdictCell = ({ task, status, onOpen, className }: {
   }
 
   const verdict = task.tsCheck.verdict
-  const warning = verdict === 'warning'
+  const notice = receptionNotice(task.tsCheck)
+  const warning = verdict === 'warning' || (verdict === 'pass' && notice !== null)
   const error = verdict === 'error'
   const label = verdict === 'pass'
-    ? '正常'
+    ? notice ?? '正常'
     : warning
       ? (task.tsCheck.warningCount > 0 ? `${task.tsCheck.warningCount} 警告` : '警告')
       : error
@@ -373,7 +374,7 @@ const TsVerdictCell = ({ task, status, onOpen, className }: {
         <button
           type="button"
           aria-haspopup="dialog"
-          aria-label={`TS 检测详情：${tsVerdictLabel[verdict] ?? '未知'}，错误 ${task.tsCheck.errorCount}，警告 ${task.tsCheck.warningCount}`}
+          aria-label={`TS 检测详情：${label}，错误 ${task.tsCheck.errorCount}，警告 ${task.tsCheck.warningCount}`}
           onClick={onOpen}
           className={cn(
             'inline-flex max-w-full items-center gap-1.5 whitespace-nowrap rounded-sm text-xs leading-5 outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50',
@@ -389,6 +390,7 @@ const TsVerdictCell = ({ task, status, onOpen, className }: {
         <div className="font-medium">
           TS 检测：{tsVerdictLabel[verdict] ?? '未知'} · 错误 {task.tsCheck.errorCount} · 警告 {task.tsCheck.warningCount}
         </div>
+        {notice && <div>{notice} · 查看接收统计</div>}
         <div>视频：{tsTrackText(task.tsCheck.videoTracks, task.tsCheck.video)} · 音频：{tsTrackText(task.tsCheck.audioTracks, task.tsCheck.audio)}</div>
         <div>码率 {task.tsCheck.bitrateKbps.toFixed(0)} kbps</div>
         <div className="text-muted-foreground">点击查看完整扫描结果</div>

@@ -1,35 +1,104 @@
+using System.Diagnostics;
+using RtspRecServer.Server.Recording.TsAnalysis;
 using RtspRecServer.Shared;
 
 namespace RtspRecServer.Server.Recording;
 
-// 每个共享直播源持有一份。接收、重排和录像写入可以分别在不同线程上运行。
-internal sealed class UdpReceptionStats
+// 共享收流的每个订阅有自己的起点。只在缺口、纠错、内核丢包及读统计时加锁。
+internal sealed class UdpReceptionStats(bool warming = false)
 {
-    private long _missing = -1;
-    private long _recovered = -1;
-    private long _kernelDrops;
-    private volatile bool _kernelStatsUnavailable;
+    private readonly Lock _sync = new();
+    private readonly List<Window> _subscriptions = [];
+    private readonly Window _source = new();
+    private bool _rtp;
+    private bool _fec;
+    private long _recovered;
+    private long? _kernelDrops = 0;
+    private long _writeFrom = warming ? long.MaxValue : long.MinValue;
 
-    public void StartRtp(bool fecEnabled)
+    // 首个录像订阅接管预热源时，重排队列可能仍持有预热阶段收到的包。
+    public bool CanWrite(long receivedTimestamp) => receivedTimestamp >= Volatile.Read(ref _writeFrom);
+
+    internal sealed class Window
     {
-        Interlocked.CompareExchange(ref _missing, 0, -1);
-        if (fecEnabled) Interlocked.CompareExchange(ref _recovered, 0, -1);
+        internal long? Start;
+        internal long Missing;
+        internal long StartupMissing;
+        internal long RecoveredBaseline;
+        internal long KernelBaseline;
+
+        internal void AddMissing(long count, long timestamp)
+        {
+            if (Start is not { } start || timestamp < start) return;
+            Missing += count;
+            if (Stopwatch.GetElapsedTime(start, timestamp).TotalSeconds < TsLiveAnalysisSession.StartupWarmupSeconds)
+                StartupMissing += count;
+        }
     }
 
-    public void AddMissing(long count) => Interlocked.Add(ref _missing, count);
-    public void RecordRecovery() => Interlocked.Increment(ref _recovered);
-    public void AddKernelDrops(uint count) => Interlocked.Add(ref _kernelDrops, count);
-
-    // 一旦缺少某段接收数据，之后重连或旧 socket 的延迟上报都无法补全整个任务的统计。
-    public void DisableKernelStats() => _kernelStatsUnavailable = true;
-
-    public UdpReceptionSummary Snapshot(UdpReceptionSummary? baseline = null)
+    public Window Subscribe()
     {
-        return new UdpReceptionSummary(
-            Delta(Volatile.Read(ref _missing), baseline?.RtpMissingPackets),
-            Delta(Volatile.Read(ref _recovered), baseline?.FecRecoveredPackets),
-            _kernelStatsUnavailable ? null : Delta(Volatile.Read(ref _kernelDrops), baseline?.KernelDrops));
+        lock (_sync)
+        {
+            var now = Stopwatch.GetTimestamp();
+            if (_writeFrom == long.MaxValue) Volatile.Write(ref _writeFrom, now);
+            var window = new Window
+            {
+                Start = _rtp ? now : null,
+                RecoveredBaseline = _recovered,
+                KernelBaseline = _kernelDrops ?? 0
+            };
+            _subscriptions.Add(window);
+            return window;
+        }
     }
 
-    private static long? Delta(long total, long? start) => total < 0 ? null : total - (start ?? 0);
+    public void StartRtp(bool fecEnabled, long timestamp)
+    {
+        lock (_sync)
+        {
+            _rtp = true;
+            _fec |= fecEnabled;
+            _source.Start ??= timestamp;
+            foreach (var window in _subscriptions) window.Start ??= timestamp;
+        }
+    }
+
+    public void AddMissing(long count, long timestamp)
+    {
+        lock (_sync)
+        {
+            _source.AddMissing(count, timestamp);
+            foreach (var window in _subscriptions) window.AddMissing(count, timestamp);
+        }
+    }
+
+    public void RecordRecovery()
+    {
+        lock (_sync) _recovered++;
+    }
+
+    public void AddKernelDrops(uint count)
+    {
+        lock (_sync) _kernelDrops += count;
+    }
+
+    public void DisableKernelStats()
+    {
+        lock (_sync) _kernelDrops = null;
+    }
+
+    public UdpReceptionSummary Snapshot(Window? window = null, bool unsubscribe = false)
+    {
+        lock (_sync)
+        {
+            window ??= _source;
+            if (unsubscribe) _subscriptions.Remove(window);
+            return new UdpReceptionSummary(
+                _rtp ? window.Missing : null,
+                _fec ? _recovered - window.RecoveredBaseline : null,
+                _kernelDrops - window.KernelBaseline,
+                _rtp ? window.StartupMissing : null);
+        }
+    }
 }

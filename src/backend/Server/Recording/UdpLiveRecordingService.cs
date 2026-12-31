@@ -246,8 +246,9 @@ public sealed class UdpLiveRecordingService : IRecordingService
             var lastProgress = DateTime.UtcNow;
             var idleRecoveries = 0;
 
-            async ValueTask WritePayloadAsync(ReadOnlyMemory<byte> payload)
+            async ValueTask WritePayloadAsync(ReadOnlyMemory<byte> payload, long receivedTimestamp)
             {
+                if (reception is not null && !reception.CanWrite(receivedTimestamp)) return;
                 // 当前 TS 数据块写完再响应停录，与结束时排空重排窗口一致。
                 await sink.WriteAsync(payload, CancellationToken.None);
                 bytesWritten += payload.Length;
@@ -294,7 +295,7 @@ public sealed class UdpLiveRecordingService : IRecordingService
                     {
                         foreach (var packet in packets)
                         {
-                            await WritePayloadAsync(packet.Payload);
+                            await WritePayloadAsync(packet.Payload, packet.Datagram.ReceivedTimestamp);
                         }
                     }
                     finally
@@ -518,7 +519,7 @@ public sealed class UdpLiveRecordingService : IRecordingService
                         }
                         else
                         {
-                            await WritePayloadAsync(payload);
+                            await WritePayloadAsync(payload, datagram.ReceivedTimestamp);
                         }
                     }
                 }

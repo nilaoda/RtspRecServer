@@ -94,7 +94,7 @@ internal sealed class RtpReorderBuffer : IDisposable
             _referenceSequence = extendedSequence;
             _nextSequence = extendedSequence;
             _startupTimestamp = datagram.ReceivedTimestamp;
-            _stats?.StartRtp(_fec is not null);
+            _stats?.StartRtp(_fec is not null, _startupTimestamp);
             _initialized = true;
         }
         else
@@ -135,7 +135,8 @@ internal sealed class RtpReorderBuffer : IDisposable
             {
                 while (_packets.Count > 0 && _packets.First().Value.Sequence > _nextSequence)
                 {
-                    if (!TryRecoverSequence(_nextSequence, timestamp))
+                    // 恢复包沿用缺口后首包的时间，停录 Flush 时传入的 timestamp 为 0。
+                    if (!TryRecoverSequence(_nextSequence, _packets.First().Value.Datagram.ReceivedTimestamp))
                     {
                         break;
                     }
@@ -159,7 +160,7 @@ internal sealed class RtpReorderBuffer : IDisposable
                 var nextGroup = _fec.NextGroupStart(_nextSequence, packet.Sequence);
                 if (nextGroup < packet.Sequence)
                 {
-                    SkipTo(nextGroup);
+                    SkipTo(nextGroup, packet.Datagram.ReceivedTimestamp);
                     continue;
                 }
             }
@@ -167,7 +168,7 @@ internal sealed class RtpReorderBuffer : IDisposable
             _packets.Remove(first.Key);
             if (_hasReleased && packet.Sequence > _nextSequence)
             {
-                SkipTo(packet.Sequence);
+                SkipTo(packet.Sequence, packet.Datagram.ReceivedTimestamp);
             }
 
             _nextSequence = packet.Sequence + 1;
@@ -179,11 +180,12 @@ internal sealed class RtpReorderBuffer : IDisposable
         return ready ?? [];
     }
 
-    private void SkipTo(long sequence)
+    private void SkipTo(long sequence, long receivedTimestamp)
     {
         var count = sequence - _nextSequence;
         MissingSequences += count;
-        _stats?.AddMissing(count);
+        // 用缺口后首包的收包时间，避免等待重排或 FEC 将启动丢包推到窗口外。
+        _stats?.AddMissing(count, receivedTimestamp);
         _nextSequence = sequence;
     }
 

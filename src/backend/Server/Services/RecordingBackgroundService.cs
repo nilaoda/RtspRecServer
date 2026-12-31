@@ -120,6 +120,7 @@ public sealed class RecordingBackgroundService : BackgroundService
 
                     await _manager.TryStartTaskAsync(task, stoppingToken, config);
                 }
+                _manager.SyncRtpWarmups(pending, now, config);
             }
             catch (Exception ex)
             {

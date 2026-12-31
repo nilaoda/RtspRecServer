@@ -60,6 +60,7 @@ export type TsCheckSummary = {
   transportErrors?: number | null
   udpReception?: {
     rtpMissingPackets: number | null
+    startupRtpMissingPackets?: number | null
     fecRecoveredPackets: number | null
     kernelDrops: number | null
   } | null

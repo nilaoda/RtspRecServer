@@ -61,6 +61,22 @@ public class RtpReorderBufferTests
     }
 
     [Fact]
+    public void GapUsesArrivalTimeEvenWhenReleasedAfterStartup()
+    {
+        var stats = new UdpReceptionStats();
+        using var buffer = new RtpReorderBuffer(stats: stats);
+        var start = Stopwatch.GetTimestamp();
+        var boundary = start + 5 * Stopwatch.Frequency;
+        Assert.Empty(Push(buffer, 1, [1], start));
+        foreach (var packet in Push(buffer, 3, [3], boundary - 1)) packet.Dispose();
+        foreach (var packet in Push(buffer, 5, [5], boundary + Stopwatch.Frequency)) packet.Dispose();
+        foreach (var packet in buffer.Flush()) packet.Dispose();
+
+        Assert.Equal(2, stats.Snapshot().RtpMissingPackets);
+        Assert.Equal(1, stats.Snapshot().StartupRtpMissingPackets);
+    }
+
+    [Fact]
     public void Reset_DiscardsPendingPacketsAndAcceptsNewBaseline()
     {
         using var buffer = new RtpReorderBuffer();

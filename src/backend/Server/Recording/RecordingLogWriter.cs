@@ -136,6 +136,14 @@ internal sealed class RecordingLogWriter : IDisposable
         if (tsCheck is not null)
         {
             WriteLine($"TS 检测: {VerdictText(tsCheck.Verdict)} · 错误={tsCheck.ErrorCount} · 警告={tsCheck.WarningCount} · 视频={FormatTracks(tsCheck.VideoTracks, tsCheck.Video)} · 音频={FormatTracks(tsCheck.AudioTracks, tsCheck.Audio)} · PID={tsCheck.PidCount} · 包数={tsCheck.PacketCount}");
+            if (tsCheck.StartupAnomalies > 0)
+            {
+                WriteLine($"TS 启动异常: {tsCheck.StartupAnomalies} 次，其中 CC 缺口 {tsCheck.StartupContinuityGaps} 次（不计入错误和警告）");
+            }
+            if (tsCheck.UdpReception is { RtpMissingPackets: { } total, StartupRtpMissingPackets: { } startup } reception)
+            {
+                WriteLine($"RTP 丢包: 总计 {total} 包 · 前 5 秒 {startup} 包 · 5 秒后 {total - startup} 包 · FEC 恢复={reception.FecRecoveredPackets?.ToString() ?? "未启用"} · 内核丢包={reception.KernelDrops?.ToString() ?? "不可用"}");
+            }
             if (!string.IsNullOrWhiteSpace(tsCheck.LastEvent))
             {
                 WriteLine($"最近事件: {FormatEventTime(tsCheck, tsCheck.LastEventDetails)}{tsCheck.LastEvent}");

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using RtspRecServer.Server.Recording;
@@ -125,20 +126,42 @@ public class UdpLiveRecordingServiceTests
     }
 
     [Fact]
+    public void WarmupHandoffExcludesBufferedPacketsAndPreservesFirstSubscribersWindow()
+    {
+        var stats = new UdpReceptionStats(warming: true);
+        var before = Stopwatch.GetTimestamp() - Stopwatch.Frequency;
+        stats.StartRtp(true, before);
+        Assert.False(stats.CanWrite(before));
+
+        var first = stats.Subscribe();
+        stats.AddMissing(3, before);
+        var after = Stopwatch.GetTimestamp();
+        stats.AddMissing(1, after);
+        var second = stats.Subscribe();
+        Assert.False(stats.CanWrite(before));
+        Assert.True(stats.CanWrite(after));
+        Assert.Equal(1, stats.Snapshot(first).StartupRtpMissingPackets);
+        Assert.Equal(0, stats.Snapshot(second).RtpMissingPackets);
+    }
+
+    [Fact]
     public void ReceptionSummaryCountsOnlyLossesDuringSubscription()
     {
         var stats = new UdpReceptionStats();
-        stats.StartRtp(fecEnabled: true);
-        stats.AddMissing(3);
+        var now = Stopwatch.GetTimestamp();
+        stats.StartRtp(true, now - 10 * Stopwatch.Frequency);
+        stats.AddMissing(3, now - 9 * Stopwatch.Frequency);
         stats.RecordRecovery();
         stats.AddKernelDrops(2);
-        var joined = stats.Snapshot();
+        var joined = stats.Subscribe();
 
-        stats.StartRtp(fecEnabled: true);
-        stats.AddMissing(5);
+        stats.StartRtp(true, now);
+        stats.AddMissing(5, Stopwatch.GetTimestamp());
         stats.AddKernelDrops(4);
-        Assert.Equal(new UdpReceptionSummary(5, 0, 4), stats.Snapshot(joined));
-        Assert.Equal(new UdpReceptionSummary(8, 1, 6), stats.Snapshot());
+        Assert.Equal(new UdpReceptionSummary(5, 0, 4, 5), stats.Snapshot(joined));
+        Assert.Equal(new UdpReceptionSummary(8, 1, 6, 3), stats.Snapshot());
+        stats.AddMissing(2, joined.Start!.Value + 5 * Stopwatch.Frequency);
+        Assert.Equal(new UdpReceptionSummary(7, 0, 4, 5), stats.Snapshot(joined));
 
         stats.DisableKernelStats();
         stats.AddKernelDrops(6);

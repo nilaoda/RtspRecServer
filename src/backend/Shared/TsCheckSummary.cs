@@ -17,7 +17,8 @@ public sealed record TsCheckAnomalyEvent
 }
 
 /// <summary>本任务收流期间的累计值。未启用或平台无法提供的指标为 null。</summary>
-public sealed record UdpReceptionSummary(long? RtpMissingPackets, long? FecRecoveredPackets, long? KernelDrops);
+public sealed record UdpReceptionSummary(long? RtpMissingPackets, long? FecRecoveredPackets, long? KernelDrops,
+    long? StartupRtpMissingPackets = null);
 
 public sealed record UpstreamSignalAnomaly(int Count, double TimeSeconds, int DurationMs, long NullPackets);
 
