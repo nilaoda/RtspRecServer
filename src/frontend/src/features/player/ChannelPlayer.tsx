@@ -19,7 +19,7 @@ import { getRecordingDuration } from '../../services/api'
 import { channelPlaybackPath, getPlayerCodecMeta, type RecordingPlaybackInfo, type RuntimeMediaInfo } from './lib.ts'
 import { alignRecordingOffset, createRecordingRangeLoader, recordingOffsetForTime } from './recording-loader.ts'
 import {
-  codecLabel, detectWebGpuSupport, loadDecoder, needsSoftwareVideo,
+  codecLabel, detectWebGpuSupport, loadDecoder, needsSoftwareVideo, watchCanvasSize,
   recordingSource, supportsDolby, readWasmSettings, saveWasmSettings, seekWasmRecording,
   supportsAvs2Threads, type WasmSettings, type WasmPlayer,
 } from './decoder.ts'
@@ -373,7 +373,8 @@ export default function ChannelPlayer({
         setAudioUnavailable(fallback === 'muted')
         if (software) {
           const canvas = canvasRef.current
-          if (!canvas) return
+          const stage = stageRef.current
+          if (!canvas || !stage) return
           setEngine('WASM')
           setRenderInfo('')
           const renderBackend = wasmSettings.renderBackend === 'webgpu' && await detectWebGpuSupport()
@@ -431,6 +432,7 @@ export default function ChannelPlayer({
             onError: error => fail(`软解播放失败：${error.message}`),
           })
           signal.throwIfAborted()
+          watchCanvasSize(stage, wasm, signal)
           wasmRef.current = wasm
           wasm.setVolume(video.volume)
           wasm.setMuted(video.muted)

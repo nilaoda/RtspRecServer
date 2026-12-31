@@ -13,6 +13,27 @@ export const needsSoftwareVideo = (codec: string | undefined, mse: boolean, inte
   ['avs+', 'avsplus', 'avs2', 'mpeg2video', 'mpeg2'].includes(codec ?? '') ||
   (codec === 'h264' && (!mse || interlaced))
 
+export function autoCanvasLimit(width: number, height: number, pixelRatio: number) {
+  // 与 decoder_wasm Demo 一致，扣除 16:9 画面之外的黑边。
+  const pixels = Math.min(width, height * 16 / 9) * pixelRatio
+  if (!pixels) return
+  if (pixels <= 1280) return 1280
+  if (pixels <= 2560) return 1920
+  return Infinity
+}
+
+export function watchCanvasSize(stage: HTMLElement, player: WasmPlayer, signal: AbortSignal) {
+  const update = () => {
+    const limit = autoCanvasLimit(stage.clientWidth, stage.clientHeight, window.devicePixelRatio)
+    if (limit !== undefined) player.setCanvasLimit(limit)
+  }
+  update()
+  const observer = new ResizeObserver(update)
+  observer.observe(stage)
+  window.addEventListener('resize', update, { signal })
+  signal.addEventListener('abort', () => observer.disconnect(), { once: true })
+}
+
 export const supportsDolby = (codec: string) => {
   const mime = codec === 'eac3' ? 'audio/mp4; codecs="ec-3"' : 'audio/mp4; codecs="ac-3"'
   const managed = (window as Window & { ManagedMediaSource?: typeof MediaSource }).ManagedMediaSource

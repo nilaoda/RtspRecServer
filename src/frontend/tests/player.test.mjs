@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { canPlayChannel, findCurrentProgram, getPlayerCodecMeta } from '../src/features/player/lib.ts'
-import { needsSoftwareVideo } from '../src/features/player/decoder.ts'
+import { autoCanvasLimit, needsSoftwareVideo } from '../src/features/player/decoder.ts'
 import { VideoStreamScanner, parseH264Sps } from '../src/features/player/stream-probe.ts'
 import { alignRecordingOffset, recordingOffsetForTime } from '../src/features/player/recording-loader.ts'
 
@@ -61,6 +61,15 @@ test('parses H.264 SPS resolution and scan type from TS stream bytes', () => {
 
   const progressiveScanner = new VideoStreamScanner(256, 'h264')
   assert.deepEqual(progressiveScanner.push(makeVideoPacket(makeSps(false))), { width: 16, height: 16, progressive: true })
+})
+
+test('limits the WASM canvas by physical picture width, excluding letterboxing', () => {
+  assert.equal(autoCanvasLimit(0, 720, 2), undefined)
+  assert.equal(autoCanvasLimit(640, 400, 2), 1280)
+  assert.equal(autoCanvasLimit(1920, 360, 2), 1280)
+  assert.equal(autoCanvasLimit(641, 400, 2), 1920)
+  assert.equal(autoCanvasLimit(1280, 720, 2), 1920)
+  assert.equal(autoCanvasLimit(1440, 900, 2), Infinity)
 })
 
 test('routes interlaced H.264 to software decoding for auto deinterlacing', () => {
