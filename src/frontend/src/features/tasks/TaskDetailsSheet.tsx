@@ -7,6 +7,7 @@ import { getTaskLog, getTaskMediaInfo } from '../../services/api'
 import type { RecordingTaskDto } from '../../types'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
+import { ChannelProtocolBadge } from '@/components/channel-protocol-badge'
 import ChannelLogo from '../shared/ChannelLogo'
 import { formatBytes, formatDateTime } from '../shared/format'
 import { isAutoRetry, normalizeStatus } from '../shared/recording-task'
@@ -120,8 +121,10 @@ export default function TaskDetailsSheet({
   taskId, task, error, triggerRef, onTaskChange, status, progress, bitrate, activeRetry,
   onEdit, onChangeEnd, onStop, onCancel, onRetry, playback,
 }: Props) {
+  const { channels } = useAppContext()
   if (taskId === null) return null
   const state = task && normalizeStatus(task.status)
+  const channel = task ? channels.find((item) => item.id === task.channelId) : undefined
   const usable = task && canUseRecording(task)
 
   return (
@@ -142,9 +145,10 @@ export default function TaskDetailsSheet({
             <section className="space-y-4 py-5">
               <div className="space-y-3 rounded-lg border bg-muted/30 p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-2">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
                     <ChannelLogo name={task.channelName} className="h-6 w-10" />
                     <span className="font-medium">{task.channelName} · #{task.channelId}</span>
+                    {channel && <ChannelProtocolBadge url={channel.url} />}
                   </div>
                   <span className="text-xs text-muted-foreground">
                     {task.isLookback ? '回看' : task.isLive ? '直播' : '回放'} · {task.autoRecRuleId != null ? 'EPG 自动录制' : task.timerId != null ? '定时录制' : '手动录制'}

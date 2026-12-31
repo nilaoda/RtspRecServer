@@ -1085,8 +1085,10 @@ const TasksPage = () => {
     const rule = task.autoRecRuleId == null ? null : autoRecRules.find(item => item.id === task.autoRecRuleId)
     const kindLabel = task.isLookback ? '回看' : task.isLive ? '直播' : '回放'
     const sourceSummary = task.autoRecRuleId != null
-      ? `自动录制 · ${rule?.name ?? task.autoRecRuleId}${task.autoRecOverride ? ' · 已手动调整' : ''}`
-      : task.timerId != null ? '定时规则' : null
+      ? `自动录制${rule?.name ? ` · ${rule.name}` : ''}${task.autoRecOverride ? ' · 已手动调整' : ''}`
+      : task.timerId != null ? '定时录制' : '手动录制'
+    const secondary = `${kindLabel} · ${sourceSummary}`
+    const channelTitle = `频道 #${task.channelId} · ${task.channelName}${channel ? ` · ${getChannelProtocol(channel.url).label}` : ''}`
     const end = parseTaskTime(task.endTime)
     const startText = formatDateTime(new Date(displayStart))
     const endText = formatDateTime(new Date(end))
@@ -1094,7 +1096,7 @@ const TasksPage = () => {
       ? `${Number.isFinite(startedAt) ? '实际' : '预计'}开始 ${startText}；预约开始 ${formatDateTime(new Date(start))}；结束 ${endText}`
       : `${startText} – ${endText}`
     return {
-      task, display, channel, kindLabel, sourceSummary, timeTitle,
+      task, display, channel, kindLabel, sourceSummary, secondary, channelTitle, timeTitle,
       selected: selectedTaskIds.has(task.id),
       timeDisplay: taskTimeDisplay(displayStart, end, now.getTime()),
     }
@@ -1442,10 +1444,8 @@ const TasksPage = () => {
                             </TableCell>
                           </TableRow>
                         ) : (
-                          rows.map(({ task, display, channel, selected, timeDisplay, timeTitle, kindLabel, sourceSummary }) => {
+                          rows.map(({ task, display, channel, selected, timeDisplay, timeTitle, secondary, channelTitle }) => {
                             const { normalizedStatus, plannedDuration, recordedDuration, progress, activeRetry } = display
-                            const secondary = sourceSummary ? `${kindLabel} · ${sourceSummary}` : kindLabel
-                            const channelTitle = `频道 #${task.channelId} · ${task.channelName}${channel ? ` · ${getChannelProtocol(channel.url).label}` : ''}`
 
                             return (
                               <TableRow key={task.id} data-state={selected ? 'selected' : undefined} className={cn('group', layout.compact ? 'h-11' : 'h-[62px]')}>
@@ -1475,9 +1475,15 @@ const TasksPage = () => {
                                   </div>
                                 </ResizableTableCell>
                                 <ResizableTableCell columnId="channel" className="min-w-0">
-                                  <div className="flex min-w-0 items-center gap-2.5" title={channelTitle}>
-                                    <ChannelLogo name={task.channelName} className="h-6 w-10" />
-                                    <span className="truncate text-[13px] text-foreground/85">{task.channelName}</span>
+                                  <div className="flex min-w-0 flex-col gap-0.5" title={channelTitle}>
+                                    <div className="flex min-w-0 items-center gap-2">
+                                      <ChannelLogo name={task.channelName} className="h-6 w-10 shrink-0" />
+                                      <span className="truncate text-[13px] text-foreground/85">{task.channelName}</span>
+                                    </div>
+                                    <div className="flex min-w-0 items-center gap-1.5 pl-0.5">
+                                      <span className="shrink-0 font-mono text-[11px] leading-4 text-muted-foreground">#{task.channelId}</span>
+                                      {channel && <ChannelProtocolBadge url={channel.url} />}
+                                    </div>
                                   </div>
                                 </ResizableTableCell>
                                 <ResizableTableCell columnId="status">
@@ -1548,7 +1554,7 @@ const TasksPage = () => {
                       </div>
                     ) : (
                       <div className="divide-y divide-border/70 overflow-hidden rounded-lg border border-border bg-card">
-                        {rows.map(({ task, display, channel, selected, timeDisplay, timeTitle, kindLabel, sourceSummary }) => {
+                        {rows.map(({ task, display, channel, selected, timeDisplay, timeTitle, secondary, channelTitle }) => {
                           const normalizedStatus = display.normalizedStatus
                           const untilStart = display.start - now.getTime()
                           const reason = runtime?.pendingReasons[task.id]
@@ -1573,16 +1579,14 @@ const TasksPage = () => {
                                     <div className="min-w-0 flex-1">{renderTaskName(task)}</div>
                                     <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">#{task.id}</span>
                                   </div>
-                                  <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-                                    <ChannelLogo name={task.channelName} className="h-6 w-10" />
-                                    <span className="truncate text-foreground/80">{task.channelName}</span>
+                                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground" title={channelTitle}>
+                                    <ChannelLogo name={task.channelName} className="h-6 w-10 shrink-0" />
+                                    <span className="shrink-0 font-mono text-[11px] text-muted-foreground">#{task.channelId}</span>
+                                    <span className="min-w-0 truncate text-foreground/80">{task.channelName}</span>
                                     {channel && <ChannelProtocolBadge url={channel.url} />}
-                                    <span className="shrink-0 text-[11px]">{kindLabel}</span>
-                                    {(task.autoRecRuleId != null || task.timerId != null) && (
-                                      <span className="truncate text-[11px]" title={sourceSummary ?? undefined}>
-                                        {task.autoRecRuleId != null ? '自动' : '定时'}{task.autoRecOverride ? ' · 已调整' : ''}
-                                      </span>
-                                    )}
+                                  </div>
+                                  <div className="min-w-0 truncate text-[11px] leading-4 text-muted-foreground" title={secondary}>
+                                    {secondary}
                                   </div>
                                   {(task.retryOfTaskId != null || isAutoRetry(task) || display.activeRetry) && (
                                     <TaskRetryInfo task={task} linkParent activeRetry={display.activeRetry} />
