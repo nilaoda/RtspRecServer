@@ -6,7 +6,7 @@ import { toast } from 'sonner'
 import { useAppContext } from '../../app/context'
 import { useNow, useNowGetter } from '../shared/now-context'
 import { extendLiveTasks, getTaskLog, retryTask, updateTasksEndTime } from '../../services/api'
-import type { RecordingTaskDto, RecordingTaskRuntimeSnapshot } from '../../types'
+import type { ChannelConfig, RecordingTaskDto, RecordingTaskRuntimeSnapshot } from '../../types'
 import { formatDateTime, formatDuration, toLocalIsoString } from '../shared/format'
 import {
   activeRetriesByRoot, getRecordedDurationMs, getRecordingBitrateKbps, isAutoRetry, normalizeStatus, pendingLabel, retryRootId,
@@ -105,7 +105,7 @@ const taskColumns: readonly TableColumnWidth[] = [
   { id: 'selection', width: 38 },
   { id: 'id', label: 'ID', hideable: true, defaultHidden: true, width: 48 },
   { id: 'displayName', label: '任务名称', width: 223, autoMin: 140, grow: true, resize: { min: 88, max: 4096 } },
-  { id: 'channel', label: '频道', hideable: true, collapsePriority: 3, width: 138, autoMin: 128, grow: true, resize: { min: 118, max: 480 } },
+  { id: 'channel', label: '频道', hideable: true, collapsePriority: 3, width: 184, autoMin: 156, grow: true, resize: { min: 140, max: 480 } },
   { id: 'status', label: '状态', width: 109 },
   { id: 'time', label: '录制时间', hideable: true, width: 152, autoMin: 142, resize: { min: 128, max: 320 } },
   { id: 'duration', label: '时长 / 进度', hideable: true, width: 169, autoMin: 158, resize: { min: 146, max: 320 } },
@@ -222,6 +222,30 @@ const getTaskDownloadUrl = (task: RecordingTaskDto) =>
 
 const getTaskPlayPath = (task: RecordingTaskDto) =>
   `/api/tasks/${task.id}/play/${encodeURIComponent(getTaskDownloadFileName(task))}`
+
+const TaskChannelIdentity = ({
+  channelId,
+  channelName,
+  channel,
+  className,
+}: {
+  channelId: number
+  channelName: string
+  channel?: ChannelConfig
+  className?: string
+}) => (
+  <div className={cn('flex min-w-0 items-center gap-2.5', className)}>
+    <ChannelLogo name={channelName} className="h-8 w-14 shrink-0" fallbackClassName="text-sm" />
+    <div className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
+      <div className="flex h-6 w-full min-w-0 items-center">
+        <span className="truncate text-[13px] text-foreground/85">{channelId} - {channelName}</span>
+      </div>
+      <div className="flex h-4 items-center">
+        {channel && <ChannelProtocolBadge url={channel.url} />}
+      </div>
+    </div>
+  </div>
+)
 
 const TaskStatusIndicator = ({ status, skipped }: { status: RecordingStatusKey; skipped?: boolean }) => {
   const label = skipped ? '已跳过' : statusLabel[status]
@@ -1475,15 +1499,12 @@ const TasksPage = () => {
                                   </div>
                                 </ResizableTableCell>
                                 <ResizableTableCell columnId="channel" className="min-w-0">
-                                  <div className="flex min-w-0 flex-col gap-0.5" title={channelTitle}>
-                                    <div className="flex min-w-0 items-center gap-2">
-                                      <ChannelLogo name={task.channelName} className="h-6 w-10 shrink-0" />
-                                      <span className="truncate text-[13px] text-foreground/85">{task.channelName}</span>
-                                    </div>
-                                    <div className="flex min-w-0 items-center gap-1.5 pl-0.5">
-                                      <span className="shrink-0 font-mono text-[11px] leading-4 text-muted-foreground">#{task.channelId}</span>
-                                      {channel && <ChannelProtocolBadge url={channel.url} />}
-                                    </div>
+                                  <div title={channelTitle}>
+                                    <TaskChannelIdentity
+                                      channelId={task.channelId}
+                                      channelName={task.channelName}
+                                      channel={channel}
+                                    />
                                   </div>
                                 </ResizableTableCell>
                                 <ResizableTableCell columnId="status">
@@ -1579,11 +1600,12 @@ const TasksPage = () => {
                                     <div className="min-w-0 flex-1">{renderTaskName(task)}</div>
                                     <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">#{task.id}</span>
                                   </div>
-                                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground" title={channelTitle}>
-                                    <ChannelLogo name={task.channelName} className="h-6 w-10 shrink-0" />
-                                    <span className="shrink-0 font-mono text-[11px] text-muted-foreground">#{task.channelId}</span>
-                                    <span className="min-w-0 truncate text-foreground/80">{task.channelName}</span>
-                                    {channel && <ChannelProtocolBadge url={channel.url} />}
+                                  <div title={channelTitle}>
+                                    <TaskChannelIdentity
+                                      channelId={task.channelId}
+                                      channelName={task.channelName}
+                                      channel={channel}
+                                    />
                                   </div>
                                   <div className="min-w-0 truncate text-[11px] leading-4 text-muted-foreground" title={secondary}>
                                     {secondary}
