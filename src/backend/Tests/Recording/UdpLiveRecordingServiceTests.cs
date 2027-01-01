@@ -9,6 +9,54 @@ namespace RtspRecServer.Tests.Recording;
 public class UdpLiveRecordingServiceTests
 {
     [Theory]
+    [InlineData(256, 6, 8)]
+    [InlineData(1024, 8, 0)]
+    [InlineData(8192, 6, 6)]
+    public void UdpQueuesShareMemoryAcrossSourcesAndWriters(int memoryMiB, int sources, int writers)
+    {
+        var config = new AppConfig { MaxRecordingTasks = sources, MaxRecordingWriters = writers };
+        var memory = memoryMiB * 1024L * 1024;
+        var budget = UdpRecordingBudget.Calculate(config, memory);
+        var writerBytes = budget.WriterBlocks * BatchedTsStream.BlockSize;
+        Assert.InRange(budget.FecBytes, 65536, budget.MediaBytes);
+        Assert.InRange((budget.MediaBytes + budget.FecBytes) * sources, 1, memory / 8);
+        Assert.InRange(writerBytes * (writers == 0 ? sources : writers), 1, memory / 8);
+        Assert.InRange(writerBytes, BatchedTsStream.BlockSize, 96 * 1024 * 1024);
+        if (memoryMiB == 8192) Assert.True(budget.MediaBytes > 32 * 1024 * 1024);
+    }
+
+    [Fact]
+    public async Task SharedRtpReleasesFirstPacketOnDedicatedThreadAndStopsWhileIdle()
+    {
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var port = GetFreeUdpPort();
+        var task = new RecordingTask { Url = $"rtp://127.0.0.1:{port}", IsLive = true };
+        var published = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var output = new BatchedTsStream(_ => published.TrySetResult(Thread.CurrentThread.IsThreadPoolThread));
+        using var sender = new UdpClient(AddressFamily.InterNetwork);
+        var endpoint = new IPEndPoint(IPAddress.Loopback, port);
+        var packet = CreateRtpPacket(CreateTsPayload(), sequence: 1);
+        var service = new UdpLiveRecordingService();
+        var recording = service.ForwardRecordingAsync(task, output, stop.Token, new UdpReceptionStats(),
+            UdpRecordingBudget.Calculate(new AppConfig(), 256L * 1024 * 1024));
+        try
+        {
+            // 启动是异步的，重发同一序号，只有重排期限到达后才会输出首包。
+            while (!published.Task.IsCompleted && !recording.IsCompleted)
+            {
+                await sender.SendAsync(packet, endpoint, stop.Token);
+                await Task.Delay(150, stop.Token);
+            }
+            Assert.False(await published.Task.WaitAsync(stop.Token));
+        }
+        finally
+        {
+            stop.Cancel();
+            await recording.WaitAsync(TimeSpan.FromSeconds(2));
+        }
+    }
+
+    [Theory]
     [InlineData("rtp://239.1.1.1:8000", true, "239.1.1.1", 8000, null)]
     [InlineData("rtp://239.1.1.1:8000/", true, "239.1.1.1", 8000, null)]
     [InlineData("udp://@239.1.1.1:9000", false, "239.1.1.1", 9000, null)]

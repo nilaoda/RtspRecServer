@@ -1836,7 +1836,7 @@ public sealed partial class RecordingManager
                     continue;
                 upcoming.TryAdd(key, task);
             }
-            router.SharedSources.SyncWarmups(upcoming, capacity.SharedSources);
+            router.SharedSources.SyncWarmups(upcoming, capacity.SharedSources, config);
         }
     }
 
@@ -1861,7 +1861,7 @@ public sealed partial class RecordingManager
         return new RecordingCapacity(activeSessions.Count, GetWriterLimit(config), config.MaxRecordingTasks, exclusiveSources, sharedSources);
     }
 
-    private static int GetWriterLimit(AppConfig config) =>
+    internal static int GetWriterLimit(AppConfig config) =>
         config.MaxRecordingWriters > 0 ? config.MaxRecordingWriters : Math.Max(2, config.MaxRecordingTasks);
 
     private readonly record struct RecordingCapacity(

@@ -1,16 +1,35 @@
 using System.Threading.Channels;
 using RtspRecServer.Server.Recording.TsAnalysis;
+using RtspRecServer.Server.Services;
 using RtspRecServer.Shared;
 
 namespace RtspRecServer.Server.Recording;
 
+internal readonly record struct UdpRecordingBudget(int MediaBytes, int FecBytes, int WriterBlocks)
+{
+    public static UdpRecordingBudget Calculate(AppConfig config, long availableBytes)
+    {
+        const int mib = 1024 * 1024;
+        // 最多各用可用内存的 1/8 规划接收与写入，按并发上限均分，仅积压时按需持有。
+        var writers = RecordingManager.GetWriterLimit(config);
+        var sources = Math.Max(1, Math.Min(config.MaxRecordingTasks, writers));
+        var pool = (availableBytes > 0 ? availableBytes : 256L * mib) / 8;
+        var receive = Math.Min(pool / sources, 96 * mib);
+        var fec = Math.Max(65536, (int)(receive / 9));
+        var media = Math.Max(65536, (int)receive - fec);
+        var blocks = Math.Min(pool / writers, 96 * mib) / BatchedTsStream.BlockSize;
+        return new(media, fec, Math.Max(1, (int)blocks));
+    }
+}
+
 internal sealed class SharedLiveRecordingService(
     HttpLiveRecordingService http,
     UdpLiveRecordingService udp,
-    ILogger<SharedLiveRecordingService> logger)
+    ILogger<SharedLiveRecordingService> logger,
+    ConfigurationService? configuration = null)
 {
     // 按块的最大尺寸控制每个任务的缓冲上限。队列只在实际积压时持有数据。
-    private const int QueueCapacity = 50 * 1024 * 1024 / BatchedTsStream.BlockSize;
+    private const int HttpQueueCapacity = 50 * 1024 * 1024 / BatchedTsStream.BlockSize;
     private readonly object _sync = new();
     private readonly Dictionary<LiveRecordingSourceKey, SourceSession> _sources = [];
 
@@ -90,16 +109,20 @@ internal sealed class SharedLiveRecordingService(
 
     private Subscription Subscribe(LiveRecordingSourceKey key, RecordingTask task)
     {
+        var budget = key.UdpSource is null ? default : UdpRecordingBudget.Calculate(
+            configuration?.GetAppConfig() ?? new AppConfig(), GC.GetGCMemoryInfo().TotalAvailableMemoryBytes);
+        // 共享源可能早于当前并发配置启动，新任务按当前额度创建自己的写盘队列。
+        var writerBlocks = key.UdpSource is null ? HttpQueueCapacity : budget.WriterBlocks;
         lock (_sync)
         {
             _sources.TryGetValue(key, out var previous);
-            if (previous?.TrySubscribe(task.Id) is { } existing)
+            if (previous?.TrySubscribe(task.Id, writerBlocks) is { } existing)
             {
                 return existing;
             }
 
-            var source = new SourceSession(key.UdpSource is null ? null : new UdpReceptionStats());
-            var subscription = source.TrySubscribe(task.Id)!;
+            var source = new SourceSession(key.UdpSource is null ? null : new UdpReceptionStats(), budget);
+            var subscription = source.TrySubscribe(task.Id, writerBlocks)!;
             _sources[key] = source;
             _ = Task.Run(() => ReceiveAsync(key, task, source, previous?.Completion.Task ?? Task.CompletedTask));
             return subscription;
@@ -108,7 +131,7 @@ internal sealed class SharedLiveRecordingService(
 
     // 预热只建立上游和 RTP/FEC 历史。预约到点才创建写入订阅，沿用正常的调度和文件创建流程。
     internal void SyncWarmups(Dictionary<LiveRecordingSourceKey, RecordingTask> upcoming,
-        HashSet<LiveRecordingSourceKey> active)
+        HashSet<LiveRecordingSourceKey> active, AppConfig config)
     {
         lock (_sync)
         {
@@ -121,7 +144,8 @@ internal sealed class SharedLiveRecordingService(
             foreach (var (key, task) in upcoming)
             {
                 if (_sources.ContainsKey(key)) continue;
-                var source = new SourceSession(new UdpReceptionStats(warming: true));
+                var budget = UdpRecordingBudget.Calculate(config, GC.GetGCMemoryInfo().TotalAvailableMemoryBytes);
+                var source = new SourceSession(new UdpReceptionStats(warming: true), budget);
                 _sources.Add(key, source);
                 // 临近开录时缩短错峰时间，避免预约到点仍在等待加组。
                 var remainingMs = Math.Max(0, (task.StartTime - DateTimeOffset.UtcNow).TotalMilliseconds - 250);
@@ -167,7 +191,7 @@ internal sealed class SharedLiveRecordingService(
             token.ThrowIfCancellationRequested();
             var result = key.HttpUrl is { } url
                 ? await http.ForwardAsync(task with { Url = url }, source.Output, token)
-                : await udp.ForwardAsync(task, source.Output, token, source.Reception);
+                : await udp.ForwardRecordingAsync(task, source.Output, token, source.Reception!, source.Budget);
             error = result.ErrorMessage ?? (token.IsCancellationRequested ? null : "直播源已停止");
             retryableSourceFailure = result.RetryableSourceFailure;
         }
@@ -209,12 +233,14 @@ internal sealed class SharedLiveRecordingService(
         private bool _closed;
         private TaskCompletionSource? _warmup;
 
-        public SourceSession(UdpReceptionStats? reception)
+        public SourceSession(UdpReceptionStats? reception, UdpRecordingBudget budget)
         {
+            Budget = budget;
             Reception = reception;
             Output = new BatchedTsStream(Publish, alignPackets: true);
         }
 
+        public UdpRecordingBudget Budget { get; }
         public UdpReceptionStats? Reception { get; }
 
         public BatchedTsStream Output { get; }
@@ -239,7 +265,7 @@ internal sealed class SharedLiveRecordingService(
             }
         }
 
-        public Subscription? TrySubscribe(long taskId)
+        public Subscription? TrySubscribe(long taskId, int writerBlocks)
         {
             lock (Output.SyncRoot)
             {
@@ -255,7 +281,7 @@ internal sealed class SharedLiveRecordingService(
                     return null;
                 }
 
-                var subscription = new Subscription(this, taskId);
+                var subscription = new Subscription(this, taskId, writerBlocks);
                 _subscriptions.Add(subscription);
                 _warmup?.TrySetResult();
                 _warmup = null;
@@ -350,7 +376,7 @@ internal sealed class SharedLiveRecordingService(
         }
     }
 
-    private sealed class Subscription(SourceSession source, long taskId) : IAsyncDisposable
+    private sealed class Subscription(SourceSession source, long taskId, int writerBlocks) : IAsyncDisposable
     {
         // 共享源的累计值只取当前任务订阅期间的增量，排空写入队列时不继续累加。
         private readonly UdpReceptionStats.Window? _window = source.Reception?.Subscribe();
@@ -364,7 +390,8 @@ internal sealed class SharedLiveRecordingService(
 
         public long TaskId { get; } = taskId;
         public Channel<ReadOnlyMemory<byte>> Queue { get; } = Channel.CreateBounded<ReadOnlyMemory<byte>>(
-            new BoundedChannelOptions(QueueCapacity) { SingleReader = true, FullMode = BoundedChannelFullMode.Wait });
+            new BoundedChannelOptions(writerBlocks)
+            { SingleReader = true, FullMode = BoundedChannelFullMode.Wait });
 
         public string? ErrorMessage { get; private set; }
         public bool RetryableSourceFailure { get; private set; }

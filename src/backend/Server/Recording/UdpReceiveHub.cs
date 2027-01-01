@@ -51,8 +51,13 @@ internal readonly record struct UdpReceiverKey(IPAddress BindAddress, IPAddress?
 
 internal sealed class UdpSubscription : IAsyncDisposable
 {
-    // 允许排队 16,384 个常见 RTP 包（池化后每个 2 KiB），同时限制大 UDP 包的实际内存开销。
-    private const int MaxBufferedBytes = 32 * 1024 * 1024;
+    internal const int DefaultMaxBytes = 32 * 1024 * 1024;
+    private readonly object _signal = new();
+    private volatile bool _waiting;
+    internal int MaxBufferedBytes { get; }
+    internal int BufferedBytes => Volatile.Read(ref _bufferedBytes);
+    internal double OldestAgeMs => _channel.Reader.TryPeek(out var packet)
+        ? Stopwatch.GetElapsedTime(packet.ReceivedTimestamp).TotalMilliseconds : 0;
     private readonly Channel<UdpDatagram> _channel;
     private readonly Action<UdpSubscription> _onDispose;
     private readonly Action<UdpSubscription> _onDrop;
@@ -60,8 +65,10 @@ internal sealed class UdpSubscription : IAsyncDisposable
     private int _stopped;
 
     internal UdpSubscription(
-        IPAddress? groupAddress, int capacity, Action<UdpSubscription> onDispose, Action<UdpSubscription> onDrop)
+        IPAddress? groupAddress, int capacity, Action<UdpSubscription> onDispose, Action<UdpSubscription> onDrop,
+        int maxBufferedBytes = DefaultMaxBytes)
     {
+        MaxBufferedBytes = maxBufferedBytes;
         GroupAddress = groupAddress;
         _onDispose = onDispose;
         _onDrop = onDrop;
@@ -90,6 +97,7 @@ internal sealed class UdpSubscription : IAsyncDisposable
 
         if (_channel.Writer.TryWrite(datagram))
         {
+            WakeReader();
             return true;
         }
 
@@ -128,7 +136,45 @@ internal sealed class UdpSubscription : IAsyncDisposable
     private void ReleaseBufferedBytes(UdpDatagram datagram) =>
         Interlocked.Add(ref _bufferedBytes, -datagram.BufferCapacity);
 
-    internal void Complete(Exception? error = null) => _channel.Writer.TryComplete(error);
+    // 专用消费线程直接由收包线程唤醒。先标记再检查队列，避免在空读和等待之间漏掉写入。
+    internal bool WaitForData(TimeSpan timeout)
+    {
+        lock (_signal)
+        {
+            _waiting = true;
+            try
+            {
+                if (HasData()) return true;
+                var milliseconds = Math.Max(1, (int)Math.Ceiling(timeout.TotalMilliseconds));
+                // 写入先于 Pulse，超时拿回锁时可能已有包入队或接收端已关闭。
+                return Monitor.Wait(_signal, milliseconds) || HasData();
+            }
+            finally
+            {
+                _waiting = false;
+            }
+        }
+    }
+
+    private bool HasData()
+    {
+        if (_channel.Reader.TryPeek(out _)) return true;
+        if (_channel.Reader.Completion.IsCompleted)
+            throw new ChannelClosedException(_channel.Reader.Completion.Exception?.InnerException);
+        return false;
+    }
+
+    private void WakeReader()
+    {
+        if (!_waiting) return;
+        lock (_signal) Monitor.Pulse(_signal);
+    }
+
+    internal void Complete(Exception? error = null)
+    {
+        _channel.Writer.TryComplete(error);
+        WakeReader();
+    }
 
     internal void StopReceiving()
     {
@@ -199,7 +245,7 @@ internal sealed class UdpEndpointReceiver : IDisposable
     public UdpSubscription[] GetSubscribers() => Volatile.Read(ref _snapshot);
 
     public UdpSubscription Subscribe(IPAddress? groupAddress, int capacity, Action<UdpSubscription> onDispose,
-        UdpReceptionStats? reception)
+        UdpReceptionStats? reception, int maxBufferedBytes)
     {
         lock (_sync)
         {
@@ -219,7 +265,7 @@ internal sealed class UdpEndpointReceiver : IDisposable
             }
 
             if (!_kernelStatsEnabled) reception?.DisableKernelStats();
-            var subscription = new UdpSubscription(groupAddress, capacity, onDispose, ReportDrop) { Reception = reception };
+            var subscription = new UdpSubscription(groupAddress, capacity, onDispose, ReportDrop, maxBufferedBytes) { Reception = reception };
             _subscriptions.Add(subscription);
             Volatile.Write(ref _snapshot, _subscriptions.ToArray());
             return subscription;
@@ -522,10 +568,12 @@ internal sealed class UdpEndpointReceiver : IDisposable
             Interlocked.CompareExchange(ref target.NextDropLogTimestamp, now + 30 * Stopwatch.Frequency, nextLog) == nextLog)
         {
             Log.Warning(
-                "UDP 接收队列积压，已丢弃 {Count} 个数据报：端口 {Port}，组播组 {Group}",
+                "UDP 接收队列积压，累计丢弃 {Count} 个数据报：端口 {Port}，组播组 {Group}，" +
+                "缓冲 {Bytes}/{Limit} 字节，队首等待 {Age:F0} ms，线程池待处理 {Pending}",
                 dropped,
                 _port,
-                target.GroupAddress?.ToString() ?? "单播");
+                target.GroupAddress?.ToString() ?? "单播",
+                target.BufferedBytes, target.MaxBufferedBytes, target.OldestAgeMs, ThreadPool.PendingWorkItemCount);
         }
     }
 
@@ -708,7 +756,8 @@ internal sealed class UdpReceiveHub
         IPAddress? localAddress,
         int port,
         int capacity = DefaultQueueCapacity,
-        UdpReceptionStats? reception = null)
+        UdpReceptionStats? reception = null,
+        int maxBufferedBytes = UdpSubscription.DefaultMaxBytes)
     {
         var key = UdpReceiverKey.ForSubscription(groupAddress, localAddress, port);
         lock (_sync)
@@ -724,7 +773,7 @@ internal sealed class UdpReceiveHub
                     groupAddress,
                     capacity,
                     subscription => RemoveSubscription(key, receiver, subscription),
-                    reception);
+                    reception, maxBufferedBytes);
             }
             catch
             {
@@ -762,6 +811,13 @@ internal sealed class UdpReceiveHub
                 _receivers.Remove(key);
                 receiver.Dispose();
             }
+        }
+
+        var dropped = Volatile.Read(ref subscription.DroppedCount);
+        if (dropped > 0)
+        {
+            Log.Warning("UDP 订阅结束，应用接收队列累计丢弃 {Count} 个数据报：端口 {Port}，组播组 {Group}",
+                dropped, key.Port, subscription.GroupAddress?.ToString() ?? "单播");
         }
     }
 }

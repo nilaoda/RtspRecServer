@@ -179,13 +179,20 @@ public sealed class UdpLiveRecordingService : IRecordingService
         bool resolveVideoResolution = false) => RecordCoreAsync(task, outputPath, onProgress, cancellationToken, output,
             resolveVideoResolution);
 
-    internal Task<RecordingResult> ForwardAsync(RecordingTask task, Stream output, CancellationToken cancellationToken,
-        UdpReceptionStats? reception = null) =>
-        RecordCoreAsync(task, string.Empty, null, cancellationToken, output, resolveVideoResolution: false, reception);
+    internal Task<RecordingResult> ForwardAsync(RecordingTask task, Stream output, CancellationToken cancellationToken) =>
+        RecordCoreAsync(task, string.Empty, null, cancellationToken, output, resolveVideoResolution: false);
+
+    // 每个共享录制源一个消费线程。BatchedTsStream 同步分发，文件写入由各任务独立处理。
+    internal Task<RecordingResult> ForwardRecordingAsync(RecordingTask task, BatchedTsStream output,
+        CancellationToken cancellationToken, UdpReceptionStats reception, UdpRecordingBudget budget) =>
+        Task.Factory.StartNew(
+            () => RecordCoreAsync(task, string.Empty, null, cancellationToken, output, false, reception, budget),
+            CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap();
 
     private async Task<RecordingResult> RecordCoreAsync(
         RecordingTask task, string outputPath, Action<RecordingProgress>? onProgress, CancellationToken cancellationToken,
-        Stream? output, bool resolveVideoResolution, UdpReceptionStats? reception = null)
+        Stream? output, bool resolveVideoResolution, UdpReceptionStats? reception = null,
+        UdpRecordingBudget? budget = null)
     {
         var bytesWritten = 0L;
         using var analysis = onProgress is null && !resolveVideoResolution
@@ -261,13 +268,15 @@ public sealed class UdpLiveRecordingService : IRecordingService
                 }
             }
 
+            var mediaBytes = budget?.MediaBytes ?? UdpSubscription.DefaultMaxBytes;
+            var fecBytes = budget?.FecBytes ?? UdpSubscription.DefaultMaxBytes;
             while (!cancellationToken.IsCancellationRequested)
             {
                 await using var subscription = _receiverHub.Subscribe(
                     groupAddress,
                     source.LocalAddress,
-                    source.Port, reception: reception);
-                await using var fecSubscription = SubscribeFec(fecPort, groupAddress, source, task.Url);
+                    source.Port, mediaBytes / 2048, reception, mediaBytes);
+                await using var fecSubscription = SubscribeFec(fecPort, groupAddress, source, task.Url, fecBytes);
                 var mixedFec = fecPort == source.Port;
                 using var stopFec = fecSubscription is null ? default : cancellationToken.UnsafeRegister(
                     static state => ((UdpSubscription)state!).StopReceiving(), fecSubscription);
@@ -366,6 +375,23 @@ public sealed class UdpLiveRecordingService : IRecordingService
                         }
                         else if (draining)
                         {
+                            break;
+                        }
+                        else if (budget.HasValue)
+                        {
+                            var delay = rtpReorder?.GetReleaseDelay(Stopwatch.GetTimestamp());
+                            var releaseFirst = delay < _idleTimeout;
+                            if (subscription.WaitForData(releaseFirst ? delay!.Value : _idleTimeout)) continue;
+                            if (cancellationToken.IsCancellationRequested) continue;
+                            if (releaseFirst)
+                            {
+                                await DrainFecAsync(Stopwatch.GetTimestamp());
+                                await WriteReorderedAsync(rtpReorder!.ReleaseDue(Stopwatch.GetTimestamp()));
+                                continue;
+                            }
+
+                            idleTimedOut = true;
+                            Log.Warning("UDP 直播流超过 {Seconds} 秒无数据: {Url}", _idleTimeout.TotalSeconds, task.Url);
                             break;
                         }
                         else
@@ -549,7 +575,14 @@ public sealed class UdpLiveRecordingService : IRecordingService
                 onProgress?.Invoke(new RecordingProgress { BytesWritten = bytesWritten, TsCheck = analysis?.GetSummary() });
                 try
                 {
-                    await Task.Delay(retryDelay, cancellationToken);
+                    if (budget.HasValue)
+                    {
+                        if (cancellationToken.WaitHandle.WaitOne(retryDelay)) break;
+                    }
+                    else
+                    {
+                        await Task.Delay(retryDelay, cancellationToken);
+                    }
                 }
                 catch (OperationCanceledException)
                 {
@@ -573,7 +606,7 @@ public sealed class UdpLiveRecordingService : IRecordingService
         }
     }
 
-    private UdpSubscription? SubscribeFec(int? fecPort, IPAddress? groupAddress, DirectUdpSource source, string url)
+    private UdpSubscription? SubscribeFec(int? fecPort, IPAddress? groupAddress, DirectUdpSource source, string url, int fecBytes)
     {
         if (groupAddress is null || fecPort is not { } activeFecPort)
         {
@@ -587,7 +620,8 @@ public sealed class UdpLiveRecordingService : IRecordingService
 
         try
         {
-            return _receiverHub.Subscribe(groupAddress, source.LocalAddress, activeFecPort);
+            return _receiverHub.Subscribe(groupAddress, source.LocalAddress, activeFecPort, fecBytes / 2048,
+                maxBufferedBytes: fecBytes);
         }
         catch (Exception ex)
         {
